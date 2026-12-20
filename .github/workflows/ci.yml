@@ -1,0 +1,26 @@
+name: CI
+
+# Runs on every PR and on main, so a change can't land with a failing
+# test, a lint warning or unformatted code. The Tauri GUI crate is left
+# out: it needs GTK/WebKit system packages and an npm build, and the
+# save-file logic it calls is all in the crates checked here.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --exclude fedit-gui --all-targets -- -D warnings
+      - run: cargo test --workspace --exclude fedit-gui

@@ -224,8 +224,7 @@ fn assert_save_matches_golden(save: &awakening::Save, expected: &GoldenSave) {
       actual_unit.character()
     );
 
-    for s in 0..5 {
-      let exp_item = &exp_unit.items[s];
+    for (s, exp_item) in exp_unit.items.iter().enumerate() {
       let actual_item = &actual_unit.inventory()[s];
       if exp_item.id == 0 {
         assert!(actual_item.is_none(), "unit #{i} slot #{s} expected empty");
@@ -246,8 +245,7 @@ fn assert_save_matches_golden(save: &awakening::Save, expected: &GoldenSave) {
       }
     }
 
-    for s in 0..5 {
-      let exp_skill = exp_unit.equipped_skills[s];
+    for (s, &exp_skill) in exp_unit.equipped_skills.iter().enumerate() {
       let actual_skill = actual_unit.skills()[s];
       assert_eq!(
         actual_skill.id(),
