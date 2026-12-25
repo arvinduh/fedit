@@ -21,6 +21,7 @@ pub use save::Forging;
 pub use save::PlayTime;
 pub use save::Rejected;
 pub use save::Save;
+pub use save::Support;
 pub use save::UnitEdit;
 pub use save::avatar;
 pub use save::check;

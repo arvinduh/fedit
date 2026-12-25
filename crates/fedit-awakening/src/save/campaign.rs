@@ -9,6 +9,7 @@ use crate::save::header;
 use crate::save::header::config::GameMode;
 use crate::save::roster;
 use crate::save::social;
+use crate::save::social::paralogue::ParalogueNeed;
 use crate::save::social::paralogue::ParalogueState;
 use crate::save::social::support::SupportRank;
 use crate::save::utils::time::PlayTime;
@@ -18,6 +19,18 @@ const CHAPTER_ID_BASE: u16 = 2;
 
 /// Number of paralogues.
 pub(crate) const PARALOGUE_COUNT: u8 = 23;
+
+/// Offset of the table of maps in the PAMG block.
+const MAP_TABLE: usize = 62;
+
+/// Length of a map's entry in the table.
+const MAP_LEN: usize = 29;
+
+/// Offset of the progress in a map's entry.
+const MAP_STATE: usize = 1;
+
+/// Map of the Endgame, which the paralogues follow.
+const ENDGAME_MAP: u8 = 26;
 
 /// Name of the refused Lunatic+ edit.
 const LUNATIC_PLUS_EDIT: &str = "changing to or from Lunatic+";
@@ -121,16 +134,13 @@ impl Save {
     Ok(())
   }
 
-  /// Sets the save game mode, reviving any dead units if switching to Casual.
+  /// Sets the game mode in both places the save stores it.
+  ///
+  /// The status of fallen units depends on the mode, so [`crate::Save::apply`]
+  /// refuses this while there are any.
   pub(crate) fn set_mode(&mut self, mode: GameMode) {
     self.preview_mut().set_mode(mode);
-    if mode == GameMode::Casual {
-      for u in self.roster.units_mut() {
-        if u.status() == roster::UnitStatus::Dead {
-          u.revive();
-        }
-      }
-    }
+    self.user_mut().set_mode(mode);
   }
 
   /// Sets whether the unit at `index` is actively deployed or inactive.
@@ -247,132 +257,145 @@ impl Save {
     Ok(())
   }
 
-  /// Returns the current progression state of the specified paralogue (1..=23).
+  /// Returns the offset of a map's progress in the PAMG block.
   ///
-  /// # Errors
-  ///
-  /// Returns [`Error::ChapterOutOfBounds`] if `paralogue == 0 || paralogue > 23`.
-  pub fn paralogue_state(
-    &self,
-    paralogue: u8,
-  ) -> Result<ParalogueState, Error> {
-    if paralogue == 0 || paralogue > PARALOGUE_COUNT {
-      return Err(Error::ChapterOutOfBounds {
-        chapter: u16::from(paralogue),
-      });
-    }
-    let map_id = 26 + usize::from(paralogue);
-    let map_offset = self.index.pamg_offset + 62 + map_id * 29 + 1;
-    if map_offset >= self.payload.len() {
+  /// Map 0 is the Prologue, 1 to 25 are chapters, 26 is the Endgame, and the
+  /// paralogues follow.
+  fn map_state_offset(&self, map: u8) -> Result<usize, Error> {
+    let offset = self.index.pamg_offset
+      + MAP_TABLE
+      + usize::from(map) * MAP_LEN
+      + MAP_STATE;
+    if offset >= self.index.unit_offset {
       return Err(
         header::edni::Error::OffsetOutOfBounds {
-          offset: map_offset,
+          offset,
           len: self.payload.len(),
         }
         .into(),
       );
     }
-    Ok(ParalogueState::from_raw(self.payload[map_offset]))
+    Ok(offset)
+  }
+
+  /// Returns whether a story chapter has been won, where 0 is the Prologue.
+  #[must_use]
+  pub fn is_chapter_done(&self, chapter: u8) -> bool {
+    chapter <= ENDGAME_MAP
+      && self.map_state_offset(chapter).is_ok_and(|offset| {
+        ParalogueState::from_raw(self.payload[offset])
+          == ParalogueState::Completed
+      })
+  }
+
+  /// Returns the current progression state of the specified paralogue (1..=23).
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Error::ParalogueOutOfBounds`] if there is no such paralogue.
+  pub fn paralogue_state(
+    &self,
+    paralogue: u8,
+  ) -> Result<ParalogueState, Error> {
+    let offset = self.paralogue_offset(paralogue)?;
+    Ok(ParalogueState::from_raw(self.payload[offset]))
+  }
+
+  /// Lists every paralogue's number and state.
+  pub fn paralogues(&self) -> impl Iterator<Item = (u8, ParalogueState)> {
+    (1..=PARALOGUE_COUNT)
+      .filter_map(|number| Some((number, self.paralogue_state(number).ok()?)))
+  }
+
+  /// Returns the offset of a paralogue's progress.
+  fn paralogue_offset(&self, paralogue: u8) -> Result<usize, Error> {
+    if paralogue == 0 || paralogue > PARALOGUE_COUNT {
+      return Err(Error::ParalogueOutOfBounds { paralogue });
+    }
+    self.map_state_offset(ENDGAME_MAP + paralogue)
   }
 
   /// Sets the progression state of the specified paralogue (1..=23).
   ///
-  /// # Side Effects
-  ///
-  /// Modifies the `lockState` byte for the paralogue in the PAMG block.
+  /// Whether the story allows the state is up to [`crate::check`].
   ///
   /// # Errors
   ///
-  /// - Returns [`Error::ChapterOutOfBounds`] if `paralogue == 0 || paralogue > 23`.
-  /// - Returns [`social::paralogue::Error::ChildParalogueGatedByChapter13`] if
-  ///   attempting to unlock a child paralogue (5..=16) before Chapter 13 is cleared.
-  /// - Returns [`social::paralogue::Error::ParentsNotMarried`] if attempting to
-  ///   unlock a child paralogue when the child's parents have not reached S-Rank marriage.
-  /// - Returns [`social::paralogue::Error::ChildInRosterParalogueConflict`] if
-  ///   attempting to revert a completed paralogue to Locked or Unlocked while the
-  ///   child unit is in the roster.
+  /// Returns [`Error::ParalogueOutOfBounds`] if there is no such paralogue.
   pub(crate) fn set_paralogue_state(
     &mut self,
     paralogue: u8,
     state: ParalogueState,
   ) -> Result<(), Error> {
-    if paralogue == 0 || paralogue > PARALOGUE_COUNT {
-      return Err(Error::ChapterOutOfBounds {
-        chapter: u16::from(paralogue),
-      });
-    }
-
-    if let Some(child) = roster::Character::from_paralogue(paralogue) {
-      if state == ParalogueState::Unlocked {
-        if self.chapter() < 13 {
-          return Err(
-            social::paralogue::Error::ChildParalogueGatedByChapter13 {
-              paralogue,
-            }
-            .into(),
-          );
-        }
-        if let Some(parent) = child.primary_parent()
-          && self.supports.spouse_of(parent).is_none()
-        {
-          return Err(
-            social::paralogue::Error::ParentsNotMarried { child }.into(),
-          );
-        }
-      }
-
-      let current_state = self.paralogue_state(paralogue)?;
-      if current_state == ParalogueState::Completed
-        && state != ParalogueState::Completed
-        && self.roster.iter().any(|u| u.character() == child)
-      {
-        return Err(
-          social::paralogue::Error::ChildInRosterParalogueConflict {
-            child,
-            paralogue,
-          }
-          .into(),
-        );
-      }
-    }
-
-    let map_id = 26 + usize::from(paralogue);
-    let map_offset = self.index.pamg_offset + 62 + map_id * 29 + 1;
-    if map_offset >= self.payload.len() {
-      return Err(
-        header::edni::Error::OffsetOutOfBounds {
-          offset: map_offset,
-          len: self.payload.len(),
-        }
-        .into(),
-      );
-    }
-    self.payload[map_offset] = state.raw_id();
+    let offset = self.paralogue_offset(paralogue)?;
+    self.payload[offset] = state.raw_id();
     Ok(())
   }
 
-  /// Returns the parents (mother, optional father) of a child character.
+  /// Returns the child that joins in a paralogue, if any.
+  ///
+  /// Morgan's gender depends on Robin's.
+  #[must_use]
+  pub fn paralogue_child(&self, paralogue: u8) -> Option<roster::Character> {
+    let child = roster::Character::from_paralogue(paralogue)?;
+    let has = |robin| self.player_unit(robin).is_some();
+    if child.is_morgan()
+      && has(roster::Character::RobinM)
+      && !has(roster::Character::RobinF)
+    {
+      return Some(roster::Character::MorganF);
+    }
+    Some(child)
+  }
+
+  /// Returns what a paralogue is still waiting for.
+  pub(crate) fn paralogue_need(&self, paralogue: u8) -> ParalogueNeed {
+    let Some(chapter) = social::paralogue::chapter_before(paralogue) else {
+      return ParalogueNeed::Unknown;
+    };
+    if !self.is_chapter_done(chapter) {
+      let reason = format!("chapter {chapter} isn't done");
+      return ParalogueNeed::Missing(reason);
+    }
+    let child = self.paralogue_child(paralogue);
+    let Some(parent) = child.and_then(roster::Character::primary_parent) else {
+      return ParalogueNeed::Nothing;
+    };
+    if self.spouse_of(parent).is_some() {
+      ParalogueNeed::Nothing
+    } else if self.may_have_unknown_spouse(parent) {
+      ParalogueNeed::Unknown
+    } else {
+      ParalogueNeed::Missing(format!("{parent} isn't married"))
+    }
+  }
+
+  /// Returns the parents of a child: the one who is always the same, then the
+  /// other one if the first is married.
+  ///
+  /// A child who is in the save has both recorded. For any other child it is who
+  /// the parent is married to now.
   #[must_use]
   pub fn child_parents(
     &self,
     child: roster::Character,
   ) -> (Option<roster::Character>, Option<roster::Character>) {
     let primary = child.primary_parent();
-    let secondary = primary.and_then(|p| self.supports.spouse_of(p));
-    (primary, secondary)
+    if let (Some(primary), Some(parents)) =
+      (primary, self.recorded_parents(child))
+    {
+      let other = parents.into_iter().find(|parent| *parent != primary);
+      return (Some(primary), other);
+    }
+    (primary, primary.and_then(|parent| self.spouse_of(parent)))
   }
 
-  /// Sets the father/spouse for a canonical child character.
-  ///
-  /// # Side Effects
-  ///
-  /// Modifies the support table to establish an S-Rank marriage between
-  /// the child's primary parent and the assigned spouse.
+  /// Marries the fixed parent of a child to another character.
   ///
   /// # Errors
   ///
   /// - Returns [`social::paralogue::Error::NotAChildCharacter`] if the child has no variable parentage.
-  /// - Returns [`social::support::Error`] if the characters cannot support or are already married.
+  /// - Returns the same errors as [`Self::set_support`].
   pub(crate) fn set_child_father(
     &mut self,
     child: roster::Character,
@@ -383,7 +406,6 @@ impl Save {
         social::paralogue::Error::NotAChildCharacter { child }.into(),
       );
     };
-    self.supports.set_rank(mother, father, SupportRank::S)?;
-    Ok(())
+    self.set_support(mother, father, SupportRank::S)
   }
 }

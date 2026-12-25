@@ -370,6 +370,7 @@ impl Save {
   /// - Synchronizes the avatar display name in the preview header.
   /// - Modifies the avatar record stored with Robin's unit. A new asset or flaw
   ///   changes Robin's stats, because the points gained from leveling stay.
+  /// - Copies the asset and flaw to the records of Robin's children.
   /// - If the avatar gender changes, synchronizes Robin's PID ($0 \leftrightarrow 1$)
   ///   and Morgan's PID ($39 \leftrightarrow 40$) and verifies class compatibility.
   ///
@@ -403,6 +404,9 @@ impl Save {
       .find(|u| u.character().is_robin() && u.avatar_record().is_some())
       .ok_or(SaveError::AvatarNotFound)?;
     robin.set_avatar(custom)?;
+    for unit in self.roster.groups_mut().all_mut() {
+      unit.set_robin_parent_stats(custom.asset, custom.flaw);
+    }
     if custom.name != current_custom.name {
       self.preview_mut().set_avatar_name(&custom.name);
     }

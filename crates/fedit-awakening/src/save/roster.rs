@@ -22,6 +22,8 @@ pub use unit::Character;
 pub use unit::Class;
 pub use unit::Error as UnitError;
 pub use unit::Gender;
+pub use unit::Parent;
+pub use unit::Parents;
 pub use unit::Skill;
 pub use unit::Stat;
 pub use unit::StatError;
@@ -189,11 +191,6 @@ impl Roster {
   /// Returns an iterator over immutable unit references in the main camp roster.
   pub fn iter(&self) -> slice::Iter<'_, Unit> {
     self.groups.main.iter()
-  }
-
-  /// Returns an iterator over mutable unit references in the main camp roster.
-  pub(crate) fn units_mut(&mut self) -> slice::IterMut<'_, Unit> {
-    self.groups.main.iter_mut()
   }
 
   /// Finds a unit in the camp by character name (case-insensitive).

@@ -17,6 +17,7 @@ mod guard;
 pub mod header;
 pub mod roster;
 pub mod social;
+mod supports;
 #[cfg(test)]
 mod tests;
 pub(crate) mod utils;
@@ -34,7 +35,7 @@ pub use header::GameMode;
 pub use roster::Roster;
 pub use social::ParalogueState;
 pub use social::SupportRank;
-pub use social::SupportTable;
+pub use supports::Support;
 pub use utils::time::PlayTime;
 
 /// Errors that can occur when parsing or mutating FE13 saves.
@@ -78,6 +79,12 @@ pub enum Error {
   ChapterOutOfBounds {
     /// Provided chapter index.
     chapter: u16,
+  },
+  /// There is no paralogue with the number.
+  #[error("paralogue {paralogue} is out of bounds [1..=23]")]
+  ParalogueOutOfBounds {
+    /// Provided number.
+    paralogue: u8,
   },
   /// Cannot revert to or before recruitment chapter while unit is dead.
   #[error(
@@ -133,7 +140,7 @@ pub enum Error {
   /// Avatar customization error.
   #[error(transparent)]
   Avatar(#[from] avatar::Error),
-  /// Support table error.
+  /// Support error.
   #[error(transparent)]
   Support(#[from] social::support::Error),
   /// Paralogue lifecycle error.
@@ -170,8 +177,6 @@ pub struct Save {
   forges: convoy::ForgeTable,
   /// Owned convoy storage items.
   convoy: convoy::Convoy,
-  /// Army-wide support tracking table.
-  supports: SupportTable,
 }
 
 impl Save {
@@ -212,7 +217,6 @@ impl Save {
     let convoy = convoy::Convoy::from_bytes(
       &payload[index.convoy_offset..index.convoy_end_offset],
     );
-    let supports = SupportTable::from_bytes(&payload[index.d62_offset..]);
     Ok(Self {
       preview,
       loaded_preview: preview,
@@ -222,7 +226,6 @@ impl Save {
       roster,
       forges,
       convoy,
-      supports,
     })
   }
 
@@ -249,8 +252,8 @@ impl Save {
 
   /// Serializes the payload, without checking it.
   ///
-  /// Resizes the unit and forge blocks when units or forged weapons were added
-  /// or removed, and moves the pointers to every later block.
+  /// Resizes the unit and forge blocks when units, supports or forged weapons
+  /// were added or removed, and moves the pointers to every later block.
   fn payload_bytes(&self) -> Vec<u8> {
     let mut head = self.payload[..self.index.unit_offset].to_vec();
     let tinu_bytes = self.roster.to_bytes();
@@ -260,11 +263,7 @@ impl Save {
       self.payload[self.index.convoy_offset..self.index.d62_offset].to_vec();
     self.convoy.write_back(&mut nart_bytes);
 
-    let mut d62_bytes =
-      self.payload[self.index.d62_offset..self.index.tsve_offset].to_vec();
-    self.supports.write_back(&mut d62_bytes);
-
-    let tsve_bytes = &self.payload[self.index.tsve_offset..];
+    let rest = &self.payload[self.index.d62_offset..];
 
     // Only the unit and forge blocks change size, so every later block moves
     // by the same distance. That includes blocks fedit does not parse, such as
@@ -300,15 +299,13 @@ impl Save {
         + tinu_bytes.len()
         + ifer_bytes.len()
         + nart_bytes.len()
-        + d62_bytes.len()
-        + tsve_bytes.len(),
+        + rest.len(),
     );
     payload.extend_from_slice(&head);
     payload.extend_from_slice(&tinu_bytes);
     payload.extend_from_slice(&ifer_bytes);
     payload.extend_from_slice(&nart_bytes);
-    payload.extend_from_slice(&d62_bytes);
-    payload.extend_from_slice(tsve_bytes);
+    payload.extend_from_slice(rest);
     payload
   }
 
@@ -354,12 +351,6 @@ impl Save {
   #[must_use]
   pub fn convoy(&self) -> &convoy::Convoy {
     &self.convoy
-  }
-
-  /// Returns the support ranks.
-  #[must_use]
-  pub fn supports(&self) -> &SupportTable {
-    &self.supports
   }
 
   /// Returns a reference to all unit groups across the save file.

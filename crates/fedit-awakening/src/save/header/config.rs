@@ -40,6 +40,28 @@ pub enum GameMode {
   Casual = 1,
 }
 
+/// Bit of a save's campaign flags that is set in Casual mode.
+const CASUAL_FLAG: u8 = 0x04;
+
+impl GameMode {
+  /// Reads the mode from the campaign flags.
+  pub(crate) const fn from_flags(flags: u8) -> Self {
+    if flags & CASUAL_FLAG == 0 {
+      Self::Classic
+    } else {
+      Self::Casual
+    }
+  }
+
+  /// Returns the campaign flags with this mode set.
+  pub(crate) const fn write_to(self, flags: u8) -> u8 {
+    match self {
+      Self::Classic => flags & !CASUAL_FLAG,
+      Self::Casual => flags | CASUAL_FLAG,
+    }
+  }
+}
+
 impl fmt::Display for Difficulty {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {

@@ -11,6 +11,7 @@ mod open;
 pub mod repack;
 pub mod restore;
 pub mod roster;
+pub mod supports;
 pub mod unit;
 pub mod unpack;
 mod view;
@@ -65,6 +66,8 @@ pub enum Command {
   Convoy(convoy::ConvoyArgs),
   /// Inspect and modify character unit attributes and statistics.
   Unit(unit::UnitArgs),
+  /// List and change support ranks and marriages.
+  Supports(supports::SupportsArgs),
   /// Create a snapshot backup of a save file in `AppData` storage.
   Backup(backup::BackupArgs),
   /// Restore a save file from `AppData` snapshot storage.
@@ -86,6 +89,7 @@ impl Command {
       Self::Roster(args) => args.run(),
       Self::Convoy(args) => args.run(),
       Self::Unit(args) => args.run(),
+      Self::Supports(args) => args.run(),
       Self::Backup(args) => args.run(),
       Self::Restore(args) => args.run(),
     }

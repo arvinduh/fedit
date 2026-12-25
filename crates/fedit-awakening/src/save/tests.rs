@@ -17,7 +17,6 @@ use crate::save::roster::GroupError;
 use crate::save::roster::Unit;
 use crate::save::roster::UnitGroups;
 use crate::save::roster::UnitStatus;
-use crate::save::social::ParalogueError;
 
 const CHAPTER0: &[u8] =
   include_bytes!("../../tests/fixtures/20200831-225628/Chapter0");
@@ -177,9 +176,25 @@ fn test_casual_mode_and_story_anchor_safeguards() {
 
   save.set_mode(GameMode::Casual);
   assert_eq!(save.preview().mode(), GameMode::Casual);
-  assert_eq!(save.roster[virion].status(), UnitStatus::Active);
-  assert!(save.roster[virion].hp.total() > 0);
-  assert!(save.set_unit_status(virion, UnitStatus::Dead).is_err());
+  assert_eq!(save.user().mode(), GameMode::Casual);
+  let vaike = index_of(&save, Character::Vaike);
+  assert!(save.set_unit_status(vaike, UnitStatus::Dead).is_err());
+}
+
+#[test]
+fn test_mode_waits_for_fallen_units() {
+  // A unit in this group is dead in Classic mode and only away in Casual mode.
+  let mut save = load_regrouped(GameMode::Classic, |groups| {
+    let virion = groups.main.pop().expect("a unit in the camp");
+    groups.dead.push(virion);
+  });
+  assert_eq!(save.problems(), []);
+  let error = save
+    .apply(&Edit::Mode(GameMode::Casual))
+    .expect_err("a unit has fallen");
+  let expected = "changing the game mode while units have fallen";
+  assert!(error.to_string().contains(expected), "{error}");
+  assert_eq!(save.preview().mode(), GameMode::Classic);
 }
 
 #[test]
@@ -259,50 +274,169 @@ fn test_avatar_gender_needs_a_fitting_class() {
   assert_eq!(save.roster[robin].gender(), Gender::Male);
 }
 
-#[test]
-fn test_paralogue_lifecycle_and_child_safeguards() {
-  let mut save = load(CHAPTER0);
-  let owain = Character::Owain;
-  let unlocked = ParalogueState::Unlocked;
-  assert_eq!(save.paralogue_state(1).expect("paralogue 1"), unlocked);
+/// Offset of the character in a unit's record.
+const RECORD_ID: usize = 1;
 
-  save.set_chapter(10).expect("set chapter 10");
-  assert!(matches!(
-    save.set_paralogue_state(5, unlocked),
-    Err(Error::Paralogue(
-      ParalogueError::ChildParalogueGatedByChapter13 { paralogue: 5 }
-    ))
-  ));
+/// Returns the edit that gives two characters a support rank.
+fn support(a: Character, b: Character, rank: SupportRank) -> Edit {
+  Edit::Support { a, b, rank }
+}
 
-  save.set_chapter(19).expect("set chapter 19");
-  assert_eq!(save.child_parents(owain), (Some(Character::Lissa), None));
-  assert!(matches!(
-    save.set_paralogue_state(5, unlocked),
-    Err(Error::Paralogue(ParalogueError::ParentsNotMarried { .. }))
-  ));
-
-  save
-    .set_child_father(owain, Character::Frederick)
-    .expect("marry parents");
-  assert_eq!(
-    save.child_parents(owain),
-    (Some(Character::Lissa), Some(Character::Frederick))
-  );
-  for state in [unlocked, ParalogueState::Completed] {
-    save.set_paralogue_state(5, state).expect("set state");
-    assert_eq!(save.paralogue_state(5).expect("read state"), state);
+/// Lists the rules that an edit breaks.
+fn broken_rules(save: &mut Save, edit: &Edit) -> Vec<Rule> {
+  match save.apply(edit) {
+    Err(Error::Rejected(rejected)) => {
+      rejected.blocking().map(|problem| problem.rule).collect()
+    }
+    other => panic!("expected {edit:?} to be refused, not {other:?}"),
   }
+}
+
+#[test]
+fn test_marriages_stay_consistent() {
+  use Character as C;
+  let mut save = load(CHAPTER0);
+  assert_eq!(save.spouse_of(C::Chrom), Some(C::RobinF));
+  assert_eq!(save.spouse_of(C::RobinF), Some(C::Chrom));
+  assert_eq!(save.spouse_of(C::Lissa), None);
+  assert_eq!(save.support(C::Frederick, C::Chrom), Ok(SupportRank::A));
+
+  // One spouse each.
+  let second = support(C::RobinF, C::Stahl, SupportRank::S);
+  assert_eq!(broken_rules(&mut save, &second), [Rule::OneSpouse]);
+  let first = support(C::Lissa, C::Stahl, SupportRank::S);
+  save.apply(&first).expect("marry Lissa");
+  let second = support(C::Lissa, C::Vaike, SupportRank::S);
+  assert_eq!(broken_rules(&mut save, &second), [Rule::OneSpouse]);
+  save
+    .apply_all(&[support(C::Lissa, C::Stahl, SupportRank::A), second])
+    .expect("marry someone else");
+  assert_eq!(save.spouse_of(C::Stahl), None);
+  assert_eq!(save.spouse_of(C::Lissa), Some(C::Vaike));
+
+  // Lucina's parents stay married.
+  let divorce = support(C::Chrom, C::RobinF, SupportRank::None);
+  let rules = broken_rules(&mut save, &divorce);
+  assert!(rules.contains(&Rule::ParentsMarried), "{rules:?}");
+  assert!(rules.contains(&Rule::DisabledEdit), "{rules:?}");
+
+  // Pairs that can't have the rank, and one that isn't in the army.
+  for (a, b, rank) in [
+    (C::Chrom, C::Cordelia, SupportRank::C),
+    (C::Chrom, C::Frederick, SupportRank::S),
+    (C::Lucina, C::Owain, SupportRank::C),
+    (C::RobinF, C::Lucina, SupportRank::C),
+  ] {
+    let result = save.apply(&support(a, b, rank));
+    assert!(matches!(result, Err(Error::Support(_))), "{result:?}");
+  }
+}
+
+#[test]
+fn test_support_points_match_in_both_records() {
+  let mut save = load(CHAPTER0);
+  let (lissa, _) = save.player_unit(Character::Lissa).expect("Lissa");
+  let unit = save.unit_mut(lissa).expect("Lissa in the camp");
+  unit.set_support_points(4, 9);
+  let problems = save.problems();
+  assert_eq!(problems.len(), 1, "{problems:?}");
+  assert_eq!(problems[0].rule, Rule::SupportMatches);
+}
+
+#[test]
+fn test_supports_that_were_given_can_be_taken_back() {
+  use Character as C;
+  let mut save = load(CHAPTER0);
+  let original = save.payload_bytes();
+  let pair = |rank| support(C::Olivia, C::Stahl, rank);
+  assert_eq!(save.support(C::Olivia, C::Stahl), Ok(SupportRank::None));
+  for rank in SupportRank::ALL {
+    save.apply(&pair(rank)).expect("set support");
+    let reopened = Save::from_bytes(&save.to_bytes().expect("pack save"))
+      .expect("open packed save");
+    for (a, b) in [(C::Olivia, C::Stahl), (C::Stahl, C::Olivia)] {
+      assert_eq!(reopened.support(a, b), Ok(rank));
+    }
+  }
+  save.apply(&pair(SupportRank::None)).expect("take it back");
+  assert!(save.payload_bytes() == original, "every byte is back");
+}
+
+#[test]
+fn test_family_has_no_usual_support() {
+  // A second child of Lucina's parents, made from Lucina's own record.
+  let mut save = load_regrouped(GameMode::Casual, |groups| {
+    let is_lucina = |unit: &&Unit| unit.character() == Character::Lucina;
+    let lucina = groups.main.iter().find(is_lucina).expect("Lucina");
+    let mut record = lucina.to_bytes();
+    let id = Character::Kjelle.raw_id().to_le_bytes();
+    record[RECORD_ID..RECORD_ID + 2].copy_from_slice(&id);
+    let mut kjelle = Unit::from_bytes(&record, 0).expect("read Kjelle");
+    kjelle.set_current_hp(kjelle.max_hp()).expect("set HP");
+    groups.main.push(kjelle);
+  });
+  assert!(save.player_unit(Character::Kjelle).is_some());
+  assert_eq!(save.problems(), []);
 
   save
-    .roster
-    .add_unit(owain, Class::Myrmidon)
-    .expect("add owain");
-  assert!(matches!(
-    save.set_paralogue_state(5, ParalogueState::Locked),
-    Err(Error::Paralogue(
-      ParalogueError::ChildInRosterParalogueConflict { .. }
-    ))
-  ));
+    .set_support(Character::Lucina, Character::Kjelle, SupportRank::C)
+    .expect("set support");
+  let problems = save.problems();
+  assert_eq!(problems.len(), 1, "{problems:?}");
+  assert_eq!(problems[0].rule, Rule::SupportFamily);
+  let fix = Edit::Support {
+    a: Character::Lucina,
+    b: Character::Kjelle,
+    rank: SupportRank::None,
+  };
+  assert_eq!(problems[0].fixes[0].edit, fix);
+}
+
+#[test]
+fn test_paralogues_follow_the_story() {
+  let owain = Character::Owain;
+  let mut save = load(CHAPTER0);
+  let state = |save: &Save, n| save.paralogue_state(n).expect("paralogue");
+  assert_eq!(state(&save, 1), ParalogueState::Unlocked);
+  assert_eq!(state(&save, 5), ParalogueState::Locked);
+  assert_eq!(state(&save, 12), ParalogueState::Unlocked, "Morgan's");
+  assert_eq!(save.paralogue_child(12), Some(Character::MorganM));
+  assert!(save.is_chapter_done(17));
+  assert!(!save.is_chapter_done(18));
+
+  // Not before the parents marry, and not before its chapter.
+  for number in [5, 17] {
+    let state = ParalogueState::Unlocked;
+    let open = Edit::Paralogue { number, state };
+    assert_eq!(broken_rules(&mut save, &open), [Rule::ParalogueReached]);
+  }
+  assert_eq!(save.child_parents(owain), (Some(Character::Lissa), None));
+
+  let father = Edit::Father {
+    child: owain,
+    father: Character::Vaike,
+  };
+  let applied = save.clone().apply(&father).expect("marry Lissa");
+  let rules: Vec<Rule> = applied.warnings.iter().map(|p| p.rule).collect();
+  assert_eq!(rules, [Rule::ParalogueOpen]);
+  let applied = save
+    .apply_all_with_fixes(&[father])
+    .expect("marry Lissa and open the paralogue");
+  assert_eq!(applied.fixed.len(), 1);
+  assert_eq!(state(&save, 5), ParalogueState::Unlocked);
+  let parents = (Some(Character::Lissa), Some(Character::Vaike));
+  assert_eq!(save.child_parents(owain), parents);
+
+  // Undoing the marriage locks it again.
+  let undo = support(Character::Lissa, Character::Vaike, SupportRank::A);
+  assert_eq!(broken_rules(&mut save, &undo), [Rule::ParalogueReached]);
+  save.apply_all_with_fixes(&[undo]).expect("lock it as well");
+  assert_eq!(state(&save, 5), ParalogueState::Locked);
+
+  for number in [0, 24] {
+    let error = save.paralogue_state(number);
+    assert!(matches!(error, Err(Error::ParalogueOutOfBounds { .. })));
+  }
 }
 
 #[test]

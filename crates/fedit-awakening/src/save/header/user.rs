@@ -2,6 +2,7 @@
 //!
 //! Owns views over the RESU subsystem block in save payloads.
 
+use crate::save::header::config;
 use crate::save::utils::time;
 
 /// Maximum allowable campaign gold.
@@ -9,6 +10,9 @@ pub const MAX_GOLD: u32 = 999_999;
 
 /// Maximum renown.
 pub const MAX_RENOWN: u32 = 999_999;
+
+/// Offset of the campaign flags in `rawBlock2`.
+const MODE_FLAGS: usize = 0x63;
 
 /// Byte offset of the play time field relative to RESU start.
 const TIME_OFFSET: usize = 0x05;
@@ -128,6 +132,16 @@ impl<'a> UserRef<'a> {
     }
   }
 
+  /// Returns the game mode, which the preview header repeats.
+  #[must_use]
+  pub fn mode(&self) -> config::GameMode {
+    let flags = raw_block2_offset(self.raw)
+      .and_then(|b2| self.raw.get(b2 + MODE_FLAGS))
+      .copied()
+      .unwrap_or(0);
+    config::GameMode::from_flags(flags)
+  }
+
   /// Whether Lunatic+ mode is enabled.
   #[must_use]
   pub fn is_lunatic_plus(&self) -> bool {
@@ -176,6 +190,15 @@ impl<'a> UserMut<'a> {
     };
     if b2 + 0x68 < self.raw.len() {
       self.raw[b2 + 0x68] = raw;
+    }
+  }
+
+  /// Sets the game mode, and leaves the other flags in its byte.
+  pub fn set_mode(&mut self, mode: config::GameMode) {
+    let flags = raw_block2_offset(self.raw)
+      .and_then(|b2| self.raw.get_mut(b2 + MODE_FLAGS));
+    if let Some(flags) = flags {
+      *flags = mode.write_to(*flags);
     }
   }
 

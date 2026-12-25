@@ -12,9 +12,6 @@ pub const PREVIEW_LEN: usize = 0xC0;
 /// Offset of the campaign flags, mirrored from the RESU block.
 const MODE_FLAGS: usize = 8;
 
-/// Bit of [`MODE_FLAGS`] that is set in Casual mode.
-const CASUAL_FLAG: u8 = 0x04;
-
 /// Offset of the flag byte whose lowest bit marks Lunatic+.
 const LUNATIC_PLUS: usize = 9;
 
@@ -62,11 +59,7 @@ impl<'a> PreviewRef<'a> {
   /// Permanent death mode.
   #[must_use]
   pub fn mode(self) -> config::GameMode {
-    if self.raw[MODE_FLAGS] & CASUAL_FLAG != 0 {
-      config::GameMode::Casual
-    } else {
-      config::GameMode::Classic
-    }
+    config::GameMode::from_flags(self.raw[MODE_FLAGS])
   }
 
   /// Avatar character name.
@@ -133,10 +126,7 @@ impl<'a> PreviewMut<'a> {
 
   /// Updates permanent death mode.
   pub(crate) fn set_mode(&mut self, mode: config::GameMode) {
-    match mode {
-      config::GameMode::Casual => self.raw[MODE_FLAGS] |= CASUAL_FLAG,
-      config::GameMode::Classic => self.raw[MODE_FLAGS] &= !CASUAL_FLAG,
-    }
+    self.raw[MODE_FLAGS] = mode.write_to(self.raw[MODE_FLAGS]);
   }
 
   /// Updates avatar character name.

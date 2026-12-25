@@ -4,6 +4,8 @@
 //! equipment, skills, and biological gender resolution.
 
 use std::borrow;
+use std::iter;
+use std::ops;
 
 use thiserror;
 
@@ -13,6 +15,7 @@ use crate::save::convoy::item;
 pub(crate) mod battle;
 pub(crate) mod character;
 pub(crate) mod class;
+pub(crate) mod parents;
 pub(crate) mod skill;
 pub(crate) mod stat;
 pub(crate) mod status;
@@ -21,6 +24,8 @@ pub use battle::BattleState;
 pub use character::Character;
 pub use character::Gender;
 pub use class::Class;
+pub use parents::Parent;
+pub use parents::Parents;
 pub use skill::Skill;
 pub use stat::Error as StatError;
 pub use stat::Stat;
@@ -164,6 +169,12 @@ pub struct Unit {
   skills: [Skill; 5],
   /// Learned skill repertoire.
   repertoire: Vec<Skill>,
+  /// Support points, in the order of the unit's own list of partners.
+  ///
+  /// The game leaves out the zeros at the end.
+  supports: Vec<u8>,
+  /// Parents that are recorded with a child.
+  parents: Option<Parents>,
   /// Operational deployment status.
   status: UnitStatus,
   /// Byte offset of this unit entry within the TINU block.
@@ -236,6 +247,8 @@ impl Unit {
       equipped_slot: None,
       skills: [Skill::None; 5],
       repertoire: Vec::new(),
+      supports: Vec::new(),
+      parents: None,
       status: UnitStatus::Active,
       offset,
       battle_state: None,
@@ -314,7 +327,10 @@ impl Unit {
     let mut weapon_ranks = [0u8; 6];
     weapon_ranks.copy_from_slice(&raw[61..67]);
 
-    let support_size = usize::from(raw[67]);
+    let support_size = usize::from(raw.get(67).copied().unwrap_or(0));
+    let supports = raw
+      .get(68..68 + support_size)
+      .map_or_else(Vec::new, <[u8]>::to_vec);
     let unk_idx = 67 + 1 + support_size;
     let unk_size = if unk_idx < raw.len() {
       usize::from(raw[unk_idx])
@@ -382,12 +398,15 @@ impl Unit {
       equipped_slot,
       skills,
       repertoire,
+      supports,
+      parents: None,
       status: UnitStatus::Active,
       offset,
       battle_state,
       raw_bytes: raw.to_vec(),
     };
     unit.gender = unit.stored_gender();
+    unit.parents = unit.stored_parents();
     unit.rebase_stats();
     Ok(unit)
   }
@@ -416,19 +435,87 @@ impl Unit {
     } else {
       self.raw_bytes.clone()
     };
+    if let (Some(parents), Some(range)) = (self.parents, self.parents_range()) {
+      parents.write_stats(&mut bytes[range]);
+    }
+    // A longer list of supports moves everything after it.
+    if let (Ok(len), Some(old_len)) =
+      (u8::try_from(self.supports.len()), bytes.get(67).copied())
+    {
+      let stored = iter::once(len).chain(self.supports.iter().copied());
+      bytes.splice(67..68 + usize::from(old_len), stored);
+    }
     self.write_back(&mut bytes);
     bytes
   }
 
-  /// Locates the avatar record that follows the unit's main record, if any.
-  fn avatar_record_range(&self) -> Option<std::ops::Range<usize>> {
+  /// Returns where the unit's main record ends, and its last two bytes, which
+  /// tell what follows it.
+  fn main_record_end(&self) -> Option<(usize, [u8; 2])> {
     let raw = &self.raw_bytes;
     let support_len = usize::from(*raw.get(0x43)?);
     let extra_len = usize::from(*raw.get(0x44 + support_len)?);
-    let start = 0xBB + support_len + extra_len;
+    let end = 0xBB + support_len + extra_len;
+    Some((end, raw.get(end - 2..end)?.try_into().ok()?))
+  }
+
+  /// Locates the avatar record that follows the unit's main record, if any.
+  fn avatar_record_range(&self) -> Option<ops::Range<usize>> {
+    let (start, tail) = self.main_record_end()?;
     let range = start..start + avatar::AvatarCustomization::LOG_BLOCK_LEN;
-    (raw.get(start - 2..start)? == [1, 6] && range.end <= raw.len())
-      .then_some(range)
+    (tail == [1, 6] && range.end <= self.raw_bytes.len()).then_some(range)
+  }
+
+  /// Locates the record of a child's parents, if any.
+  fn parents_range(&self) -> Option<ops::Range<usize>> {
+    let (start, tail) = self.main_record_end()?;
+    let range = start..start + parents::RECORD_LEN;
+    (tail == [0, 1] && range.end <= self.raw_bytes.len()).then_some(range)
+  }
+
+  /// Reads the parents of a child from its record.
+  fn stored_parents(&self) -> Option<Parents> {
+    let record = &self.raw_bytes[self.parents_range()?];
+    Some(Parents::from_record(record.try_into().ok()?))
+  }
+
+  /// Returns the parents that are recorded with a child.
+  #[must_use]
+  pub const fn parents(&self) -> Option<&Parents> {
+    self.parents.as_ref()
+  }
+
+  /// Copies Robin's asset and flaw to a child of Robin.
+  pub(crate) fn set_robin_parent_stats(
+    &mut self,
+    asset: avatar::StatFocus,
+    flaw: avatar::StatFocus,
+  ) {
+    if let Some(parents) = &mut self.parents {
+      parents.set_robin_stats(asset, flaw);
+    }
+  }
+
+  /// Returns the stored support points.
+  pub(crate) fn supports(&self) -> &[u8] {
+    &self.supports
+  }
+
+  /// Returns the support points at a place, which are 0 past the end.
+  pub(crate) fn support_points(&self, place: usize) -> u8 {
+    self.supports.get(place).copied().unwrap_or(0)
+  }
+
+  /// Sets the support points at a place, and leaves out zeros at the end as the
+  /// game does.
+  pub(crate) fn set_support_points(&mut self, place: usize, points: u8) {
+    if self.supports.len() <= place {
+      self.supports.resize(place + 1, 0);
+    }
+    self.supports[place] = points;
+    while self.supports.last() == Some(&0) {
+      self.supports.pop();
+    }
   }
 
   /// Returns the raw avatar record, which only avatar units carry.

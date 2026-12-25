@@ -42,7 +42,8 @@ models, save file serialization, unit mutation, and game state transitions.
   `Error::AnchorUnitProtected`.
 - **Fallen Units:** A unit has fallen if it is in the save's group of fallen
   units, whatever its HP. In Classic mode it is dead. In Casual mode it retreated
-  and returns after the battle.
+  and returns after the battle. So the mode can't be changed while units are in
+  this group.
 - **Battle Saves:** A save was made during a battle if it holds a battle map. One
   made between chapters can still list units as deployed, and those can be edited
   like the units in the camp.
@@ -65,27 +66,39 @@ models, save file serialization, unit mutation, and game state transitions.
 - **Single Equipped Weapon Invariant:** At most one weapon slot can have the
   equipped flag (`0x1000`) set at any time.
 
-## 4. Paralogues & Child Unit Lifecycle
+## 4. Paralogues & Child Units
 
-- **Chapter 13 Gate:** Child paralogues (Paralogues 5 through 16) cannot be
-  unlocked before Chapter 13 is cleared. Attempting to set them to `Unlocked`
-  before Chapter 13 returns `Error::ChildParalogueGatedByChapter13`.
-- **Parental S-Rank Prerequisite:** A child paralogue cannot be unlocked unless
-  the child's canonical primary parent (mother, or Chrom for Lucina) has an
-  active S-Rank marriage in the support table.
-- **Roster Presence Invariant:** A completed child paralogue cannot be reverted
-  to `Locked` or `Unlocked` if the corresponding child unit currently exists
-  within the player's active roster (`Error::ChildInRosterParalogueConflict`).
-  The child unit must be removed from the roster prior to resetting stage
-  progression.
+- **Where It Is Stored:** The PAMG block has 29 bytes for each map, from byte 62.
+  Map 0 is the Prologue, 1 to 25 are the chapters, 26 is the Endgame, and the
+  paralogues follow. The second byte is 0 if the map is locked, 1 if it was
+  completed, and 2 if it is unlocked.
+- **When A Paralogue Unlocks:** Paralogues 1, 2, 3, 4 and 17 wait for chapters 3,
+  5, 7, 9 and 18. Paralogues 5 to 16 wait for chapter 13 and for the marriage of
+  the child's fixed parent. Unlocking one earlier is refused, and so is an edit
+  that takes away what an unlocked one needs. Locking it is offered as a fix.
+- **Left Locked:** A paralogue that the story has reached but that is locked gets a
+  warning, with a fix that unlocks it.
+- **Completed Paralogues:** The save also keeps a record of the battle, which
+  `fedit` can't create. So a paralogue can't be changed to or from completed.
+- **Paralogues 18 To 23:** They open with SpotPass data, which isn't in the save, so
+  they can't be changed.
+- **Recorded Parents:** A child's record names both parents, and copies Robin's
+  asset and flaw if Robin is one of them. The two have to stay married.
 
-## 5. Support Affinity & Marriage Bounds
+## 5. Supports & Marriages
 
-- **Monogamy Invariant:** A character may hold an S-Rank romantic support with
-  at most one spouse simultaneously.
-- **Support Pair Eligibility:** Only canonically compatible character pairs
-  can establish support ranks. Incompatible pairs return
-  `Error::IncompatibleSupportPair`.
+- **Where It Is Stored:** Each unit's record has one byte for each possible partner,
+  in an order of its own. Both records of a pair hold the same points. The places
+  that no save has settled are unknown, and those supports can't be changed.
+- **Ranks:** The points a rank needs depend on the pair: 5, 10, 16 and 22 for most,
+  as few as 3, 8, 13 and 18 for the fastest. Friends have no rank S.
+- **One Spouse:** A character has rank S with one other character at most. A second
+  one is refused until the first is lowered.
+- **Pairs:** Only characters who can support each other in the game can have a rank,
+  and both have to be in the army.
+- **Family:** A child has no support of this kind with its parents or siblings.
+- **Chrom:** Chrom marries in chapter 11 at the latest, and what else the save
+  keeps about it is not decoded. So the marriage can't be changed after that.
 
 ## 6. Numerical Boundaries & Growth Caps
 

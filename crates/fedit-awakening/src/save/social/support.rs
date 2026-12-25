@@ -1,38 +1,63 @@
-//! Character support relationships and marriage invariants.
+//! Support ranks between characters, and how a save stores them.
 //!
-//! Owns support rank levels and the army-wide support table, enforcing the
-//! single S-rank (marriage) invariant and partnership compatibility.
+//! Each unit's record has one byte of support points for each character it can
+//! support, in an order that depends on the unit. Both units of a pair store the
+//! same points. This module knows the orders and what the points mean. Reading
+//! and changing them is up to [`crate::Save`].
+//!
+//! The orders were worked out by comparing real saves, and checked against public
+//! support lists. Where the saves don't settle a place, it stays unknown and
+//! supports that depend on it can't be read or changed.
 
-use std::collections;
 use std::fmt;
 
 use thiserror;
 
-use crate::save::roster::unit::character;
+use crate::save::roster::unit::character::Character;
 
-/// Errors that can occur when modifying support table ranks.
+/// Errors that can occur when reading or changing supports.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
   /// Characters cannot support each other.
-  #[error("characters '{a}' and '{b}' cannot support each other")]
+  #[error("{a} and {b} cannot support each other")]
   IncompatibleSupportPair {
     /// First character.
-    a: character::Character,
+    a: Character,
     /// Second character.
-    b: character::Character,
+    b: Character,
   },
-  /// Character is already married to another partner.
-  #[error("character '{character}' is already married to '{spouse}'")]
-  AlreadyMarried {
+  /// Friends and siblings have no S rank.
+  #[error("{a} and {b} cannot marry")]
+  CannotMarry {
+    /// First character.
+    a: Character,
+    /// Second character.
+    b: Character,
+  },
+  /// Where the save stores the support between two characters is not known.
+  #[error("fedit does not know where a save keeps the support of {a} and {b}")]
+  UnknownPlace {
+    /// First character.
+    a: Character,
+    /// Second character.
+    b: Character,
+  },
+  /// The character may be married to someone whose place is not known.
+  #[error("fedit can't tell whether {character} is already married")]
+  UnknownSpouse {
     /// Target character.
-    character: character::Character,
-    /// Existing spouse.
-    spouse: character::Character,
+    character: Character,
+  },
+  /// Character is not one of the player's units.
+  #[error("{character} is not in the army")]
+  NotInArmy {
+    /// Missing character.
+    character: Character,
   },
 }
 
-/// Canonical support affinity ranks between character pairs.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Support ranks between character pairs, lowest first.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum SupportRank {
   /// No active support rank.
   None = 0,
@@ -44,6 +69,11 @@ pub enum SupportRank {
   A = 3,
   /// Rank S support (marriage / romantic union).
   S = 4,
+}
+
+impl SupportRank {
+  /// All ranks, lowest first.
+  pub const ALL: [Self; 5] = [Self::None, Self::C, Self::B, Self::A, Self::S];
 }
 
 impl fmt::Display for SupportRank {
@@ -58,219 +88,414 @@ impl fmt::Display for SupportRank {
   }
 }
 
-/// Canonical unordered character partnership key.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-struct PairKey(character::Character, character::Character);
+/// How many points a pair needs for each rank.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Pace {
+  /// Friends and siblings, who can't marry.
+  Friends,
+  /// The pairs that grow fastest.
+  Fast,
+  /// Pairs that grow faster than most.
+  Medium,
+  /// All other pairs.
+  Slow,
+}
 
-impl PairKey {
-  /// Creates a canonical unordered pair key.
-  fn new(a: character::Character, b: character::Character) -> Self {
-    if a <= b { Self(a, b) } else { Self(b, a) }
+impl Pace {
+  /// Returns the pace of a pair that can support each other.
+  pub(crate) fn of(a: Character, b: Character) -> Self {
+    use Character as C;
+    let is_pair = |x, y| (a, b) == (x, y) || (a, b) == (y, x);
+    let is_any = |pairs: &[(C, C)]| pairs.iter().any(|&(x, y)| is_pair(x, y));
+    if a.gender() == b.gender()
+      || is_any(&[(C::Chrom, C::Lissa), (C::Basilio, C::Flavia)])
+    {
+      return Self::Friends;
+    }
+    if is_any(&[
+      (C::Chrom, C::Sumia),
+      (C::Lissa, C::Vaike),
+      (C::Frederick, C::Maribelle),
+      (C::Virion, C::Cherche),
+      (C::Sully, C::Kellam),
+      (C::Stahl, C::Miriel),
+      (C::Ricken, C::Panne),
+      (C::Gaius, C::Tharja),
+      (C::Cordelia, C::Libra),
+      (C::Gregor, C::Nowi),
+      (C::Olivia, C::Henry),
+      (C::Lucina, C::Laurent),
+      (C::Owain, C::Kjelle),
+      (C::Inigo, C::Cynthia),
+      (C::Brady, C::Severa),
+      (C::Gerome, C::Nah),
+      (C::Yarne, C::Noire),
+    ]) {
+      return Self::Fast;
+    }
+    if is_any(&[
+      (C::Chrom, C::Sully),
+      (C::Chrom, C::Maribelle),
+      (C::Lissa, C::Frederick),
+      (C::Sully, C::Stahl),
+      (C::Vaike, C::Nowi),
+      (C::Miriel, C::Kellam),
+      (C::Ricken, C::Cherche),
+      (C::Panne, C::Libra),
+      (C::Gaius, C::Cordelia),
+      (C::Gregor, C::Olivia),
+      (C::Tharja, C::Henry),
+    ]) {
+      return Self::Medium;
+    }
+    Self::Slow
+  }
+
+  /// Returns the points stored when a pair has just reached C, B, A and S.
+  ///
+  /// A rank costs one point more than its conversation needs, because viewing
+  /// the conversation adds one.
+  const fn points(self) -> &'static [u8] {
+    match self {
+      Self::Friends => &[4, 10, 18],
+      Self::Fast => &[3, 8, 13, 18],
+      Self::Medium => &[4, 9, 14, 20],
+      Self::Slow => &[5, 10, 16, 22],
+    }
+  }
+
+  /// Returns the rank that stored points stand for.
+  pub(crate) fn rank(self, points: u8) -> SupportRank {
+    let reached = self.points().iter().filter(|&&p| p <= points).count();
+    SupportRank::ALL[reached]
+  }
+
+  /// Returns the points to store for a rank, or `None` if the pair can't have
+  /// it.
+  pub(crate) fn points_for(self, rank: SupportRank) -> Option<u8> {
+    match rank {
+      SupportRank::None => Some(0),
+      rank => self.points().get(rank as usize - 1).copied(),
+    }
   }
 }
 
-/// Army-wide support tracking table enforcing marriage and affinity rules.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct SupportTable {
-  /// Stored pairing ranks.
-  ranks: collections::HashMap<PairKey, SupportRank>,
-  /// Raw backing slice for the 62UD payload.
-  raw: Vec<u8>,
-}
+/// Fewest points that can stand for an S rank, whoever the partner is.
+pub(crate) const FEWEST_S_POINTS: u8 = 18;
 
-impl SupportTable {
-  /// Deserializes a support table from a 62UD payload slice.
-  #[must_use]
-  pub(crate) fn from_bytes(slice: &[u8]) -> Self {
-    let mut table = Self {
-      ranks: collections::HashMap::new(),
-      raw: slice.to_vec(),
-    };
-    if slice.len() >= 14 && &slice[8..12] == b"SUPP" {
-      let count = usize::from(u16::from_le_bytes([slice[12], slice[13]]));
-      let mut offset = 14;
-      for _ in 0..count {
-        if offset + 5 <= slice.len() {
-          let id_a = u16::from_le_bytes([slice[offset], slice[offset + 1]]);
-          let id_b = u16::from_le_bytes([slice[offset + 2], slice[offset + 3]]);
-          let rank_val = slice[offset + 4];
-          let rank = match rank_val {
-            1 => SupportRank::C,
-            2 => SupportRank::B,
-            3 => SupportRank::A,
-            4 => SupportRank::S,
-            _ => SupportRank::None,
-          };
-          let char_a = character::Character::from_raw(id_a);
-          let char_b = character::Character::from_raw(id_b);
-          let _ = table.set_rank(char_a, char_b, rank);
-          offset += 5;
-        }
-      }
-    }
-    table
-  }
-
-  /// Serializes the support table back into a 62UD payload slice.
-  pub(crate) fn write_back(&self, slice: &mut [u8]) {
-    let copy_len = self.raw.len().min(slice.len());
-    slice[..copy_len].copy_from_slice(&self.raw[..copy_len]);
-
-    if !self.ranks.is_empty() && slice.len() >= 14 {
-      slice[8..12].copy_from_slice(b"SUPP");
-      let count = u16::try_from(self.ranks.len()).unwrap_or(u16::MAX);
-      slice[12..14].copy_from_slice(&count.to_le_bytes());
-      let mut offset = 14;
-      for (key, &rank) in &self.ranks {
-        if offset + 5 <= slice.len() {
-          slice[offset..offset + 2]
-            .copy_from_slice(&key.0.raw_id().to_le_bytes());
-          slice[offset + 2..offset + 4]
-            .copy_from_slice(&key.1.raw_id().to_le_bytes());
-          slice[offset + 4] = rank as u8;
-          offset += 5;
-        }
-      }
-    }
-  }
-
-  /// Returns the current support rank between two characters.
-  #[must_use]
-  pub fn rank_between(
-    &self,
-    a: character::Character,
-    b: character::Character,
-  ) -> SupportRank {
-    if a == b {
-      return SupportRank::None;
-    }
-    self
-      .ranks
-      .get(&PairKey::new(a, b))
-      .copied()
-      .unwrap_or(SupportRank::None)
-  }
-
-  /// Returns the current spouse (S-support partner) of a character, if any.
-  #[must_use]
-  pub fn spouse_of(
-    &self,
-    character: character::Character,
-  ) -> Option<character::Character> {
-    for (key, &rank) in &self.ranks {
-      if rank == SupportRank::S {
-        if key.0 == character {
-          return Some(key.1);
-        } else if key.1 == character {
-          return Some(key.0);
-        }
-      }
-    }
+/// Lists characters by name, with `_` for a place that isn't settled.
+macro_rules! slots {
+  ($($name:tt),*) => {
+    &[$(slots!(@one $name)),*]
+  };
+  (@one _) => {
     None
+  };
+  (@one $name:ident) => {
+    Some(Character::$name)
+  };
+}
+
+/// Returns who each of a character's support bytes is for.
+///
+/// `None` is a place whose partner isn't settled. The list is empty for a
+/// character whose supports no save has shown.
+#[expect(
+  clippy::too_many_lines,
+  reason = "one table with a line for each character"
+)]
+pub(crate) const fn partners(
+  character: Character,
+) -> &'static [Option<Character>] {
+  match character {
+    Character::RobinM => slots![
+      Chrom, Vaike, Virion, Frederick, Stahl, Kellam, LonQu, Ricken, Libra,
+      Gaius, Gregor, Henry, Donnel, Owain, Inigo, Brady, Gerome, Yarne, _, _,
+      _, _, _, Basilio, Lissa, Sully, Miriel, Sumia, Maribelle, Panne,
+      Cordelia, Nowi, Tharja, Olivia, Cherche, Lucina, SayRi, _, Cynthia, _,
+      Noire, Nah, Tiki, Anna, _, _, _
+    ],
+    Character::RobinF => slots![
+      Lissa, _, _, Sully, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _, Chrom, Frederick, Virion, Vaike, Stahl, _, _, _, _, Gaius, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _
+    ],
+    Character::Chrom => slots![
+      RobinM, RobinF, Lissa, Vaike, Gaius, Sumia, Sully, Maribelle, Olivia,
+      Frederick
+    ],
+    Character::Lissa => slots![
+      RobinF, RobinM, Chrom, Maribelle, Frederick, Stahl, Kellam, Ricken,
+      Vaike, Libra, LonQu, Gregor, Gaius, Virion, Henry, Donnel
+    ],
+    Character::Frederick => slots![
+      RobinM, RobinF, Henry, Virion, Sumia, Lissa, Sully, Maribelle, Cordelia,
+      Panne, Nowi, Olivia, Cherche, Miriel, Tharja, Chrom
+    ],
+    Character::Virion => slots![
+      RobinM, RobinF, Libra, Frederick, Lissa, Sully, Maribelle, Cordelia,
+      Panne, Nowi, Olivia, Cherche, Miriel, Tharja
+    ],
+    Character::Sully => slots![
+      RobinF, RobinM, Miriel, Sumia, Chrom, Frederick, Stahl, Kellam, Ricken,
+      Vaike, Libra, LonQu, Gregor, Gaius, Virion, Henry, Donnel
+    ],
+    Character::Vaike => slots![
+      RobinM, RobinF, LonQu, Chrom, Lissa, Sully, Maribelle, Cordelia, Panne,
+      Nowi, Olivia, Cherche, Miriel, Tharja
+    ],
+    Character::Stahl => slots![
+      RobinM, RobinF, Donnel, Kellam, Lissa, Sully, Maribelle, Cordelia, Panne,
+      Nowi, Olivia, Cherche, Miriel, Tharja
+    ],
+    Character::Miriel => slots![
+      RobinF, RobinM, Sully, Cherche, Frederick, Stahl, Kellam, Ricken, Vaike,
+      Libra, LonQu, Gregor, Gaius, Virion, Henry, Donnel
+    ],
+    Character::Kellam => slots![
+      RobinM, RobinF, Donnel, Stahl, Lissa, Sully, Maribelle, Cordelia, Panne,
+      Nowi, Olivia, Cherche, Miriel, Tharja
+    ],
+    Character::Sumia => slots![
+      RobinF, RobinM, Sully, Cordelia, Chrom, Frederick, Gaius, Henry
+    ],
+    Character::LonQu => slots![
+      RobinM, RobinF, Vaike, Gregor, Lissa, Sully, Maribelle, Cordelia, Panne,
+      Nowi, Olivia, Cherche, Miriel, Tharja
+    ],
+    Character::Ricken => slots![
+      RobinM, RobinF, Gregor, Henry, Lissa, Sully, Maribelle, Cordelia, Panne,
+      Nowi, Olivia, Cherche, Miriel, Tharja
+    ],
+    Character::Maribelle => slots![
+      RobinF, RobinM, Olivia, Lissa, Chrom, Frederick, Stahl, Kellam, Ricken,
+      Vaike, Libra, LonQu, Gregor, Gaius, Virion, Henry, Donnel
+    ],
+    Character::Panne => slots![
+      RobinF, RobinM, Cordelia, Olivia, Frederick, Stahl, Kellam, Ricken,
+      Vaike, Libra, LonQu, Gregor, Gaius, Virion, Henry, Donnel
+    ],
+    Character::Gaius => slots![
+      RobinM, RobinF, Libra, Chrom, Sumia, Lissa, Sully, Maribelle, Cordelia,
+      Panne, Nowi, Olivia, Cherche, Miriel, Tharja
+    ],
+    Character::Cordelia => slots![
+      RobinF, RobinM, Panne, Sumia, Frederick, Stahl, Kellam, Ricken, Vaike,
+      Libra, LonQu, Gregor, Gaius, Virion, Henry, Donnel
+    ],
+    Character::Gregor => slots![
+      RobinM, RobinF, Ricken, LonQu, Lissa, Sully, Maribelle, Cordelia, Panne,
+      Nowi, Olivia, Cherche, Miriel, Tharja
+    ],
+    Character::Nowi => slots![
+      RobinF, RobinM, Cherche, Tharja, Frederick, Stahl, Kellam, Ricken, Vaike,
+      Libra, LonQu, Gregor, Gaius, Virion, Henry, Donnel
+    ],
+    Character::Libra => slots![
+      RobinM, RobinF, Virion, Gaius, Lissa, Sully, Maribelle, Cordelia, Panne,
+      Nowi, Olivia, Cherche, Miriel, Tharja
+    ],
+    Character::Tharja => slots![
+      RobinF, RobinM, Nowi, Frederick, Stahl, Kellam, Ricken, Vaike, Libra,
+      LonQu, Gregor, Gaius, Virion, Henry, Donnel
+    ],
+    Character::Olivia => slots![
+      RobinF, RobinM, Maribelle, Panne, Chrom, Frederick, Stahl, Kellam,
+      Ricken, Vaike, Libra, LonQu, Gregor, Gaius, Virion, Henry, Donnel
+    ],
+    Character::Cherche => slots![
+      RobinF, RobinM, Nowi, Miriel, Frederick, Stahl, Kellam, Ricken, Vaike,
+      Libra, LonQu, Gregor, Gaius, Virion, Henry, Donnel
+    ],
+    Character::Henry => slots![
+      RobinM, RobinF, Frederick, Ricken, Sumia, Lissa, Sully, Maribelle,
+      Cordelia, Panne, Nowi, Olivia, Cherche, Miriel, Tharja
+    ],
+    Character::Lucina => slots![
+      RobinF, RobinM, Kjelle, Tiki, _, _, Owain, Inigo, Brady, Yarne, Laurent,
+      MorganM
+    ],
+    Character::SayRi | Character::Anna => slots![RobinF, RobinM, Tiki],
+    Character::Basilio => slots![RobinM, RobinF, Flavia],
+    Character::Flavia => slots![RobinF, RobinM, Basilio],
+    Character::Donnel => slots![
+      RobinM, RobinF, Stahl, Kellam, Lissa, Sully, Maribelle, Cordelia, Panne,
+      Nowi, Olivia, Cherche, Miriel, Tharja
+    ],
+    Character::Owain => slots![
+      RobinM, RobinF, Inigo, MorganM, Brady, Lucina, Kjelle, Cynthia, Severa,
+      Noire, Nah, MorganF
+    ],
+    Character::Inigo => slots![
+      RobinM, RobinF, Gerome, Brady, Owain, Lucina, Kjelle, Cynthia, Severa,
+      Noire, Nah, MorganF
+    ],
+    Character::Brady => slots![
+      RobinM, RobinF, Yarne, Inigo, Owain, Lucina, Kjelle, Cynthia, Severa,
+      Noire, Nah, MorganF
+    ],
+    Character::Kjelle => slots![
+      RobinF, RobinM, Severa, Lucina, Gerome, Owain, Inigo, Brady, Yarne,
+      Laurent, MorganM
+    ],
+    Character::Cynthia => slots![
+      RobinF, RobinM, Nah, Severa, Lucina, Gerome, Owain, Inigo, Brady, Yarne,
+      Laurent, MorganM
+    ],
+    Character::Severa => slots![
+      _, _, Kjelle, Cynthia, Noire, Gerome, Owain, Inigo, Brady, Yarne,
+      Laurent, MorganM
+    ],
+    Character::Gerome => slots![
+      RobinM, RobinF, Laurent, Inigo, Lucina, Kjelle, Cynthia, Severa, Noire,
+      Nah, MorganF
+    ],
+    Character::MorganF => {
+      slots![Noire, Owain, Gerome, Nah, Inigo, Brady, Yarne, Laurent]
+    }
+    Character::Yarne => slots![
+      RobinM, RobinF, Brady, MorganM, Laurent, Lucina, Kjelle, Cynthia, Severa,
+      Noire, Nah, MorganF
+    ],
+    Character::Laurent => slots![
+      _, _, Gerome, Yarne, Lucina, Kjelle, Cynthia, Severa, Noire, Nah, MorganF
+    ],
+    Character::Noire => slots![
+      RobinF, RobinM, Severa, MorganF, Gerome, Owain, Inigo, Brady, Yarne,
+      Laurent, MorganM
+    ],
+    Character::Nah => slots![
+      RobinF, RobinM, MorganF, Tiki, Cynthia, _, _, Inigo, Brady, Yarne,
+      Laurent, MorganM
+    ],
+    Character::Tiki => slots![RobinF, RobinM, Lucina, Anna, Nah, SayRi],
+    _ => &[],
   }
+}
 
-  /// Sets the support rank between two characters.
-  ///
-  /// # Invariants Enforced
-  ///
-  /// - A character cannot support themselves.
-  /// - **Single Marriage Invariant**: A character can have at most one active S-rank.
-  ///   Attempting to set an S-rank when either partner is already married returns
-  ///   [`Error::AlreadyMarried`].
-  ///
-  /// # Errors
-  ///
-  /// - Returns [`Error::IncompatibleSupportPair`] if `a == b`.
-  /// - Returns [`Error::AlreadyMarried`] if setting rank S and either unit
-  ///   is already married to another character.
-  pub(crate) fn set_rank(
-    &mut self,
-    a: character::Character,
-    b: character::Character,
-    rank: SupportRank,
-  ) -> Result<(), Error> {
-    if a == b {
-      return Err(Error::IncompatibleSupportPair { a, b });
-    }
+/// Returns the place of `partner` among a character's support bytes.
+pub(crate) fn place(character: Character, partner: Character) -> Option<usize> {
+  partners(character)
+    .iter()
+    .position(|slot| *slot == Some(partner))
+}
 
-    if rank == SupportRank::S {
-      if let Some(spouse) = self.spouse_of(a)
-        && spouse != b
-      {
-        return Err(Error::AlreadyMarried {
-          character: a,
-          spouse,
-        });
-      }
-      if let Some(spouse) = self.spouse_of(b)
-        && spouse != a
-      {
-        return Err(Error::AlreadyMarried {
-          character: b,
-          spouse,
-        });
-      }
-    }
-
-    let key = PairKey::new(a, b);
-    if rank == SupportRank::None {
-      self.ranks.remove(&key);
-    } else {
-      self.ranks.insert(key, rank);
-    }
-    Ok(())
+/// Returns where each of two characters stores their support: the place in the
+/// record of `a`, then the one in the record of `b`.
+///
+/// # Errors
+///
+/// Returns [`Error::IncompatibleSupportPair`] if the characters can't support
+/// each other, or [`Error::UnknownPlace`] if one of the places isn't settled.
+pub(crate) fn places(
+  a: Character,
+  b: Character,
+) -> Result<(usize, usize), Error> {
+  if let (Some(in_a), Some(in_b)) = (place(a, b), place(b, a)) {
+    return Ok((in_a, in_b));
+  }
+  let rules_out = |character, partner| {
+    let slots = partners(character);
+    let is_settled = !slots.is_empty() && slots.iter().all(Option::is_some);
+    is_settled && place(character, partner).is_none()
+  };
+  let is_same_kind = a.is_robin() && b.is_robin();
+  if a == b || is_same_kind || rules_out(a, b) || rules_out(b, a) {
+    Err(Error::IncompatibleSupportPair { a, b })
+  } else {
+    Err(Error::UnknownPlace { a, b })
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::save::roster::Gender;
 
-  #[test]
-  fn test_single_marriage_invariant() {
-    let mut table = SupportTable::from_bytes(&[]);
-    let chrom = character::Character::Chrom;
-    let sumia = character::Character::Sumia;
-    let robin = character::Character::RobinF;
-
-    assert_eq!(table.rank_between(chrom, sumia), SupportRank::None);
-    assert_eq!(table.spouse_of(chrom), None);
-
-    // Set rank S between Chrom and Sumia
-    assert!(table.set_rank(chrom, sumia, SupportRank::S).is_ok());
-    assert_eq!(table.rank_between(chrom, sumia), SupportRank::S);
-    assert_eq!(table.spouse_of(chrom), Some(sumia));
-    assert_eq!(table.spouse_of(sumia), Some(chrom));
-
-    // Attempting to set rank S between Chrom and Robin fails with AlreadyMarried
-    let err = table.set_rank(chrom, robin, SupportRank::S);
-    assert!(err.is_err());
-    match err.unwrap_err() {
-      Error::AlreadyMarried { character, spouse } => {
-        assert_eq!(character, chrom);
-        assert_eq!(spouse, sumia);
-      }
-      other @ Error::IncompatibleSupportPair { .. } => {
-        panic!("expected AlreadyMarried error, got: {other:?}");
-      }
-    }
-
-    // Attempting self-support fails
-    assert!(table.set_rank(chrom, chrom, SupportRank::A).is_err());
+  /// Every character, with those that no save showed.
+  fn everyone() -> impl Iterator<Item = Character> {
+    (0..=51).map(Character::from_id).filter(|c| c.is_unique())
   }
 
   #[test]
-  fn test_support_table_payload_roundtrip() {
-    let mut table = SupportTable::from_bytes(&[]);
-    let chrom = character::Character::Chrom;
-    let sumia = character::Character::Sumia;
-    assert!(table.set_rank(chrom, sumia, SupportRank::S).is_ok());
+  fn test_settled_places_agree_with_each_other() {
+    let mut pairs = 0;
+    for a in everyone() {
+      let slots = partners(a);
+      for (index, b) in slots.iter().enumerate() {
+        let Some(b) = *b else {
+          continue;
+        };
+        assert!(!slots[..index].contains(&Some(b)), "{a} lists {b} twice");
+        match places(a, b) {
+          Ok((in_a, in_b)) => {
+            assert_eq!((in_b, in_a), places(b, a).expect("same pair"));
+            pairs += 1;
+          }
+          Err(err) => assert_eq!(err, Error::UnknownPlace { a, b }),
+        }
+      }
+    }
+    assert!(pairs > 400, "{pairs}");
+  }
 
-    let mut buf = vec![0u8; 100];
-    table.write_back(&mut buf);
+  #[test]
+  fn test_pairs_that_cannot_support() {
+    use Character as C;
+    for (a, b) in [
+      (C::Chrom, C::Chrom),
+      (C::Chrom, C::Cordelia),
+      (C::RobinM, C::RobinF),
+      (C::Lissa, C::Walhart),
+      (C::MorganF, C::RobinM),
+    ] {
+      let expected = Err(Error::IncompatibleSupportPair { a, b });
+      assert_eq!(places(a, b), expected);
+    }
+    for (a, b) in [(C::Severa, C::RobinM), (C::RobinF, C::Walhart)] {
+      assert_eq!(places(a, b), Err(Error::UnknownPlace { a, b }));
+    }
+  }
 
-    let reloaded = SupportTable::from_bytes(&buf);
-    assert_eq!(reloaded.rank_between(chrom, sumia), SupportRank::S);
-    assert_eq!(reloaded.spouse_of(chrom), Some(sumia));
+  #[test]
+  fn test_points_stand_for_ranks() {
+    let pace = Pace::of(Character::Chrom, Character::RobinF);
+    assert_eq!(pace, Pace::Slow);
+    assert_eq!(pace, Pace::of(Character::RobinF, Character::Chrom));
+    let ranks = [0, 4, 5, 9, 10, 16, 21, 22, 255].map(|p| pace.rank(p));
+    let expected = [
+      SupportRank::None,
+      SupportRank::None,
+      SupportRank::C,
+      SupportRank::C,
+      SupportRank::B,
+      SupportRank::A,
+      SupportRank::A,
+      SupportRank::S,
+      SupportRank::S,
+    ];
+    assert_eq!(ranks, expected);
+
+    for pace in [Pace::Friends, Pace::Fast, Pace::Medium, Pace::Slow] {
+      for rank in SupportRank::ALL {
+        match pace.points_for(rank) {
+          Some(points) => assert_eq!(pace.rank(points), rank),
+          None => assert_eq!((pace, rank), (Pace::Friends, SupportRank::S)),
+        }
+      }
+      let marriage = pace.points_for(SupportRank::S);
+      assert!(marriage.is_none_or(|points| points >= FEWEST_S_POINTS));
+    }
+  }
+
+  #[test]
+  fn test_friends_cannot_marry() {
+    use Character as C;
+    let pace = |a, b| Pace::of(a, b);
+    assert_eq!(pace(C::Chrom, C::Lissa), Pace::Friends);
+    assert_eq!(pace(C::Chrom, C::Frederick), Pace::Friends);
+    assert_eq!(pace(C::Chrom, C::Sumia), Pace::Fast);
+    assert_eq!(pace(C::Lissa, C::Frederick), Pace::Medium);
+    assert_eq!(C::Lissa.gender(), Gender::Female);
   }
 }

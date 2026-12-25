@@ -305,6 +305,20 @@ impl UnitGroups {
     self.blue.iter_mut().chain(&mut self.main)
   }
 
+  /// Iterates mutably over the units of every group.
+  pub(crate) fn all_mut(&mut self) -> impl Iterator<Item = &mut unit::Unit> {
+    [
+      &mut self.blue,
+      &mut self.red,
+      &mut self.green,
+      &mut self.main,
+      &mut self.dead,
+      &mut self.other,
+    ]
+    .into_iter()
+    .flatten()
+  }
+
   /// Returns a slice of deployed player combatants on battle maps.
   #[must_use]
   pub fn blue(&self) -> &[unit::Unit] {
