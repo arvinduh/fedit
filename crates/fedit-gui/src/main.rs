@@ -172,10 +172,7 @@ fn open_save_path(
           .preview()
           .difficulty()
           .map_or_else(|| "Unknown".to_string(), |d| format!("{d:?}")),
-        mode: slot_data
-          .preview()
-          .mode()
-          .map_or_else(|| "Unknown".to_string(), |m| format!("{m:?}")),
+        mode: format!("{:?}", slot_data.preview().mode()),
         play_time: slot_data.preview().play_time().to_string(),
         gold: slot_data.gold(),
         unit_count: slot_data.roster.len(),

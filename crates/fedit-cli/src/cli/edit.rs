@@ -91,10 +91,12 @@ impl EditArgs {
       slot.set_gold(gold)?;
     }
     if let Some(ref name) = self.avatar_name {
-      slot.preview_mut().set_avatar_name(name);
+      let mut avatar = slot.avatar_customization()?;
+      avatar.name.clone_from(name);
+      slot.set_avatar_customization(&avatar)?;
     }
     if let Some(diff) = self.difficulty {
-      slot.preview_mut().set_difficulty(diff.into());
+      slot.set_difficulty(diff.into())?;
     }
     if let Some(t) = self.play_time.as_deref().and_then(parse_play_time) {
       slot.set_play_time(t);

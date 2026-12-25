@@ -12,7 +12,7 @@ fn test_chapter0_save_roundtrip() {
   assert_eq!(slot.preview().chapter_title(), "Chapter 19: The Conqueror");
   assert_eq!(
     slot.preview().difficulty(),
-    Some(awakening::Difficulty::Hard)
+    Some(awakening::Difficulty::Lunatic)
   );
   assert_eq!(slot.roster.len(), 25);
   let sayri = slot.find_unit_by_name("say'ri").expect("say'ri exists");
@@ -75,7 +75,7 @@ fn test_chapter0_save_roundtrip() {
   );
   assert_eq!(
     reloaded.preview().difficulty(),
-    Some(awakening::Difficulty::Hard)
+    Some(awakening::Difficulty::Lunatic)
   );
   assert_eq!(reloaded.gold(), 999_999);
   assert_eq!(reloaded.user().gold(), 999_999);
@@ -104,7 +104,8 @@ fn test_map0_save_roundtrip() {
 #[test]
 fn test_casual_mode_and_story_anchor_safeguards() {
   let mut slot = awakening::Save::from_bytes(CHAPTER0).expect("parse slot");
-  assert_eq!(slot.preview().mode(), Some(awakening::GameMode::Classic));
+  assert_eq!(slot.preview().mode(), awakening::GameMode::Casual);
+  slot.set_mode(awakening::GameMode::Classic);
 
   let chrom_idx = slot
     .roster
@@ -131,7 +132,7 @@ fn test_casual_mode_and_story_anchor_safeguards() {
   );
 
   slot.set_mode(awakening::GameMode::Casual);
-  assert_eq!(slot.preview().mode(), Some(awakening::GameMode::Casual));
+  assert_eq!(slot.preview().mode(), awakening::GameMode::Casual);
 
   let virion = &slot.roster[virion_idx];
   assert_eq!(virion.status(), awakening::roster::UnitStatus::Active);
@@ -146,6 +147,7 @@ fn test_casual_mode_and_story_anchor_safeguards() {
 #[test]
 fn test_availability_abstraction_and_force_deploy_protection() {
   let mut slot = awakening::Save::from_bytes(CHAPTER0).expect("parse slot");
+  slot.set_mode(awakening::GameMode::Classic);
   let chrom_idx = slot
     .roster
     .iter()
@@ -184,6 +186,7 @@ fn test_availability_abstraction_and_force_deploy_protection() {
 #[test]
 fn test_chapter_rollback_dead_recruitment_conflict() {
   let mut slot = awakening::Save::from_bytes(CHAPTER0).expect("parse slot");
+  slot.set_mode(awakening::GameMode::Classic);
   let cordelia_idx = slot
     .roster
     .iter()
@@ -472,7 +475,7 @@ fn test_save_forge_creation_and_map_group_mutations() {
     .expect("spawn gangrel on map0");
   assert_eq!(map_slot.enemy_units().len(), initial_red + 1);
 
-  // A battle save cannot be resized yet, so writing it is refused.
+  // New unit records are not understood yet, so writing one is refused.
   assert!(matches!(
     map_slot.to_bytes(),
     Err(awakening::save::Error::UnsupportedEdit { .. })

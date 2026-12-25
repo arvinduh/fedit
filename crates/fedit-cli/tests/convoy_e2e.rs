@@ -43,6 +43,27 @@ fn test_convoy_cli() {
   assert!(m_out.status.success(), "mutate status ok");
   assert!(file.with_extension("bak").exists(), "backup exists");
 
+  let removed = process::Command::new(bin)
+    .args([
+      "convoy",
+      file.to_str().unwrap(),
+      "--slot",
+      "1",
+      "--uses",
+      "0",
+    ])
+    .status()
+    .expect("remove item");
+  assert!(removed.success(), "remove status ok");
+  let listed = process::Command::new(bin)
+    .args(["convoy", file.to_str().unwrap(), "--json"])
+    .output()
+    .expect("list convoy");
+  assert!(
+    !String::from_utf8_lossy(&listed.stdout).contains("\"item_id\": 1,"),
+    "item stays removed"
+  );
+
   let dir_out = process::Command::new(bin)
     .args(["convoy", tmp.to_str().unwrap()])
     .status()

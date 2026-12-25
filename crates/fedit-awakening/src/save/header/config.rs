@@ -40,18 +40,6 @@ pub enum GameMode {
   Casual = 1,
 }
 
-impl GameMode {
-  /// Converts a raw byte to a game mode variant.
-  #[must_use]
-  pub(crate) const fn from_raw(raw: u8) -> Option<Self> {
-    match raw {
-      0 => Some(Self::Classic),
-      1 => Some(Self::Casual),
-      _ => None,
-    }
-  }
-}
-
 impl fmt::Display for Difficulty {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {

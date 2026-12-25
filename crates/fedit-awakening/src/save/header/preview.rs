@@ -9,6 +9,18 @@ use crate::save::utils::time;
 /// Expected byte length of the uncompressed slot preview header.
 pub const PREVIEW_LEN: usize = 0xC0;
 
+/// Offset of the campaign flags, mirrored from the RESU block.
+const MODE_FLAGS: usize = 8;
+
+/// Bit of [`MODE_FLAGS`] that is set in Casual mode.
+const CASUAL_FLAG: u8 = 0x04;
+
+/// Offset of the flag byte whose lowest bit marks Lunatic+.
+const LUNATIC_PLUS: usize = 9;
+
+/// Offset of the difficulty byte, mirrored from the RESU block.
+const DIFFICULTY: usize = 13;
+
 /// Borrowed zero-allocation view over a 192-byte slot preview header.
 #[derive(Clone, Copy, Debug)]
 pub struct PreviewRef<'a> {
@@ -38,19 +50,23 @@ impl<'a> PreviewRef<'a> {
   /// Game difficulty setting.
   #[must_use]
   pub fn difficulty(self) -> Option<config::Difficulty> {
-    config::Difficulty::from_raw((self.raw[8] >> 2) & 0x03)
+    match config::Difficulty::from_raw(self.raw[DIFFICULTY])? {
+      config::Difficulty::Lunatic if self.raw[LUNATIC_PLUS] & 0x01 != 0 => {
+        Some(config::Difficulty::LunaticPlus)
+      }
+      config::Difficulty::LunaticPlus => None,
+      difficulty => Some(difficulty),
+    }
   }
 
   /// Permanent death mode.
   #[must_use]
-  pub fn mode(self) -> Option<config::GameMode> {
-    config::GameMode::from_raw(self.raw[9])
-  }
-
-  /// Current chapter index.
-  #[must_use]
-  pub fn chapter_id(self) -> u16 {
-    u16::from_le_bytes([self.raw[12], self.raw[13]])
+  pub fn mode(self) -> config::GameMode {
+    if self.raw[MODE_FLAGS] & CASUAL_FLAG != 0 {
+      config::GameMode::Casual
+    } else {
+      config::GameMode::Classic
+    }
   }
 
   /// Avatar character name.
@@ -111,25 +127,21 @@ impl<'a> PreviewMut<'a> {
     Self { raw }
   }
 
-  /// Updates game difficulty setting.
-  pub fn set_difficulty(&mut self, difficulty: config::Difficulty) {
-    self.raw[8] = (self.raw[8] & !0x0C) | ((difficulty as u8) << 2);
+  /// Updates the difficulty byte to 0 (Normal), 1 (Hard) or 2 (Lunatic).
+  pub(crate) fn set_difficulty(&mut self, raw: u8) {
+    self.raw[DIFFICULTY] = raw;
   }
 
   /// Updates permanent death mode.
-  pub fn set_mode(&mut self, mode: config::GameMode) {
-    self.raw[9] = mode as u8;
-  }
-
-  /// Updates current chapter ID.
-  pub fn set_chapter_id(&mut self, chapter: u16) {
-    let bytes = chapter.to_le_bytes();
-    self.raw[12] = bytes[0];
-    self.raw[13] = bytes[1];
+  pub(crate) fn set_mode(&mut self, mode: config::GameMode) {
+    match mode {
+      config::GameMode::Casual => self.raw[MODE_FLAGS] |= CASUAL_FLAG,
+      config::GameMode::Classic => self.raw[MODE_FLAGS] &= !CASUAL_FLAG,
+    }
   }
 
   /// Updates avatar character name.
-  pub fn set_avatar_name(&mut self, name: &str) {
+  pub(crate) fn set_avatar_name(&mut self, name: &str) {
     text::write_utf16le(&mut self.raw[0x10..0x2A], name);
   }
 
@@ -161,17 +173,15 @@ mod tests {
   #[test]
   fn test_preview_header_parsing() {
     let mut raw = [0u8; PREVIEW_LEN];
-    raw[8] = 0x04; // Hard difficulty
-    raw[9] = 0x00; // Classic mode
-    raw[12] = 0x13; // Chapter 19
+    raw[MODE_FLAGS] = 0x20; // Classic mode
+    raw[DIFFICULTY] = 1; // Hard difficulty
     text::write_utf16le(&mut raw[0x10..0x2A], "Robin");
     text::write_utf16le(&mut raw[0x2A..0x4A], "Chapter 19");
     text::write_utf16le(&mut raw[0x4A..0x6A], "The Conqueror");
 
     let p = PreviewRef::from_bytes(&raw);
     assert_eq!(p.difficulty(), Some(config::Difficulty::Hard));
-    assert_eq!(p.mode(), Some(config::GameMode::Classic));
-    assert_eq!(p.chapter_id(), 19);
+    assert_eq!(p.mode(), config::GameMode::Classic);
     assert_eq!(p.avatar_name(), "Robin");
     assert_eq!(p.chapter_title(), "Chapter 19: The Conqueror");
   }
@@ -180,13 +190,13 @@ mod tests {
   fn test_preview_mutators() {
     let mut raw = [0u8; PREVIEW_LEN];
     let mut pm = PreviewMut::from_bytes(&mut raw);
-    pm.set_difficulty(config::Difficulty::Lunatic);
+    pm.set_difficulty(2);
     pm.set_mode(config::GameMode::Casual);
     pm.set_avatar_name("Chrom");
 
     let p = PreviewRef::from_bytes(&raw);
     assert_eq!(p.difficulty(), Some(config::Difficulty::Lunatic));
-    assert_eq!(p.mode(), Some(config::GameMode::Casual));
+    assert_eq!(p.mode(), config::GameMode::Casual);
     assert_eq!(p.avatar_name(), "Chrom");
   }
 }

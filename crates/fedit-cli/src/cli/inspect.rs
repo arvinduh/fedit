@@ -55,11 +55,7 @@ impl InspectArgs {
         p.difficulty()
           .map_or_else(|| "Unknown".to_string(), |d| d.to_string()),
       ),
-      (
-        "Mode:",
-        p.mode()
-          .map_or_else(|| "Unknown".to_string(), |m| m.to_string()),
-      ),
+      ("Mode:", p.mode().to_string()),
       ("Gold:", slot.gold().to_string()),
       ("Play Time:", p.play_time().to_string()),
       ("Roster Count:", slot.roster.len().to_string()),

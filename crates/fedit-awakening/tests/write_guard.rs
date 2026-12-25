@@ -80,29 +80,29 @@ fn test_supported_edits_still_write() {
 
 #[test]
 fn test_campaign_edits_refused() {
-  assert_refused(CHAPTER0, "changing the difficulty", |s| {
-    s.preview_mut()
-      .set_difficulty(awakening::Difficulty::Lunatic);
-  });
   assert_refused(CHAPTER0, "changing the game mode", |s| {
-    s.set_mode(awakening::GameMode::Casual);
+    s.set_mode(awakening::GameMode::Classic);
   });
   assert_refused(CHAPTER0, "changing the chapter", |s| {
     s.set_chapter(12).expect("set chapter");
   });
+  let mut save = load(CHAPTER0);
+  assert!(
+    save
+      .set_difficulty(awakening::Difficulty::LunaticPlus)
+      .is_err()
+  );
 }
 
 #[test]
-fn test_avatar_edits_refused() {
-  assert_refused(CHAPTER0, "changing the avatar name", |s| {
-    s.preview_mut().set_avatar_name("Morgan");
-  });
-  assert_refused(CHAPTER0, "changing the avatar", |s| {
+fn test_avatar_gender_edits_refused() {
+  let expected = "changing the avatar's gender";
+  assert_refused(CHAPTER0, expected, |s| {
     let mut custom = s.avatar_customization().expect("read avatar");
-    custom.hair_color = Rgb::new(1, 2, 3);
+    custom.gender = Gender::Male;
     s.set_avatar_customization(&custom).expect("set avatar");
   });
-  assert_refused(CHAPTER0, "changing the avatar", |s| {
+  assert_refused(CHAPTER0, expected, |s| {
     let robin = index_of(s, Character::RobinF);
     s.roster[robin]
       .set_gender(Gender::Male)
@@ -116,7 +116,7 @@ fn test_status_edits_refused() {
   for status in [UnitStatus::Dead, UnitStatus::Retreated] {
     assert_refused(CHAPTER0, expected, |s| {
       let unit = index_of(s, Character::Frederick);
-      s.set_unit_status(unit, status).expect("set status");
+      s.roster[unit].set_status(status).expect("set status");
     });
   }
 }
@@ -126,17 +126,15 @@ fn test_killing_then_reviving_keeps_stats() {
   let mut save = load(CHAPTER0);
   let unit = index_of(&save, Character::Frederick);
   let growths = save.roster[unit].growths();
-  save
-    .set_unit_status(unit, UnitStatus::Dead)
+  save.roster[unit]
+    .set_status(UnitStatus::Dead)
     .expect("kill unit");
-  save
-    .set_unit_status(unit, UnitStatus::Active)
-    .expect("revive unit");
+  save.roster[unit].revive();
   assert_eq!(save.roster[unit].growths(), growths);
 }
 
 #[test]
-fn test_storage_edits_refused() {
+fn test_support_edits_refused() {
   assert_refused(CHAPTER0, "changing supports or marriages", |s| {
     s.supports
       .set_rank(
@@ -146,26 +144,19 @@ fn test_storage_edits_refused() {
       )
       .expect("set rank");
   });
-  let removed = "removing items from the convoy";
-  assert_refused(CHAPTER0, removed, |s| {
-    s.convoy.set_durability(1, 0).expect("remove item");
-  });
-  assert_refused(CHAPTER0, removed, |s| {
-    s.forge_convoy_item(2, "Copy", 1, 0, 0).expect("forge item");
-  });
 }
 
 #[test]
-fn test_battle_save_resizing_refused() {
-  let units = "adding, removing or replacing units in a battle save";
-  assert_refused(MAP0, units, |s| {
+fn test_unit_membership_edits_refused() {
+  let expected = "adding, removing or replacing units";
+  assert_refused(MAP0, expected, |s| {
     s.bookmark_spawn_enemy(Character::Unknown(100), Class::Soldier, [31, 31])
       .expect("spawn enemy");
   });
-  assert_refused(MAP0, units, |s| {
+  assert_refused(MAP0, expected, |s| {
     s.bookmark_deploy_unit(0, [31, 31]).expect("deploy unit");
   });
-  assert_refused(MAP1, units, |s| {
+  assert_refused(MAP1, expected, |s| {
     let unit = s
       .deployed_units()
       .iter()
@@ -173,12 +164,169 @@ fn test_battle_save_resizing_refused() {
       .expect("Frederick deployed");
     s.bookmark_undeploy_unit(unit).expect("undeploy unit");
   });
-  assert_refused(
-    MAP0,
-    "adding or removing forged weapons in a battle save",
-    |s| {
-      s.forge_and_store(ItemType::IronSword, "New", 1, 0, 0, None)
-        .expect("forge weapon");
-    },
-  );
+  assert_refused(CHAPTER0, expected, |s| {
+    s.roster
+      .add_unit(Character::Donnel, Class::Villager)
+      .expect("add unit");
+  });
+  assert_refused(CHAPTER0, expected, |s| {
+    let vaike = index_of(s, Character::Vaike);
+    s.roster[vaike]
+      .set_character(Character::Chrom)
+      .expect("rename unit");
+  });
+}
+
+/// Unpacked contents of a save: the preview header, then the payload.
+fn unpacked(raw: &[u8]) -> Vec<u8> {
+  let container = compress::unpack(raw).expect("unpack save");
+  [container.preview, container.payload].concat()
+}
+
+/// Finds a block in an unpacked save by its tag.
+fn block(bytes: &[u8], tag: [u8; 4]) -> usize {
+  bytes
+    .windows(4)
+    .position(|w| w == tag)
+    .expect("block present")
+}
+
+/// Applies `edit` and returns the unpacked offsets it changed on disk.
+fn changed_bytes(raw: &[u8], edit: impl FnOnce(&mut Save)) -> Vec<usize> {
+  let mut save = load(raw);
+  edit(&mut save);
+  let before = unpacked(raw);
+  let after = unpacked(&save.to_bytes().expect("write save"));
+  assert_eq!(before.len(), after.len(), "edit resized the save");
+  (0..before.len())
+    .filter(|&i| before[i] != after[i])
+    .collect()
+}
+
+#[test]
+fn test_difficulty_changes_only_its_two_bytes() {
+  for (raw, difficulty) in [
+    (CHAPTER0, awakening::Difficulty::Normal),
+    (MAP0, awakening::Difficulty::Lunatic),
+  ] {
+    let changed = changed_bytes(raw, |s| {
+      s.set_difficulty(difficulty).expect("set difficulty");
+    });
+    let bytes = unpacked(raw);
+    // The campaign copy sits right in front of the gold amount.
+    let gold = load(raw).gold().to_le_bytes();
+    assert_eq!(changed.len(), 2, "one header and one campaign byte");
+    assert_eq!(changed[0], 13);
+    assert_eq!(bytes[changed[1] + 1..changed[1] + 5], gold);
+
+    let mut save = load(raw);
+    save.set_difficulty(difficulty).expect("set difficulty");
+    let reloaded = load(&save.to_bytes().expect("write save"));
+    assert_eq!(reloaded.preview().difficulty(), Some(difficulty));
+    assert_eq!(reloaded.preview().mode(), load(raw).preview().mode());
+  }
+}
+
+#[test]
+fn test_removing_convoy_item_empties_only_its_slot() {
+  let changed = changed_bytes(CHAPTER0, |s| {
+    s.convoy.set_durability(1, 0).expect("remove item");
+  });
+  let slot = block(&unpacked(CHAPTER0), *b"NART") + 7 + 2;
+  assert_eq!(changed, [slot], "48 uses fit the low byte");
+}
+
+#[test]
+fn test_forging_convoy_item_moves_it() {
+  let mut save = load(CHAPTER0);
+  let position = save.forge_convoy_item(2, "Copy", 1, 0, 0).expect("forge");
+  let reloaded = load(&save.to_bytes().expect("write save"));
+  assert!(reloaded.convoy.find_by_id(2).is_none());
+  assert!(reloaded.convoy.contains_forged_weapon(position));
+}
+
+#[test]
+fn test_avatar_changes_only_its_record_and_header_name() {
+  for raw in [CHAPTER0, MAP1] {
+    let edit = |s: &mut Save| {
+      let mut custom = s.avatar_customization().expect("read avatar");
+      custom.name = "Morgan".to_string();
+      custom.build = 2;
+      custom.hair_color = Rgb::new(1, 2, 3);
+      s.set_avatar_customization(&custom).expect("set avatar");
+    };
+    let bytes = unpacked(raw);
+    let name: Vec<u8> =
+      "Robin".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let record = 0xC0
+      + bytes[0xC0..]
+        .windows(name.len())
+        .position(|w| w == name)
+        .expect("avatar record");
+    for i in changed_bytes(raw, edit) {
+      let in_header = (0x10..0x2A).contains(&i);
+      let in_name = (record..record + 26).contains(&i);
+      let is_build = i == record + 26 + 3;
+      let is_hair = (record + 26 + 6..record + 26 + 9).contains(&i);
+      assert!(in_header || in_name || is_build || is_hair, "byte {i:#x}");
+    }
+
+    let mut save = load(raw);
+    edit(&mut save);
+    let reloaded = load(&save.to_bytes().expect("write save"));
+    let custom = reloaded.avatar_customization().expect("read avatar");
+    assert_eq!(reloaded.preview().avatar_name(), "Morgan");
+    assert_eq!(custom.name, "Morgan");
+    assert_eq!(custom.build, 2);
+    assert_eq!(custom.hair_color, Rgb::new(1, 2, 3));
+  }
+}
+
+#[test]
+fn test_out_of_range_avatar_values_rejected() {
+  let mut save = load(CHAPTER0);
+  let current = save.avatar_customization().expect("read avatar");
+  let mut cases = vec![current; 5];
+  cases[0].name = String::new();
+  cases[1].name = "ThirteenChars".to_string();
+  cases[2].face = 5;
+  cases[3].voice = 3;
+  cases[4].birthday_month = 2;
+  cases[4].birthday_day = 30;
+  for custom in &cases {
+    assert!(save.set_avatar_customization(custom).is_err(), "{custom:?}");
+  }
+}
+
+#[test]
+fn test_forging_in_battle_save_moves_later_blocks() {
+  let mut save = load(MAP1);
+  let forges = save.forges.len();
+  let items = save.convoy.len();
+  save
+    .forge_and_store(ItemType::IronSword, "New", 1, 0, 0, None)
+    .expect("forge weapon");
+  let written = save.to_bytes().expect("write save");
+
+  let before = unpacked(MAP1);
+  let after = unpacked(&written);
+  let tags = |bytes: &[u8]| -> Vec<[u8; 4]> {
+    bytes[0xC4..]
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .map(|&word| u32::from_le_bytes(word) as usize)
+      .take_while(|&offset| offset != 0)
+      .map(|o| [bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]])
+      .collect()
+  };
+  assert_eq!(tags(&after), tags(&before), "every pointer finds its block");
+  let map = |bytes: &[u8]| {
+    bytes[block(bytes, *b" PAM")..block(bytes, *b"62UD")].to_vec()
+  };
+  assert_eq!(map(&after), map(&before), "battle map unchanged");
+
+  let reloaded = load(&written);
+  assert_eq!(reloaded.forges.len(), forges + 1);
+  assert_eq!(reloaded.convoy.len(), items + 1);
 }

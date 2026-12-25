@@ -217,13 +217,13 @@ impl Save {
 
     let tsve_bytes = &self.payload[self.index.tsve_offset..];
 
-    let new_unit_offset = self.index.unit_offset;
-    let new_ifer_offset = new_unit_offset + tinu_bytes.len();
+    // Only the unit and forge blocks change size, so every later block moves
+    // by the same distance. That includes blocks fedit does not parse, such as
+    // the battle map.
+    let new_ifer_offset = self.index.unit_offset + tinu_bytes.len();
     let new_convoy_offset = new_ifer_offset + ifer_bytes.len();
-    let new_d62_offset = new_convoy_offset + nart_bytes.len();
-    let new_tsve_offset = new_d62_offset + d62_bytes.len();
     let delta =
-      new_tsve_offset.cast_signed() - self.index.tsve_offset.cast_signed();
+      new_convoy_offset.cast_signed() - self.index.convoy_offset.cast_signed();
 
     let mut idx = 1;
     while idx * 4 + 4 <= head.len() {
@@ -233,24 +233,12 @@ impl Save {
         break;
       }
       let old_off = raw.saturating_sub(header::edni::PREVIEW_OFFSET);
-      let new_off = if old_off == self.index.user_offset {
-        self.index.user_offset
-      } else if old_off == self.index.pamg_offset {
-        self.index.pamg_offset
-      } else if old_off == self.index.unit_offset {
-        new_unit_offset
+      let new_off = if old_off <= self.index.unit_offset {
+        old_off
       } else if old_off == self.index.ifer_offset {
         new_ifer_offset
-      } else if old_off == self.index.convoy_offset {
-        new_convoy_offset
-      } else if old_off == self.index.d62_offset {
-        new_d62_offset
-      } else if old_off == self.index.tsve_offset {
-        new_tsve_offset
-      } else if old_off > self.index.tsve_offset {
-        old_off.checked_add_signed(delta).unwrap_or(old_off)
       } else {
-        old_off
+        old_off.checked_add_signed(delta).unwrap_or(old_off)
       };
       let new_raw =
         u32::try_from(new_off + header::edni::PREVIEW_OFFSET).unwrap_or(0);

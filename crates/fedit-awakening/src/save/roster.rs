@@ -97,7 +97,7 @@ impl Roster {
   pub fn from_bytes(
     raw: &[u8],
     is_west: bool,
-    mode: Option<config::GameMode>,
+    mode: config::GameMode,
   ) -> Result<Self, Error> {
     let groups = UnitGroups::from_bytes(raw, is_west, mode)?;
     Ok(Self { groups })

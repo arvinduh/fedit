@@ -5,6 +5,7 @@
 
 use thiserror;
 
+use crate::save::avatar;
 use crate::save::convoy::item;
 use crate::save::header::config;
 
@@ -281,7 +282,7 @@ impl Unit {
   pub(crate) fn from_bytes(
     raw: &[u8],
     offset: usize,
-    mode: Option<config::GameMode>,
+    mode: config::GameMode,
   ) -> Result<Self, Error> {
     if raw.len() < 67 {
       return Err(Error::InvalidByteLength {
@@ -370,7 +371,7 @@ impl Unit {
       0
     };
 
-    let status = if mode == Some(config::GameMode::Casual) {
+    let status = if mode == config::GameMode::Casual {
       UnitStatus::Active
     } else if current_hp == 0 {
       if char_id.is_story_anchor() {
@@ -472,6 +473,29 @@ impl Unit {
     };
     self.write_back(&mut bytes);
     bytes
+  }
+
+  /// Locates the avatar record that follows the unit's main record, if any.
+  fn avatar_record_range(&self) -> Option<std::ops::Range<usize>> {
+    let raw = &self.raw_bytes;
+    let support_len = usize::from(*raw.get(0x43)?);
+    let extra_len = usize::from(*raw.get(0x44 + support_len)?);
+    let start = 0xBB + support_len + extra_len;
+    let range = start..start + avatar::AvatarCustomization::LOG_BLOCK_LEN;
+    (raw.get(start - 2..start)? == [1, 6] && range.end <= raw.len())
+      .then_some(range)
+  }
+
+  /// Returns the raw avatar record, which only avatar units carry.
+  #[must_use]
+  pub(crate) fn avatar_record(&self) -> Option<&[u8]> {
+    self.avatar_record_range().map(|r| &self.raw_bytes[r])
+  }
+
+  /// Returns the raw avatar record for editing.
+  pub(crate) fn avatar_record_mut(&mut self) -> Option<&mut [u8]> {
+    let range = self.avatar_record_range()?;
+    Some(&mut self.raw_bytes[range])
   }
 
   /// Returns the byte offset of this unit entry within the TINU block.

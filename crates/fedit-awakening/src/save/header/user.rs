@@ -164,6 +164,16 @@ impl<'a> UserMut<'a> {
     Self { raw }
   }
 
+  /// Sets the difficulty byte to 0 (Normal), 1 (Hard) or 2 (Lunatic).
+  pub fn set_difficulty(&mut self, raw: u8) {
+    let Some(b2) = raw_block2_offset(self.raw) else {
+      return;
+    };
+    if b2 + 0x68 < self.raw.len() {
+      self.raw[b2 + 0x68] = raw;
+    }
+  }
+
   /// Sets current chapter index.
   pub fn set_current_chapter(&mut self, chapter: u8) {
     if self.raw.len() > 15 {

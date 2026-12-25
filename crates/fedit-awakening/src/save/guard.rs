@@ -6,11 +6,7 @@
 
 use crate::save::Error;
 use crate::save::Save;
-use crate::save::header::user;
 use crate::save::roster;
-
-/// Preview bytes holding the avatar name.
-const PREVIEW_NAME: std::ops::Range<usize> = 0x10..0x2A;
 
 impl Save {
   /// Checks that the save holds only changes fedit can write correctly.
@@ -26,34 +22,27 @@ impl Save {
       .refused_campaign_edit(&loaded)
       .or_else(|| self.refused_avatar_edit(&loaded))
       .or_else(|| self.refused_unit_edit(&loaded))
-      .or_else(|| self.refused_storage_edit(&loaded));
+      .or_else(|| self.refused_support_edit(&loaded));
     match refused {
       Some(edit) => Err(Error::UnsupportedEdit { edit }),
       None => Ok(()),
     }
   }
 
-  /// Difficulty, mode and chapter are read from the wrong header bytes.
+  /// Mode and chapter changes need data fedit has not decoded.
   fn refused_campaign_edit(&self, loaded: &Self) -> Option<&'static str> {
-    let changed = |i: usize| self.preview[i] != loaded.preview[i];
-    let chapter = |s: &Self| {
-      let block = &s.payload[s.index.user_offset..s.index.pamg_offset];
-      user::UserRef::new(block).current_chapter()
-    };
-    if changed(8) {
-      Some("changing the difficulty")
-    } else if changed(9) {
+    if self.preview().mode() != loaded.preview().mode() {
       Some("changing the game mode")
-    } else if changed(12) || changed(13) || chapter(self) != chapter(loaded) {
+    } else if self.chapter() != loaded.chapter() {
       Some("changing the chapter")
     } else {
       None
     }
   }
 
-  /// Avatar changes reach the header or unit ID, but not the avatar record.
+  /// Gender also depends on the class, Morgan and supports.
   fn refused_avatar_edit(&self, loaded: &Self) -> Option<&'static str> {
-    let units = self.index.unit_offset..self.index.ifer_offset;
+    let gender = |s: &Self| s.avatar_customization().ok().map(|a| a.gender);
     let avatars = |s: &Self| -> Vec<u16> {
       s.unit_groups()
         .into_iter()
@@ -62,18 +51,11 @@ impl Save {
         .map(roster::Unit::raw_id)
         .collect()
     };
-    if self.preview[PREVIEW_NAME] != loaded.preview[PREVIEW_NAME] {
-      Some("changing the avatar name")
-    } else if self.payload[units.clone()] != loaded.payload[units]
-      || avatars(self) != avatars(loaded)
-    {
-      Some("changing the avatar")
-    } else {
-      None
-    }
+    (gender(self) != gender(loaded) || avatars(self) != avatars(loaded))
+      .then_some("changing the avatar's gender")
   }
 
-  /// Unit status is not stored, and battle saves cannot be resized.
+  /// Status flags and the contents of a new unit record are not decoded.
   fn refused_unit_edit(&self, loaded: &Self) -> Option<&'static str> {
     let mode = self.preview().mode();
     let status_is_lost = |u: &roster::Unit| {
@@ -83,34 +65,18 @@ impl Save {
     if self.unit_groups().into_iter().flatten().any(status_is_lost) {
       return Some("killing, retreating or reviving a unit");
     }
-
-    if loaded.is_bookmark() || self.is_bookmark() {
-      let members = |s: &Self| {
-        s.unit_groups()
-          .map(|g| g.iter().map(roster::Unit::raw_id).collect::<Vec<_>>())
-      };
-      if members(self) != members(loaded) {
-        return Some("adding, removing or replacing units in a battle save");
-      }
-      if self.forges.len() != loaded.forges.len() {
-        return Some("adding or removing forged weapons in a battle save");
-      }
-    }
-    None
+    let members = |s: &Self| {
+      s.unit_groups()
+        .map(|g| g.iter().map(roster::Unit::raw_id).collect::<Vec<_>>())
+    };
+    (members(self) != members(loaded))
+      .then_some("adding, removing or replacing units")
   }
 
-  /// Supports overwrite another block, and emptied convoy slots are not saved.
-  fn refused_storage_edit(&self, loaded: &Self) -> Option<&'static str> {
-    if self.supports != loaded.supports {
-      return Some("changing supports or marriages");
-    }
-    let removed = |it: &crate::save::convoy::Item| {
-      self.convoy.find_by_id(it.id()).is_none()
-    };
-    if loaded.convoy.iter().any(removed) {
-      return Some("removing items from the convoy");
-    }
-    None
+  /// Supports are stored with each unit, not in the block fedit reads.
+  fn refused_support_edit(&self, loaded: &Self) -> Option<&'static str> {
+    (self.supports != loaded.supports)
+      .then_some("changing supports or marriages")
   }
 
   /// Returns all six unit groups in file order.

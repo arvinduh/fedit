@@ -366,7 +366,7 @@ impl SaveSet {
       let avatar_name = view.avatar_name();
       let chapter_title = view.chapter_title();
       let difficulty = view.difficulty();
-      let mode = view.mode();
+      let mode = Some(view.mode());
       let play_time = view.play_time();
 
       let prefix = match kind {
