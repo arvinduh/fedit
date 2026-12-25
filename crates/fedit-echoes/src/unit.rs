@@ -1,0 +1,260 @@
+//! One unit's record.
+//!
+//! A record is a run of fixed-size sections around two lists of combat arts and
+//! two item slots. Units on the map have one more section. Every byte is kept,
+//! including those whose meaning isn't known.
+
+use fedit_save;
+
+use crate::army;
+use crate::art;
+use crate::character;
+use crate::class;
+use crate::error;
+use crate::held;
+use crate::roster;
+
+/// Layout of the whole record.
+const LAYOUT: u8 = 0x15;
+
+/// Layout of the list of arts being learned.
+const LEARNING_LAYOUT: u8 = 1;
+
+/// Layout of the battle record.
+const RECORD_LAYOUT: u8 = 3;
+
+/// Value of the map position of a unit that isn't on the map.
+const NOT_ON_MAP: u8 = 0xFF;
+
+/// Points gained in each stat.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Stats {
+  /// Hit points.
+  pub hp: i8,
+  /// Attack.
+  pub attack: i8,
+  /// Skill.
+  pub skill: i8,
+  /// Speed.
+  pub speed: i8,
+  /// Luck.
+  pub luck: i8,
+  /// Defense.
+  pub defense: i8,
+  /// Resistance.
+  pub resistance: i8,
+  /// Movement.
+  pub movement: i8,
+}
+
+/// A combat art a unit is still learning.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LearningArt {
+  /// Which art it is.
+  art: art::ArtId,
+  /// Progress so far.
+  progress: u8,
+}
+
+impl LearningArt {
+  /// Returns which art it is.
+  #[must_use]
+  pub const fn art(&self) -> art::ArtId {
+    self.art
+  }
+
+  /// Returns the progress so far.
+  ///
+  /// How much is needed isn't in the save.
+  #[must_use]
+  pub const fn progress(&self) -> u8 {
+    self.progress
+  }
+}
+
+/// One unit.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Unit {
+  /// Identity, level, stats, position and flags.
+  main: [u8; 0x31],
+  /// Combat arts it has learned.
+  learned: Vec<art::ArtId>,
+  /// Combat arts it is still learning.
+  learning: Vec<LearningArt>,
+  /// Item slots. Every unit in the public saves only fills the first.
+  items: [Option<held::HeldItem>; 2],
+  /// Army, owner and creation time.
+  origin: [u8; 0x18],
+  /// State on the map, for deployed units.
+  deployed: Option<[u8; 0x36]>,
+  /// Battle record.
+  record: [u8; 0x17],
+}
+
+impl Unit {
+  /// Reads the next unit of a group.
+  pub(crate) fn parse(
+    cursor: &mut fedit_save::Cursor<'_>,
+    is_deployed: bool,
+  ) -> Result<Self, error::Error> {
+    let tag = roster::TAG;
+    let damaged = |source| error::Error::Block { tag, source };
+    let main: [u8; 0x31] = cursor.array().map_err(damaged)?;
+    error::expect("unit layout", main[0], LAYOUT)?;
+    let learned_len = cursor.u8().map_err(damaged)?;
+    let learned = (0..learned_len)
+      .map(|_| parse_art(cursor))
+      .collect::<Result<_, _>>()
+      .map_err(damaged)?;
+    cursor.take(2).map_err(damaged)?;
+    let learning_layout = cursor.u8().map_err(damaged)?;
+    error::expect("art list layout", learning_layout, LEARNING_LAYOUT)?;
+    let learning_len = cursor.u8().map_err(damaged)?;
+    let learning = (0..learning_len)
+      .map(|_| {
+        let art = parse_art(cursor)?;
+        let progress = cursor.u8()?;
+        Ok(LearningArt { art, progress })
+      })
+      .collect::<Result<_, _>>()
+      .map_err(damaged)?;
+    let items = [
+      held::HeldItem::parse(cursor, tag)?,
+      held::HeldItem::parse(cursor, tag)?,
+    ];
+    let origin = cursor.array().map_err(damaged)?;
+    let deployed = is_deployed
+      .then(|| cursor.array())
+      .transpose()
+      .map_err(damaged)?;
+    let record: [u8; 0x17] = cursor.array().map_err(damaged)?;
+    error::expect("battle record layout", record[5], RECORD_LAYOUT)?;
+    Ok(Self {
+      main,
+      learned,
+      learning,
+      items,
+      origin,
+      deployed,
+      record,
+    })
+  }
+
+  /// Returns which character it is.
+  #[must_use]
+  pub fn character(&self) -> character::CharacterId {
+    character::CharacterId(self.id_at(0x03))
+  }
+
+  /// Returns its class.
+  #[must_use]
+  pub fn class(&self) -> class::ClassId {
+    class::ClassId(self.id_at(0x0B))
+  }
+
+  /// Returns which army it is in, if that is one of the player's.
+  #[must_use]
+  pub const fn army(&self) -> Option<army::Army> {
+    army::Army::from_number(self.origin[0x03])
+  }
+
+  /// Returns its level.
+  #[must_use]
+  pub const fn level(&self) -> u8 {
+    self.main[0x01]
+  }
+
+  /// Returns its experience towards the next level.
+  #[must_use]
+  pub const fn exp(&self) -> u8 {
+    self.main[0x02]
+  }
+
+  /// Returns the stat points it gained.
+  ///
+  /// These are not the numbers the game shows, which add the character's own
+  /// stats. Those aren't in the save.
+  #[must_use]
+  pub fn gained_stats(&self) -> Stats {
+    let [
+      hp,
+      attack,
+      skill,
+      speed,
+      luck,
+      defense,
+      resistance,
+      movement,
+    ] = std::array::from_fn(|stat| self.main[0x18 + stat].cast_signed());
+    Stats {
+      hp,
+      attack,
+      skill,
+      speed,
+      luck,
+      defense,
+      resistance,
+      movement,
+    }
+  }
+
+  /// Returns the HP it has left.
+  #[must_use]
+  pub const fn current_hp(&self) -> u8 {
+    self.main[0x20]
+  }
+
+  /// Returns its column and row on the map, if it has been placed there.
+  #[must_use]
+  pub const fn position(&self) -> Option<(u8, u8)> {
+    match (self.main[0x21], self.main[0x22]) {
+      (NOT_ON_MAP, _) | (_, NOT_ON_MAP) => None,
+      position => Some(position),
+    }
+  }
+
+  /// Returns the combat arts it has learned.
+  #[must_use]
+  pub fn learned_arts(&self) -> &[art::ArtId] {
+    &self.learned
+  }
+
+  /// Returns the combat arts it is still learning.
+  #[must_use]
+  pub fn learning_arts(&self) -> &[LearningArt] {
+    &self.learning
+  }
+
+  /// Returns its item slots, with `None` for an empty one.
+  ///
+  /// The game lets a unit hold one item, and the second slot is empty in every
+  /// public save.
+  #[must_use]
+  pub const fn items(&self) -> &[Option<held::HeldItem>; 2] {
+    &self.items
+  }
+
+  /// Returns how many battles it has fought.
+  #[must_use]
+  pub const fn battles(&self) -> u16 {
+    u16::from_le_bytes([self.record[0x06], self.record[0x07]])
+  }
+
+  /// Returns how many battles it has won.
+  #[must_use]
+  pub const fn victories(&self) -> u16 {
+    u16::from_le_bytes([self.record[0x08], self.record[0x09]])
+  }
+
+  /// Reads an ID at an offset in the main section.
+  fn id_at(&self, at: usize) -> u64 {
+    u64::from_le_bytes(std::array::from_fn(|byte| self.main[at + byte]))
+  }
+}
+
+/// Reads the ID of a combat art.
+fn parse_art(
+  cursor: &mut fedit_save::Cursor<'_>,
+) -> Result<art::ArtId, fedit_save::Error> {
+  cursor.array().map(u64::from_le_bytes).map(art::ArtId)
+}

@@ -5,6 +5,7 @@ members = [
   "crates/fedit-save",
   "crates/fedit-awakening",
   "crates/fedit-fates",
+  "crates/fedit-echoes",
   "crates/fedit-core",
   "crates/fedit-cli",
   "crates/fedit-gui",
