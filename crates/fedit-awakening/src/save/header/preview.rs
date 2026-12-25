@@ -104,13 +104,12 @@ impl<'a> PreviewRef<'a> {
   /// Total play time duration.
   #[must_use]
   pub fn play_time(self) -> time::PlayTime {
-    let secs = u64::from(u32::from_le_bytes([
+    time::PlayTime::from_frames(u32::from_le_bytes([
       self.raw[1],
       self.raw[2],
       self.raw[3],
       self.raw[4],
-    ]));
-    time::PlayTime::from_secs(secs)
+    ]))
   }
 }
 
@@ -157,12 +156,7 @@ impl<'a> PreviewMut<'a> {
 
   /// Updates total play time duration.
   pub fn set_play_time(&mut self, play_time: time::PlayTime) {
-    let secs = u32::try_from(play_time.as_secs()).unwrap_or(u32::MAX);
-    let bytes = secs.to_le_bytes();
-    self.raw[1] = bytes[0];
-    self.raw[2] = bytes[1];
-    self.raw[3] = bytes[2];
-    self.raw[4] = bytes[3];
+    self.raw[1..5].copy_from_slice(&play_time.frames().to_le_bytes());
   }
 }
 

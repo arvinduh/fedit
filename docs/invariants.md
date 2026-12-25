@@ -27,9 +27,11 @@ models, save file serialization, unit mutation, and game state transitions.
 - **Save File Identifiers (PID):**
   - Robin: `0` (Male), `1` (Female).
   - Morgan: `39` (Male), `40` (Female).
-  - Calling `Character::raw_id()` on Robin or Morgan returns `None` to prevent
-    ambiguous lookups; caller must query `Unit::raw_id()` or pass Robin's avatar
-    gender via `Character::raw_id_for_avatar_gender()`.
+  - Avatar Logbook units and Einherjar: `2` (`Character::Logbook`). Any number
+    of units can share it, and each has its own name and gender in its avatar
+    record.
+- **Asset And Flaw:** Stored in the avatar record as 1 to 8, in the order of the
+  stats. They change the base stats and caps of every unit with such a record.
 
 ## 2. Story Anchors & Permadeath Safeguards
 
@@ -38,8 +40,12 @@ models, save file serialization, unit mutation, and game state transitions.
 - **Permadeath Protection:** Story anchor units can never be assigned
   `UnitStatus::Dead`. Attempting to kill an anchor unit returns
   `Error::AnchorUnitProtected`.
-- **Casual Mode Invariant:** Under Casual game mode, downed units transition to
-  `UnitStatus::Active` at the conclusion of battle; permadeath is disabled.
+- **Fallen Units:** A unit has fallen if it is in the save's group of fallen
+  units, whatever its HP. In Classic mode it is dead. In Casual mode it retreated
+  and returns after the battle.
+- **Battle Saves:** A save was made during a battle if it holds a battle map. One
+  made between chapters can still list units as deployed, and those can be edited
+  like the units in the camp.
 - **Force Deployment:** Chrom and Robin are mandatory deployments in main story
   chapters.
 
@@ -83,10 +89,16 @@ models, save file serialization, unit mutation, and game state transitions.
 
 ## 6. Numerical Boundaries & Growth Caps
 
-- **Hit Points:** Maximum HP is bounded between 10 and 99. Dead units have 0 HP.
+- **Hit Points:** Maximum HP stops at the class's cap, even if the unit has gained
+  more points, and the HP +5 skill adds 5 to that. Current HP is between 1 and the
+  maximum. A tonic adds up to 5 more during a battle.
 - **Combat Stats:** Base combat attributes (Strength, Magic, Skill, Speed, Luck,
   Defense, Resistance) are bounded between 0 and 80.
-- **Stat Growths:** Level-up stat growth bonuses are bounded between 0 and 255.
+- **Stat Growths:** Points gained from leveling are stored as a signed byte.
+  Einherjar can have negative ones, but edits can't create them.
+- **Play Time:** Stored as frames, 60 for each second.
+- **Army Size:** The game's limit isn't known. Real saves hold up to 55 units, and
+  the file has room for 255 in each group.
 - **Weapon Ranks:** Weapon proficiency exp is bounded between 0 and 90, which is
   rank A.
 - **Item Durability:** Uses byte is masked to 12 bits (`0..=4095`). Values

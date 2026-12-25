@@ -403,7 +403,7 @@ impl Save {
         Ok(self.supports.set_rank(*a, *b, *rank)?)
       }
       Edit::Father { child, father } => self.set_child_father(*child, *father),
-      Edit::Unit(id, edit) => self.change_unit(camp_index(*id)?, *edit),
+      Edit::Unit(id, edit) => self.change_unit(*id, *edit),
       Edit::AddUnit { character, class } => {
         self.roster.add_unit(*character, *class)?;
         Ok(())
@@ -421,12 +421,41 @@ impl Save {
     }
   }
 
-  /// Makes one change to a unit in the camp.
-  fn change_unit(&mut self, index: usize, edit: UnitEdit) -> Result<(), Error> {
-    let unit = self
-      .roster
-      .get_mut(index)
-      .ok_or(roster::Error::UnitIndexOutOfBounds { index })?;
+  /// Returns a unit for editing.
+  ///
+  /// Whether the battle map keeps values of its own for the units on it is not
+  /// decoded, so units on it can't be edited.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Error::UnsupportedEdit`] if the unit can't be edited, or
+  /// [`Error::Roster`] if there is none at `id`.
+  pub(crate) fn unit_mut(
+    &mut self,
+    id: UnitId,
+  ) -> Result<&mut roster::Unit, Error> {
+    match id.group {
+      roster::Group::Camp => {}
+      roster::Group::Deployed if !self.is_bookmark() => {}
+      roster::Group::Dead => {
+        return Err(Error::UnsupportedEdit {
+          edit: "editing fallen units",
+        });
+      }
+      _ => {
+        return Err(Error::UnsupportedEdit {
+          edit: "editing units on the battle map",
+        });
+      }
+    }
+    let units = self.roster.groups_mut().group_mut(id.group);
+    let missing = roster::Error::UnitIndexOutOfBounds { index: id.index };
+    Ok(units.get_mut(id.index).ok_or(missing)?)
+  }
+
+  /// Makes one change to a unit.
+  fn change_unit(&mut self, id: UnitId, edit: UnitEdit) -> Result<(), Error> {
+    let unit = self.unit_mut(id)?;
     match edit {
       UnitEdit::Class(class) => unit.set_class(class)?,
       UnitEdit::Level(level) => unit.set_level(level)?,
@@ -449,9 +478,11 @@ impl Save {
         Some(slot) => unit.equip(slot)?,
         None => unit.unequip(),
       },
-      UnitEdit::Status(status) => self.set_unit_status(index, status)?,
+      UnitEdit::Status(status) => {
+        self.set_unit_status(camp_index(id)?, status)?;
+      }
       UnitEdit::Available(available) => {
-        self.set_unit_active(index, available)?;
+        self.set_unit_active(camp_index(id)?, available)?;
       }
     }
     Ok(())
@@ -469,9 +500,7 @@ impl Save {
         unit,
         slot,
         forging,
-      } => self
-        .forge_unit_weapon(camp_index(*unit)?, *slot, forging)
-        .map(drop),
+      } => self.forge_unit_weapon(*unit, *slot, forging).map(drop),
       ForgeEdit::Stored { item, forging } => {
         self.forge_convoy_item(*item, forging).map(drop)
       }
@@ -480,12 +509,7 @@ impl Save {
         slot,
         position,
         uses,
-      } => self.give_forged_weapon_to_unit(
-        camp_index(*unit)?,
-        *slot,
-        *position,
-        *uses,
-      ),
+      } => self.give_forged_weapon_to_unit(*unit, *slot, *position, *uses),
       ForgeEdit::Change { position, forging } => {
         Ok(self.forges.change_weapon(*position, forging)?)
       }
@@ -520,16 +544,13 @@ impl Save {
   }
 }
 
-/// Returns a unit's index in the camp.
-///
-/// Whether the battle map keeps values of its own for the units on it is not
-/// decoded, so only units in the camp can be edited.
+/// Returns a unit's index in the camp, for edits that only work there.
 fn camp_index(id: UnitId) -> Result<usize, Error> {
   if id.group == roster::Group::Camp {
     Ok(id.index)
   } else {
     Err(Error::UnsupportedEdit {
-      edit: "editing units outside the camp",
+      edit: "removing or reviving units outside the camp",
     })
   }
 }

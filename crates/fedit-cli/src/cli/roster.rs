@@ -39,13 +39,13 @@ impl RosterArgs {
     let slot = awakening::Save::from_bytes(&fs::read(&self.file)?)?;
     if self.json {
       let rows: Vec<serde_json::Value> = slot
-        .roster()
-        .iter()
+        .player_units()
         .enumerate()
-        .map(|(i, u)| {
+        .map(|(i, (id, u))| {
           serde_json::json!({
             "index": i,
-            "name": u.name(),
+            "group": id.group.to_string(),
+            "name": u.display_name(),
             "class": u.class().name(),
             "hp": u.hp.total(),
             "strength": u.strength.total(),
@@ -67,8 +67,8 @@ impl RosterArgs {
     println!(
       "------------------------------------------------------------------"
     );
-    for (i, u) in slot.roster().iter().enumerate() {
-      let name = u.name();
+    for (i, (_, u)) in slot.player_units().enumerate() {
+      let name = u.display_name();
       let class_name = u.class().name();
       println!(
         "{i:3}  {:<15} {:<14} {:3} {:3} {:3} {:3} {:3} {:3} {:3} {:3}",

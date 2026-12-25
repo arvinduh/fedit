@@ -22,6 +22,9 @@ use crate::save::roster::Unit;
 /// Weapon experience at rank A, the highest rank.
 const MAX_WEAPON_EXP: u8 = 90;
 
+/// HP that a tonic adds for one chapter.
+const TONIC_HP: u8 = 5;
+
 /// Finds everything wrong with a save.
 pub(super) fn find(save: &Save) -> Vec<Problem> {
   let mut problems = Vec::new();
@@ -97,7 +100,7 @@ pub(super) fn unit_name(save: &Save, id: UnitId) -> String {
     .groups()
     .group(id.group)
     .get(id.index)
-    .map_or("Unknown", Unit::name);
+    .map_or("Unknown".into(), Unit::display_name);
   format!("{name} ({} unit {})", id.group, id.index)
 }
 
@@ -114,13 +117,13 @@ fn army(save: &Save) -> Vec<Problem> {
     let detail = format!("there must be one Robin, not {robins}");
     problems.push(blocked(Rule::StoryUnits, "army", detail));
   }
-  if army.len() > roster::MAX_ROSTER_CAPACITY {
-    let detail = format!(
-      "{} units is more than the limit of {}",
-      army.len(),
-      roster::MAX_ROSTER_CAPACITY
-    );
-    problems.push(blocked(Rule::ArmySize, "army", detail));
+  let max = roster::MAX_ROSTER_CAPACITY;
+  for group in Group::ALL {
+    let count = save.groups().group(group).len();
+    if count > max {
+      let detail = format!("{count} units is more than the limit of {max}");
+      problems.push(blocked(Rule::ArmySize, format!("{group} units"), detail));
+    }
   }
 
   let robin = army.iter().find(|c| c.is_robin());
@@ -134,7 +137,7 @@ fn army(save: &Save) -> Vec<Problem> {
 
   let mut seen = Vec::new();
   for character in save.all_units().map(Unit::character) {
-    if matches!(character, Character::Unknown(_)) {
+    if !character.is_unique() {
       continue;
     }
     if seen.contains(&character) {
@@ -316,9 +319,9 @@ fn class(unit: &Unit, name: &str) -> Option<Problem> {
 /// Returns whether a character can have a class through normal play.
 ///
 /// Only covers classes tied to certain characters. Morgan can inherit most of
-/// them, so Morgan always passes.
+/// them, and a unit that isn't unique can stand for anyone, so those always pass.
 fn is_usual(class: Class, character: Character) -> bool {
-  if character.is_morgan() {
+  if character.is_morgan() || !character.is_unique() {
     return true;
   }
   match class {
@@ -363,8 +366,10 @@ fn stats(unit: &Unit, name: &str) -> Vec<Problem> {
   } else {
     0
   };
-  // Robin's and the children's own changes to the caps depend on the save.
-  let note = if unit.character().modifiers() == [0; 8] {
+  let character = unit.character();
+  let note = if character.primary_parent().is_some() {
+    ", not counting what their parents add"
+  } else if matches!(character, Character::Unknown(_)) {
     ", not counting their personal bonus"
   } else {
     ""
@@ -372,10 +377,10 @@ fn stats(unit: &Unit, name: &str) -> Vec<Problem> {
   unit
     .stats()
     .filter_map(|stat| {
-      let total = u16::from(stat.base()) + u16::from(stat.growth());
+      let total = i16::from(stat.base()) + i16::from(stat.growth());
       let cap = match stat.kind() {
-        roster::StatKind::Hp => u16::from(unit.class().max_stats()[0]),
-        _ => u16::from(stat.cap()) + bonus,
+        roster::StatKind::Hp => i16::from(stat.cap()),
+        _ => i16::from(stat.cap()) + bonus,
       };
       (total > cap).then(|| {
         let detail =
@@ -387,19 +392,22 @@ fn stats(unit: &Unit, name: &str) -> Vec<Problem> {
 }
 
 /// Checks a unit's current HP.
+///
+/// What a character fedit doesn't know adds to its HP isn't known either, so
+/// only 0 HP is a problem for one.
 fn current_hp(
   save: &Save,
   unit: &Unit,
   id: UnitId,
   name: &str,
 ) -> Option<Problem> {
-  let bonus = if unit.skills().contains(&Skill::HpPlus5) {
-    5
-  } else {
-    0
-  };
-  let (current, max) = (unit.current_hp(), unit.hp.total() + bonus);
-  let problem = if current == 0 || current > max {
+  let (current, max) = (unit.current_hp(), unit.max_hp());
+  if current > 0 && matches!(unit.character(), Character::Unknown(_)) {
+    return None;
+  }
+  // A tonic adds HP until the chapter ends.
+  let tonic = if save.is_bookmark() { TONIC_HP } else { 0 };
+  let problem = if current == 0 || current > max + tonic {
     let detail = format!("current HP {current} is outside 1 to {max}");
     blocked(Rule::CurrentHp, name, detail)
   } else if current < max && !save.is_bookmark() {
@@ -502,10 +510,13 @@ mod tests {
 
   #[test]
   fn test_army_size_is_limited() {
-    let broken = broken_by(|units| {
-      units.resize(51, unit(Character::Unknown(9000), Class::Fighter));
-    });
-    assert_eq!(broken, [Rule::ArmySize]);
+    let with = |count| {
+      broken_by(|units| {
+        units.resize(count, unit(Character::Logbook, Class::Fighter));
+      })
+    };
+    assert_eq!(with(255), []);
+    assert_eq!(with(256), [Rule::ArmySize]);
   }
 
   #[test]

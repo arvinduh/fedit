@@ -3,11 +3,12 @@
 //! Owns character entry models in the TINU roster block, coordinating combat stats,
 //! equipment, skills, and biological gender resolution.
 
+use std::borrow;
+
 use thiserror;
 
 use crate::save::avatar;
 use crate::save::convoy::item;
-use crate::save::header::config;
 
 pub(crate) mod battle;
 pub(crate) mod character;
@@ -174,45 +175,59 @@ pub struct Unit {
 }
 
 impl Unit {
-  /// Builds a combat [`Stat`] with character additions and class bounds.
-  fn build_stat(
-    character: Character,
-    class: Class,
-    idx: usize,
-    kind: StatKind,
-    growth: u8,
-  ) -> Stat {
-    let raw_base = i16::from(class.base_stats()[idx])
-      + i16::from(character.additions()[idx]);
-    let base = u8::try_from(raw_base.clamp(0, 99)).unwrap_or(0);
-    let cap = if idx == 0 {
-      stat::UNIVERSAL_STAT_CEILING
-    } else {
-      let raw_cap = i16::from(class.max_stats()[idx])
-        + i16::from(character.modifiers()[idx]);
-      u8::try_from(raw_cap.clamp(0, 99)).unwrap_or(stat::UNIVERSAL_STAT_CEILING)
+  /// Creates the stats of a unit from the points gained from leveling.
+  ///
+  /// The share of the class and character is missing until
+  /// [`Self::rebase_stats`] adds it.
+  const fn grown_stats(growths: [i8; 8]) -> [Stat; 8] {
+    let mut stats = [Stat::new(StatKind::Hp, 0, 0, 0); 8];
+    let mut idx = 0;
+    while idx < stats.len() {
+      stats[idx] = Stat::new(StatKind::ALL[idx], 0, 0, growths[idx]);
+      idx += 1;
+    }
+    stats
+  }
+
+  /// Recalculates what the class and character add to each stat.
+  ///
+  /// The points gained from leveling stay as they are.
+  fn rebase_stats(&mut self) {
+    let base = self.class.base_stats(self.gender);
+    let max = self.class.max_stats(self.gender);
+    let (additions, modifiers) = (self.additions(), self.modifiers());
+    let sum = |class: u8, personal: i8| {
+      let limit = stat::UNIVERSAL_STAT_CEILING;
+      class.saturating_add_signed(personal).min(limit)
     };
-    Stat::new(kind, base, cap, growth)
+    for (idx, stat) in self.stats_mut().enumerate() {
+      stat.rebase(
+        sum(base[idx], additions[idx]),
+        sum(max[idx], modifiers[idx]),
+      );
+    }
   }
 
   /// Constructs a new unit with default empty inventory and active status.
   #[must_use]
   pub(crate) fn new(character: Character, class: Class, offset: usize) -> Self {
     let gender = character.gender();
-    Self {
+    let [hp, strength, magic, skill, speed, luck, defense, resistance] =
+      Self::grown_stats([0; 8]);
+    let mut unit = Self {
       character,
       gender,
       class,
       level: 1,
       exp: 0,
-      hp: Self::build_stat(character, class, 0, StatKind::Hp, 0),
-      strength: Self::build_stat(character, class, 1, StatKind::Strength, 0),
-      magic: Self::build_stat(character, class, 2, StatKind::Magic, 0),
-      skill: Self::build_stat(character, class, 3, StatKind::Skill, 0),
-      speed: Self::build_stat(character, class, 4, StatKind::Speed, 0),
-      luck: Self::build_stat(character, class, 5, StatKind::Luck, 0),
-      defense: Self::build_stat(character, class, 6, StatKind::Defense, 0),
-      resistance: Self::build_stat(character, class, 7, StatKind::Resist, 0),
+      hp,
+      strength,
+      magic,
+      skill,
+      speed,
+      luck,
+      defense,
+      resistance,
       boots_movement: 0,
       weapon_ranks: [0; 6],
       battles: 0,
@@ -231,10 +246,14 @@ impl Unit {
         }
         v
       },
-    }
+    };
+    unit.rebase_stats();
+    unit
   }
 
   /// Parses an owned [`Unit`] from a TINU unit record byte slice.
+  ///
+  /// The unit counts as active until [`Self::set_group_status`] is called.
   ///
   /// # Errors
   ///
@@ -243,11 +262,7 @@ impl Unit {
     clippy::too_many_lines,
     reason = "Comprehensive binary unit record parser matching Awakening TINU layout"
   )]
-  pub(crate) fn from_bytes(
-    raw: &[u8],
-    offset: usize,
-    mode: config::GameMode,
-  ) -> Result<Self, Error> {
+  pub(crate) fn from_bytes(raw: &[u8], offset: usize) -> Result<Self, Error> {
     if raw.len() < 67 {
       return Err(Error::InvalidByteLength {
         expected: 67,
@@ -258,6 +273,7 @@ impl Unit {
     let class_id = Class::from_raw(raw[3]);
     let mut growths = [0u8; 8];
     growths.copy_from_slice(&raw[10..18]);
+    let growths = growths.map(u8::cast_signed);
 
     let level = raw[18].max(1);
     let exp = raw[19];
@@ -335,18 +351,6 @@ impl Unit {
       0
     };
 
-    let status = if mode == config::GameMode::Casual {
-      UnitStatus::Active
-    } else if current_hp == 0 {
-      if char_id.is_story_anchor() {
-        UnitStatus::Retreated
-      } else {
-        UnitStatus::Dead
-      }
-    } else {
-      UnitStatus::Active
-    };
-
     let battle_state = Some(BattleState::new(
       current_hp,
       boots_movement,
@@ -354,56 +358,22 @@ impl Unit {
       coords2,
     ));
 
-    Ok(Self {
+    let [hp, strength, magic, skill, speed, luck, defense, resistance] =
+      Self::grown_stats(growths);
+    let mut unit = Self {
       character: char_id,
       gender: char_id.gender(),
       class: class_id,
       level,
       exp,
-      hp: Self::build_stat(char_id, class_id, 0, StatKind::Hp, growths[0]),
-      strength: Self::build_stat(
-        char_id,
-        class_id,
-        1,
-        StatKind::Strength,
-        growths[1],
-      ),
-      magic: Self::build_stat(
-        char_id,
-        class_id,
-        2,
-        StatKind::Magic,
-        growths[2],
-      ),
-      skill: Self::build_stat(
-        char_id,
-        class_id,
-        3,
-        StatKind::Skill,
-        growths[3],
-      ),
-      speed: Self::build_stat(
-        char_id,
-        class_id,
-        4,
-        StatKind::Speed,
-        growths[4],
-      ),
-      luck: Self::build_stat(char_id, class_id, 5, StatKind::Luck, growths[5]),
-      defense: Self::build_stat(
-        char_id,
-        class_id,
-        6,
-        StatKind::Defense,
-        growths[6],
-      ),
-      resistance: Self::build_stat(
-        char_id,
-        class_id,
-        7,
-        StatKind::Resist,
-        growths[7],
-      ),
+      hp,
+      strength,
+      magic,
+      skill,
+      speed,
+      luck,
+      defense,
+      resistance,
       boots_movement,
       weapon_ranks,
       battles,
@@ -412,11 +382,26 @@ impl Unit {
       equipped_slot,
       skills,
       repertoire,
-      status,
+      status: UnitStatus::Active,
       offset,
       battle_state,
       raw_bytes: raw.to_vec(),
-    })
+    };
+    unit.gender = unit.stored_gender();
+    unit.rebase_stats();
+    Ok(unit)
+  }
+
+  /// Returns the gender of a unit that was just read.
+  ///
+  /// Only the avatar record tells it for units that share one character.
+  fn stored_gender(&self) -> Gender {
+    if self.character.is_unique() {
+      return self.character.gender();
+    }
+    self
+      .avatar()
+      .map_or_else(|| self.character.gender(), |avatar| avatar.gender)
   }
 
   /// Serializes modified unit fields back into a binary unit record.
@@ -452,10 +437,70 @@ impl Unit {
     self.avatar_record_range().map(|r| &self.raw_bytes[r])
   }
 
-  /// Returns the raw avatar record for editing.
-  pub(crate) fn avatar_record_mut(&mut self) -> Option<&mut [u8]> {
-    let range = self.avatar_record_range()?;
-    Some(&mut self.raw_bytes[range])
+  /// Returns the customization of a unit that was made from an avatar.
+  #[must_use]
+  pub fn avatar(&self) -> Option<avatar::AvatarCustomization> {
+    avatar::AvatarCustomization::parse(self.avatar_record()?).ok()
+  }
+
+  /// Changes the avatar record, and the stats that depend on it.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`avatar::Error::OffsetOutOfBounds`] if the unit has no record.
+  pub(crate) fn set_avatar(
+    &mut self,
+    custom: &avatar::AvatarCustomization,
+  ) -> Result<(), avatar::Error> {
+    let range = self.avatar_record_range().unwrap_or(0..0);
+    custom.write_back(&mut self.raw_bytes[range])?;
+    self.rebase_stats();
+    Ok(())
+  }
+
+  /// Returns what the character adds to each base stat, with the asset and flaw
+  /// of an avatar.
+  #[must_use]
+  pub fn additions(&self) -> [i8; 8] {
+    let mut sum = self.character.additions();
+    if let Some(avatar) = self.avatar() {
+      let asset = avatar.asset.asset_additions();
+      let flaw = avatar.flaw.flaw_additions();
+      for (idx, value) in sum.iter_mut().enumerate() {
+        *value += asset[idx] + flaw[idx];
+      }
+    }
+    sum
+  }
+
+  /// Returns what the character adds to the cap of each stat, with the asset and
+  /// flaw of an avatar.
+  ///
+  /// What a child gets from its parents is not included.
+  #[must_use]
+  pub fn modifiers(&self) -> [i8; 8] {
+    let mut sum = self.character.modifiers();
+    if let Some(avatar) = self.avatar() {
+      let asset = avatar.asset.asset_modifiers();
+      let flaw = avatar.flaw.flaw_modifiers();
+      for (idx, value) in sum.iter_mut().enumerate() {
+        *value += asset[idx] + flaw[idx];
+      }
+    }
+    sum
+  }
+
+  /// Returns the most HP the unit can have outside of battle.
+  ///
+  /// Points above the class's cap don't count, and a skill can add to it.
+  #[must_use]
+  pub fn max_hp(&self) -> u8 {
+    let bonus = if self.skills.contains(&Skill::HpPlus5) {
+      5
+    } else {
+      0
+    };
+    self.hp.total().min(self.hp.cap()) + bonus
   }
 
   /// Returns the byte offset of this unit entry within the TINU block.
@@ -487,6 +532,18 @@ impl Unit {
   #[must_use]
   pub fn name(&self) -> &'static str {
     self.character.name()
+  }
+
+  /// Returns the unit's own name if it was made from an avatar, or else that of
+  /// its character.
+  #[must_use]
+  pub fn display_name(&self) -> borrow::Cow<'static, str> {
+    if self.character.is_unique() {
+      return self.name().into();
+    }
+    self
+      .avatar()
+      .map_or_else(|| self.name().into(), |avatar| avatar.name.into())
   }
 
   /// Returns true if this unit is an essential story anchor.
@@ -532,6 +589,7 @@ impl Unit {
         Gender::Female => Character::MorganF,
       };
     }
+    self.rebase_stats();
     Ok(())
   }
 
@@ -623,7 +681,7 @@ impl Unit {
 
   /// Returns the level-up stat growth bonuses.
   #[must_use]
-  pub fn growths(&self) -> [u8; 8] {
+  pub fn growths(&self) -> [i8; 8] {
     [
       self.hp.growth(),
       self.strength.growth(),
@@ -845,22 +903,7 @@ impl Unit {
       });
     }
     self.class = class;
-    let additions = self.character.additions();
-    let modifiers = self.character.modifiers();
-    for (idx, stat) in self.stats_mut().enumerate() {
-      let raw_base =
-        i16::from(class.base_stats()[idx]) + i16::from(additions[idx]);
-      let new_base = u8::try_from(raw_base.clamp(0, 99)).unwrap_or(0);
-      let new_cap = if idx == 0 {
-        stat::UNIVERSAL_STAT_CEILING
-      } else {
-        let raw_cap =
-          i16::from(class.max_stats()[idx]) + i16::from(modifiers[idx]);
-        u8::try_from(raw_cap.clamp(0, 99))
-          .unwrap_or(stat::UNIVERSAL_STAT_CEILING)
-      };
-      stat.rebase(new_base, new_cap);
-    }
+    self.rebase_stats();
     Ok(())
   }
 
@@ -1029,6 +1072,11 @@ impl Unit {
     Ok(())
   }
 
+  /// Sets the status that a unit's group stands for.
+  pub(crate) const fn set_group_status(&mut self, status: UnitStatus) {
+    self.status = status;
+  }
+
   /// Revives a dead or retreated unit to active status with restored hit points.
   pub(crate) fn revive(&mut self) {
     self.status = UnitStatus::Active;
@@ -1127,7 +1175,7 @@ impl Unit {
     let g_start = if is_canonical { 10 } else { 9 };
     for (i, &g) in growths.iter().enumerate() {
       if g_start + i < slice.len() {
-        slice[g_start + i] = g;
+        slice[g_start + i] = g.cast_unsigned();
       }
     }
     let lvl_off = if is_canonical { 18 } else { 17 };
@@ -1342,6 +1390,14 @@ mod tests {
     assert!(lucina.set_class(Class::Bride).is_ok());
     assert!(lucina.set_class(Class::DarkFlier).is_ok());
     assert!(lucina.set_class(Class::Berserker).is_err());
+  }
+
+  #[test]
+  fn test_lord_stats_differ_by_gender() {
+    let chrom = Unit::new(Character::Chrom, Class::Lord, 0);
+    let lucina = Unit::new(Character::Lucina, Class::Lord, 0);
+    assert_eq!((chrom.hp.base(), chrom.speed.cap()), (18 + 2, 26 + 1));
+    assert_eq!((lucina.hp.base(), lucina.speed.cap()), (16 + 12, 28));
   }
 
   #[test]

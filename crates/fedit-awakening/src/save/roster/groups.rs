@@ -10,7 +10,7 @@ use crate::save::roster::unit;
 /// Encapsulated unit collections across all six TINU group partitions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnitGroups {
-  /// Group 0: Deployed player combatants on battle maps.
+  /// Group 0: Deployed player combatants on battle maps, or after a chapter.
   pub(crate) blue: Vec<unit::Unit>,
   /// Group 1: Enemy combatants on battle maps.
   pub(crate) red: Vec<unit::Unit>,
@@ -18,7 +18,7 @@ pub struct UnitGroups {
   pub(crate) green: Vec<unit::Unit>,
   /// Group 3: Main campaign army roster (camp and reserves).
   pub(crate) main: Vec<unit::Unit>,
-  /// Group 4: Fallen units in Classic mode.
+  /// Group 4: Fallen units, which only retreated in Casual mode.
   pub(crate) dead: Vec<unit::Unit>,
   /// Group 5: Other mission combatants.
   pub(crate) other: Vec<unit::Unit>,
@@ -31,7 +31,7 @@ pub struct UnitGroups {
 /// Identifies one of the six unit groups in a save.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Group {
-  /// Player units on the battle map.
+  /// Player units on the battle map, or that fought in the last chapter.
   Deployed,
   /// Enemies on the battle map.
   Enemy,
@@ -39,7 +39,7 @@ pub enum Group {
   Ally,
   /// Player units that aren't on the battle map.
   Camp,
-  /// Player units that died.
+  /// Player units that died, or retreated in Casual mode.
   Dead,
   /// Units whose role isn't known.
   Other,
@@ -60,6 +60,27 @@ impl Group {
   #[must_use]
   pub const fn is_army(self) -> bool {
     matches!(self, Self::Deployed | Self::Camp)
+  }
+
+  /// Returns the status of a character in the group.
+  ///
+  /// The game keeps no other mark of a fallen unit. Its HP doesn't tell, because
+  /// the units that retreated in Casual mode keep theirs.
+  #[must_use]
+  pub(crate) const fn status(
+    self,
+    mode: config::GameMode,
+    character: unit::Character,
+  ) -> unit::UnitStatus {
+    match (self, mode) {
+      (Self::Dead, config::GameMode::Classic)
+        if !character.is_story_anchor() =>
+      {
+        unit::UnitStatus::Dead
+      }
+      (Self::Dead, _) => unit::UnitStatus::Retreated,
+      _ => unit::UnitStatus::Active,
+    }
   }
 }
 
@@ -87,6 +108,18 @@ impl UnitGroups {
       Group::Camp => &self.main,
       Group::Dead => &self.dead,
       Group::Other => &self.other,
+    }
+  }
+
+  /// Returns the units of one group for editing.
+  pub(crate) fn group_mut(&mut self, group: Group) -> &mut [unit::Unit] {
+    match group {
+      Group::Deployed => &mut self.blue,
+      Group::Enemy => &mut self.red,
+      Group::Ally => &mut self.green,
+      Group::Camp => &mut self.main,
+      Group::Dead => &mut self.dead,
+      Group::Other => &mut self.other,
     }
   }
 
@@ -122,7 +155,7 @@ impl UnitGroups {
       Vec::new(),
     ];
 
-    for prefix in 0..=5u8 {
+    for (prefix, group) in (0..=5u8).zip(Group::ALL) {
       if offset < raw.len() && raw[offset] == prefix {
         offset += 1;
         if offset >= raw.len() {
@@ -170,7 +203,8 @@ impl UnitGroups {
             break;
           }
           let unit_slice = &raw[offset..offset + total_len];
-          let mut unit = unit::Unit::from_bytes(unit_slice, offset, mode)?;
+          let mut unit = unit::Unit::from_bytes(unit_slice, offset)?;
+          unit.set_group_status(group.status(mode, unit.character()));
           if is_battle_group {
             let hp = if unit_slice.len() > 20 {
               unit_slice[20]
@@ -247,12 +281,6 @@ impl UnitGroups {
     out
   }
 
-  /// Returns true if this unit collection represents an active mid-battle bookmark save.
-  #[must_use]
-  pub fn is_bookmark(&self) -> bool {
-    !self.blue.is_empty() || !self.red.is_empty()
-  }
-
   /// Checks if the given battle grid tile coordinates are occupied by any combatant.
   #[must_use]
   pub fn is_tile_occupied(&self, coords: [u8; 2]) -> bool {
@@ -301,7 +329,7 @@ impl UnitGroups {
     &self.main
   }
 
-  /// Returns a slice of fallen units in Classic mode.
+  /// Returns a slice of fallen units, which only retreated in Casual mode.
   #[must_use]
   pub fn dead(&self) -> &[unit::Unit] {
     &self.dead

@@ -29,8 +29,10 @@ pub use unit::StatKind;
 pub use unit::Unit;
 pub use unit::UnitStatus;
 
-/// Maximum number of units supported in the TINU roster block.
-pub const MAX_ROSTER_CAPACITY: usize = 50;
+/// Maximum number of units in a group, whose size is stored in one byte.
+///
+/// The game stops earlier, but where isn't known: an army can hold at least 55.
+pub const MAX_ROSTER_CAPACITY: usize = 255;
 
 /// Errors that can occur during roster management.
 #[derive(Debug, thiserror::Error)]
@@ -194,7 +196,7 @@ impl Roster {
     self.groups.main.iter_mut()
   }
 
-  /// Finds a unit in the roster by character name (case-insensitive).
+  /// Finds a unit in the camp by character name (case-insensitive).
   #[must_use]
   pub fn find_by_name(&self, name: &str) -> Option<&Unit> {
     self

@@ -42,6 +42,12 @@ pub enum Error {
     /// Maximum allowed.
     max: u8,
   },
+  /// The asset or flaw is not one of the eight stats.
+  #[error("avatar {field} must be one of the eight stats")]
+  UnknownStat {
+    /// Name of the changed attribute.
+    field: &'static str,
+  },
 }
 
 /// Asset or flaw stat focus for Robin's avatar customization.
@@ -63,6 +69,8 @@ pub enum StatFocus {
   Defense,
   /// Resistance combat focus.
   Resistance,
+  /// A stored value that stands for no stat. It can't be chosen.
+  Unknown(u8),
 }
 
 impl StatFocus {
@@ -70,14 +78,15 @@ impl StatFocus {
   #[must_use]
   pub(crate) const fn from_raw(raw: u8) -> Self {
     match raw {
-      1 => Self::Strength,
-      2 => Self::Magic,
-      3 => Self::Skill,
-      4 => Self::Speed,
-      5 => Self::Luck,
-      6 => Self::Defense,
-      7 => Self::Resistance,
-      _ => Self::Hp,
+      1 => Self::Hp,
+      2 => Self::Strength,
+      3 => Self::Magic,
+      4 => Self::Skill,
+      5 => Self::Speed,
+      6 => Self::Luck,
+      7 => Self::Defense,
+      8 => Self::Resistance,
+      other => Self::Unknown(other),
     }
   }
 
@@ -85,14 +94,81 @@ impl StatFocus {
   #[must_use]
   pub(crate) const fn raw_id(self) -> u8 {
     match self {
-      Self::Hp => 0,
-      Self::Strength => 1,
-      Self::Magic => 2,
-      Self::Skill => 3,
-      Self::Speed => 4,
-      Self::Luck => 5,
-      Self::Defense => 6,
-      Self::Resistance => 7,
+      Self::Hp => 1,
+      Self::Strength => 2,
+      Self::Magic => 3,
+      Self::Skill => 4,
+      Self::Speed => 5,
+      Self::Luck => 6,
+      Self::Defense => 7,
+      Self::Resistance => 8,
+      Self::Unknown(raw) => raw,
+    }
+  }
+
+  /// Returns what the stat as an asset adds to each of the eight stats.
+  #[must_use]
+  pub const fn asset_additions(self) -> [i8; 8] {
+    match self {
+      Self::Hp => [5, 0, 0, 0, 0, 0, 0, 0],
+      Self::Strength => [0, 2, 0, 0, 0, 0, 0, 0],
+      Self::Magic => [0, 0, 2, 0, 0, 0, 0, 0],
+      Self::Skill => [0, 0, 0, 2, 0, 0, 0, 0],
+      Self::Speed => [0, 0, 0, 0, 2, 0, 0, 0],
+      Self::Luck => [0, 0, 0, 0, 0, 4, 0, 0],
+      Self::Defense => [0, 0, 0, 0, 0, 0, 2, 0],
+      Self::Resistance => [0, 0, 0, 0, 0, 0, 0, 2],
+      Self::Unknown(_) => [0; 8],
+    }
+  }
+
+  /// Returns what the stat as a flaw takes from each of the eight stats, as
+  /// negative numbers.
+  #[must_use]
+  pub const fn flaw_additions(self) -> [i8; 8] {
+    match self {
+      Self::Hp => [-3, 0, 0, 0, 0, 0, 0, 0],
+      Self::Strength => [0, -1, 0, 0, 0, 0, 0, 0],
+      Self::Magic => [0, 0, -1, 0, 0, 0, 0, 0],
+      Self::Skill => [0, 0, 0, -1, 0, 0, 0, 0],
+      Self::Speed => [0, 0, 0, 0, -1, 0, 0, 0],
+      Self::Luck => [0, 0, 0, 0, 0, -2, 0, 0],
+      Self::Defense => [0, 0, 0, 0, 0, 0, -1, 0],
+      Self::Resistance => [0, 0, 0, 0, 0, 0, 0, -1],
+      Self::Unknown(_) => [0; 8],
+    }
+  }
+
+  /// Returns what the stat as an asset adds to the cap of each stat.
+  #[must_use]
+  pub const fn asset_modifiers(self) -> [i8; 8] {
+    match self {
+      Self::Hp => [0, 1, 1, 0, 0, 2, 2, 2],
+      Self::Strength => [0, 4, 0, 2, 0, 0, 2, 0],
+      Self::Magic => [0, 0, 4, 0, 2, 0, 0, 2],
+      Self::Skill => [0, 2, 0, 4, 0, 0, 2, 0],
+      Self::Speed => [0, 0, 0, 2, 4, 2, 0, 0],
+      Self::Luck => [0, 2, 2, 0, 0, 4, 0, 0],
+      Self::Defense => [0, 0, 0, 0, 0, 2, 4, 2],
+      Self::Resistance => [0, 0, 2, 0, 2, 0, 0, 4],
+      Self::Unknown(_) => [0; 8],
+    }
+  }
+
+  /// Returns what the stat as a flaw takes from the cap of each stat, as
+  /// negative numbers.
+  #[must_use]
+  pub const fn flaw_modifiers(self) -> [i8; 8] {
+    match self {
+      Self::Hp => [0, -1, -1, 0, 0, -1, -1, -1],
+      Self::Strength => [0, -3, 0, -1, 0, 0, -1, 0],
+      Self::Magic => [0, 0, -3, 0, -1, 0, 0, -1],
+      Self::Skill => [0, -1, 0, -3, 0, 0, -1, 0],
+      Self::Speed => [0, 0, 0, -1, -3, -1, 0, 0],
+      Self::Luck => [0, -1, -1, 0, 0, -3, 0, 0],
+      Self::Defense => [0, 0, 0, 0, 0, -1, -3, -1],
+      Self::Resistance => [0, 0, -1, 0, -1, 0, 0, -3],
+      Self::Unknown(_) => [0; 8],
     }
   }
 }
@@ -143,6 +219,14 @@ impl AvatarCustomization {
       return Err(Error::InvalidName {
         max: Self::MAX_NAME_LEN,
       });
+    }
+    for (field, new, old) in [
+      ("asset", self.asset, current.asset),
+      ("flaw", self.flaw, current.flaw),
+    ] {
+      if new != old && matches!(new, StatFocus::Unknown(_)) {
+        return Err(Error::UnknownStat { field });
+      }
     }
     let days = match self.birthday_month {
       2 => 29,
@@ -284,7 +368,8 @@ impl Save {
   /// # Side Effects
   ///
   /// - Synchronizes the avatar display name in the preview header.
-  /// - Modifies the avatar record stored with Robin's unit.
+  /// - Modifies the avatar record stored with Robin's unit. A new asset or flaw
+  ///   changes Robin's stats, because the points gained from leveling stay.
   /// - If the avatar gender changes, synchronizes Robin's PID ($0 \leftrightarrow 1$)
   ///   and Morgan's PID ($39 \leftrightarrow 40$) and verifies class compatibility.
   ///
@@ -302,49 +387,22 @@ impl Save {
     custom.validate_changes(&current_custom)?;
 
     if custom.gender != current_custom.gender {
-      if let Some(robin) = self.roster.iter().find(|u| u.character().is_robin())
-        && !robin.class().is_eligible(custom.gender)
-      {
-        return Err(SaveError::from(
-          roster::unit::Error::ClassGenderMismatch {
-            class: robin.class(),
-            gender: custom.gender,
-          },
-        ));
-      }
-      let morgan_gender = custom.gender.opposite();
-      if let Some(morgan) =
-        self.roster.iter().find(|u| u.character().is_morgan())
-        && !morgan.class().is_eligible(morgan_gender)
-      {
-        return Err(SaveError::from(
-          roster::unit::Error::ClassGenderMismatch {
-            class: morgan.class(),
-            gender: morgan_gender,
-          },
-        ));
-      }
-
-      if let Some(robin) =
-        self.roster.units_mut().find(|u| u.character().is_robin())
-      {
-        robin.set_gender(custom.gender).map_err(SaveError::from)?;
-      }
-      if let Some(morgan) =
-        self.roster.units_mut().find(|u| u.character().is_morgan())
-      {
-        morgan.set_gender(morgan_gender).map_err(SaveError::from)?;
+      for unit in self.roster.groups_mut().army_mut() {
+        if unit.character().is_robin() {
+          unit.set_gender(custom.gender)?;
+        } else if unit.character().is_morgan() {
+          unit.set_gender(custom.gender.opposite())?;
+        }
       }
     }
 
-    let record = self
+    let robin = self
       .roster
       .groups_mut()
       .army_mut()
-      .filter(|u| u.character().is_robin())
-      .find_map(roster::Unit::avatar_record_mut)
+      .find(|u| u.character().is_robin() && u.avatar_record().is_some())
       .ok_or(SaveError::AvatarNotFound)?;
-    custom.write_back(record)?;
+    robin.set_avatar(custom)?;
     if custom.name != current_custom.name {
       self.preview_mut().set_avatar_name(&custom.name);
     }

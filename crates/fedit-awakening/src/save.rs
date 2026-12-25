@@ -368,7 +368,7 @@ impl Save {
     self.roster.groups()
   }
 
-  /// Returns deployed player combatants on battle maps.
+  /// Returns deployed player combatants on battle maps, or after a chapter.
   #[must_use]
   pub fn deployed_units(&self) -> &[roster::Unit] {
     self.roster.groups().blue()
@@ -386,20 +386,39 @@ impl Save {
     self.roster.groups().green()
   }
 
-  /// Returns dead units fallen in battle.
+  /// Returns fallen units, which only retreated in Casual mode.
   #[must_use]
   pub fn dead_units(&self) -> &[roster::Unit] {
     self.roster.groups().dead()
   }
 
-  /// Returns an iterator over all player units across deployed battle units and reserve camp roster.
-  pub fn all_player_units(&self) -> impl Iterator<Item = &roster::Unit> {
-    self.roster.groups().blue().iter().chain(self.roster.iter())
+  /// Returns the player's own units: those in the camp, then those deployed.
+  ///
+  /// A save made between chapters can still list units as deployed that fought in
+  /// the last one, and those can be edited like the others.
+  pub fn player_units(
+    &self,
+  ) -> impl Iterator<Item = (check::UnitId, &roster::Unit)> {
+    [roster::Group::Camp, roster::Group::Deployed]
+      .into_iter()
+      .flat_map(|group| {
+        let units = self.groups().group(group).iter().enumerate();
+        units.map(move |(index, unit)| (check::UnitId { group, index }, unit))
+      })
   }
 
-  /// Finds a unit in the roster by character name (case-insensitive).
+  /// Returns one unit, or `None` if there is none at `id`.
+  #[must_use]
+  pub fn unit(&self, id: check::UnitId) -> Option<&roster::Unit> {
+    self.groups().group(id.group).get(id.index)
+  }
+
+  /// Finds one of the player's units by name (case-insensitive).
   #[must_use]
   pub fn find_unit_by_name(&self, name: &str) -> Option<&roster::Unit> {
-    self.roster.find_by_name(name)
+    self
+      .player_units()
+      .map(|(_, unit)| unit)
+      .find(|unit| unit.display_name().eq_ignore_ascii_case(name))
   }
 }

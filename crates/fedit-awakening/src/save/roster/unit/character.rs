@@ -110,6 +110,11 @@ pub enum Character {
   Aversa,
   /// Priam, Radiant Hero descendant.
   Priam,
+  /// An avatar or Einherjar that was added from the Avatar Logbook.
+  ///
+  /// Many units can share this identity. Their name and gender are in an avatar
+  /// record of their own.
+  Logbook,
   /// Unknown or custom DLC unit identifier.
   Unknown(u16),
 }
@@ -133,6 +138,7 @@ impl Character {
     match raw {
       0 => Self::RobinM,
       1 => Self::RobinF,
+      2 => Self::Logbook,
       3 => Self::Chrom,
       4 => Self::Lissa,
       5 => Self::Frederick,
@@ -241,6 +247,7 @@ impl Character {
       Self::YenFay => 49,
       Self::Aversa => 50,
       Self::Priam => 51,
+      Self::Logbook => 2,
       Self::Unknown(id) => id,
     }
   }
@@ -349,6 +356,7 @@ impl Character {
       Self::YenFay => "Yen'fay",
       Self::Aversa => "Aversa",
       Self::Priam => "Priam",
+      Self::Logbook => "Logbook avatar",
       Self::Unknown(_) => "Unknown",
     }
   }
@@ -408,6 +416,7 @@ impl Character {
       Self::YenFay => "yen_fay",
       Self::Aversa => "aversa",
       Self::Priam => "priam",
+      Self::Logbook => "logbook",
       Self::Unknown(_) => "unknown",
     }
   }
@@ -486,11 +495,20 @@ impl Character {
     }
   }
 
+  /// Returns whether only one unit can be this character.
+  #[must_use]
+  pub const fn is_unique(self) -> bool {
+    !matches!(self, Self::Logbook | Self::Unknown(_))
+  }
+
   /// Character base stat additions (HP, Str, Mag, Skl, Spd, Lck, Def, Res).
+  ///
+  /// Robin's asset and flaw are not included: see
+  /// [`Unit::additions`](crate::roster::Unit::additions).
   #[must_use]
   pub const fn additions(self) -> [i8; 8] {
     match self {
-      Self::RobinM | Self::RobinF => [3, 2, 2, 0, 1, 4, 1, 1],
+      Self::RobinM | Self::RobinF | Self::Logbook => [3, 2, 2, 0, 1, 4, 1, 1],
       Self::MorganM | Self::MorganF => [9, 6, 8, 7, 6, 7, 3, 7],
       Self::Chrom => [2, 1, 1, 3, 1, 5, 0, 1],
       Self::Lissa => [1, 1, 2, 2, 0, 8, 2, -2],
@@ -544,6 +562,9 @@ impl Character {
   }
 
   /// Character stat modifiers (HP, Str, Mag, Skl, Spd, Lck, Def, Res).
+  ///
+  /// Robin's asset and flaw are not included, nor is what a child gets from its
+  /// parents: see [`Unit::modifiers`](crate::roster::Unit::modifiers).
   #[must_use]
   pub const fn modifiers(self) -> [i8; 8] {
     match self {
@@ -598,6 +619,7 @@ impl Character {
       | Self::Laurent
       | Self::Noire
       | Self::Nah
+      | Self::Logbook
       | Self::Unknown(_) => [0; 8],
     }
   }

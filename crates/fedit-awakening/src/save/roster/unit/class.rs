@@ -453,8 +453,17 @@ impl Class {
   }
 
   /// Class base combat attributes (HP, Str, Mag, Skl, Spd, Lck, Def, Res).
+  ///
+  /// Only Lords and Great Lords differ by gender.
   #[must_use]
-  pub const fn base_stats(self) -> [u8; 8] {
+  pub const fn base_stats(self, gender: character::Gender) -> [u8; 8] {
+    if let character::Gender::Female = gender {
+      match self {
+        Self::Lord => return [16, 5, 1, 6, 8, 0, 6, 1],
+        Self::GreatLord => return [20, 8, 1, 9, 11, 0, 8, 4],
+        _ => {}
+      }
+    }
     match self {
       Self::Tactician => [16, 4, 3, 5, 5, 0, 5, 3],
       Self::GreatKnight => [26, 11, 0, 6, 5, 0, 14, 1],
@@ -499,8 +508,8 @@ impl Class {
       Self::Cleric | Self::Priest => [16, 0, 3, 2, 4, 0, 1, 6],
       Self::Troubadour => [16, 0, 3, 2, 5, 0, 1, 5],
       Self::Lodestar => [21, 9, 1, 10, 10, 0, 8, 4],
-      Self::DreadFighter => [30, 15, 15, 15, 15, 0, 15, 10],
-      Self::Bride => [1, 0, 0, 0, 0, 0, 0, 0],
+      Self::DreadFighter => [22, 8, 4, 7, 9, 0, 7, 10],
+      Self::Bride => [21, 7, 6, 11, 10, 0, 7, 6],
       Self::Conqueror => [24, 10, 2, 9, 8, 0, 12, 5],
       Self::Soldier => [16, 3, 0, 3, 3, 0, 3, 0],
       Self::Merchant => [18, 3, 0, 2, 2, 0, 4, 1],
@@ -511,17 +520,24 @@ impl Class {
   }
 
   /// Class maximum combat stat caps (HP, Str, Mag, Skl, Spd, Lck, Def, Res).
+  ///
+  /// Only Lords and Great Lords differ by gender.
   #[must_use]
-  pub const fn max_stats(self) -> [u8; 8] {
+  pub const fn max_stats(self, gender: character::Gender) -> [u8; 8] {
+    if let character::Gender::Female = gender {
+      match self {
+        Self::Lord => return [60, 25, 20, 26, 28, 30, 25, 25],
+        Self::GreatLord => return [80, 40, 30, 42, 44, 45, 40, 40],
+        _ => {}
+      }
+    }
     match self {
       Self::Tactician => [60, 25, 25, 25, 25, 30, 25, 25],
       Self::GreatKnight => [80, 48, 20, 34, 37, 45, 48, 30],
       Self::Lord => [60, 27, 20, 25, 26, 30, 26, 25],
       Self::Swordmaster => [80, 38, 34, 44, 46, 45, 33, 38],
       Self::PegasusKnight => [60, 24, 23, 28, 27, 30, 22, 25],
-      Self::Villager | Self::Bride | Self::Merchant => {
-        [60, 20, 20, 20, 20, 30, 20, 20]
-      }
+      Self::Villager | Self::Merchant => [60, 20, 20, 20, 20, 30, 20, 20],
       Self::Archer => [60, 26, 20, 29, 25, 30, 25, 21],
       Self::Mage => [60, 20, 28, 27, 26, 30, 21, 25],
       Self::Manakete => [80, 40, 35, 35, 35, 45, 40, 40],
@@ -559,7 +575,8 @@ impl Class {
       Self::Cleric | Self::Priest => [60, 22, 25, 24, 25, 30, 22, 27],
       Self::Troubadour => [60, 20, 26, 24, 26, 30, 20, 28],
       Self::Lodestar => [80, 41, 30, 43, 43, 45, 41, 40],
-      Self::DreadFighter => [99, 50, 40, 50, 45, 45, 50, 50],
+      Self::DreadFighter => [80, 42, 38, 40, 41, 45, 39, 43],
+      Self::Bride => [80, 40, 39, 42, 42, 45, 41, 40],
       Self::Conqueror => [80, 45, 25, 40, 40, 45, 45, 35],
       Self::Soldier => [80, 30, 30, 30, 30, 45, 30, 30],
       Self::Reverant => [80, 30, 20, 25, 25, 30, 30, 30],

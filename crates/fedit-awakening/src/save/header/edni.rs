@@ -46,6 +46,8 @@ pub struct EdniIndex {
   pub d62_offset: usize,
   /// TSVE event state offset.
   pub tsve_offset: usize,
+  /// Battle map offset, which only a save made during a battle has.
+  pub map_offset: Option<usize>,
 }
 
 impl EdniIndex {
@@ -59,8 +61,8 @@ impl EdniIndex {
       return Err(Error::InvalidMagic);
     }
     let (mut user, mut pamg, mut unit, mut ifer) = (None, None, None, None);
-    let (mut convoy, mut convoy_end, mut d62, mut tsve) =
-      (None, None, None, None);
+    let (mut convoy, mut convoy_end, mut d62, mut tsve, mut map) =
+      (None, None, None, None, None);
     let mut idx = 1;
     while idx * 4 + 4 <= payload.len() {
       let b = &payload[idx * 4..idx * 4 + 4];
@@ -92,6 +94,7 @@ impl EdniIndex {
         b"NART" => convoy = Some(off),
         b"62UD" => d62 = Some(off),
         b"TSVE" => tsve = Some(off),
+        b" PAM" => map = Some(off),
         _ => {}
       }
       idx += 1;
@@ -105,6 +108,7 @@ impl EdniIndex {
       convoy_end_offset: convoy_end.unwrap_or(0),
       d62_offset: d62.ok_or(Error::InvalidMagic)?,
       tsve_offset: tsve.ok_or(Error::InvalidMagic)?,
+      map_offset: map,
     })
   }
 }
@@ -140,6 +144,7 @@ mod tests {
     assert_eq!(idx.convoy_offset, 0x114 - PREVIEW_OFFSET);
     assert_eq!(idx.d62_offset, 0x118 - PREVIEW_OFFSET);
     assert_eq!(idx.tsve_offset, 0x11C - PREVIEW_OFFSET);
+    assert_eq!(idx.map_offset, None);
   }
 
   #[test]

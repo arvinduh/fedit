@@ -83,8 +83,7 @@ impl Save {
       return Err(Error::PlayTimeOutOfBounds { time });
     }
     self.preview_mut().set_play_time(time);
-    let secs = u32::try_from(time.as_secs()).unwrap_or(u32::MAX);
-    self.user_mut().set_play_time(secs);
+    self.user_mut().set_play_time(time);
     Ok(())
   }
 
