@@ -1,13 +1,16 @@
 //! Echoes save error definitions.
 //!
-//! Owns [`enum@Error`] for reading a chapter save.
+//! Owns [`enum@Error`] for reading and editing a chapter save.
 
 use thiserror;
 
 use fedit_compress;
 use fedit_save;
 
-/// Errors raised while reading an Echoes chapter save.
+use crate::check;
+use crate::roster;
+
+/// Errors raised while reading or editing an Echoes chapter save.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
   /// The container could not be unpacked.
@@ -28,6 +31,12 @@ pub enum Error {
   /// The file is `Global` or another one that isn't a playthrough.
   #[error("this file is not a chapter save")]
   NotChapterSave,
+  /// The preview header had the wrong length.
+  #[error("preview header is {len} bytes long")]
+  PreviewLength {
+    /// Length found.
+    len: usize,
+  },
   /// A block ended early, or went on after its contents.
   #[error("block {tag} is damaged: {source}")]
   Block {
@@ -44,6 +53,18 @@ pub enum Error {
     /// Value found.
     value: u8,
   },
+  /// The edit breaks a rule, or can't be stored.
+  #[error(transparent)]
+  Rejected(#[from] check::Rejected),
+  /// An edit was for a unit that isn't in the save.
+  #[error("there is no unit {}", .id.0)]
+  NoSuchUnit {
+    /// Place the unit was looked for.
+    id: roster::UnitId,
+  },
+  /// An edit would put money in the shared purse before there is one.
+  #[error("the two armies don't share a purse yet")]
+  NoJointPurse,
 }
 
 /// Checks a value that is the same in every known save.

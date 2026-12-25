@@ -23,6 +23,15 @@ const LEARNING_LAYOUT: u8 = 1;
 /// Layout of the battle record.
 const RECORD_LAYOUT: u8 = 3;
 
+/// Offset of the level in the main section.
+const LEVEL: usize = 0x01;
+
+/// Offset of the experience in the main section.
+const EXP: usize = 0x02;
+
+/// Highest level of any unit.
+pub const MAX_LEVEL: u8 = 20;
+
 /// Value of the map position of a unit that isn't on the map.
 const NOT_ON_MAP: u8 = 0xFF;
 
@@ -79,6 +88,8 @@ pub struct Unit {
   main: [u8; 0x31],
   /// Combat arts it has learned.
   learned: Vec<art::ArtId>,
+  /// Bytes between the two lists of arts, which aren't understood yet.
+  between_arts: [u8; 2],
   /// Combat arts it is still learning.
   learning: Vec<LearningArt>,
   /// Item slots. Every unit in the public saves only fills the first.
@@ -106,7 +117,7 @@ impl Unit {
       .map(|_| parse_art(cursor))
       .collect::<Result<_, _>>()
       .map_err(damaged)?;
-    cursor.take(2).map_err(damaged)?;
+    let between_arts = cursor.array().map_err(damaged)?;
     let learning_layout = cursor.u8().map_err(damaged)?;
     error::expect("art list layout", learning_layout, LEARNING_LAYOUT)?;
     let learning_len = cursor.u8().map_err(damaged)?;
@@ -132,12 +143,45 @@ impl Unit {
     Ok(Self {
       main,
       learned,
+      between_arts,
       learning,
       items,
       origin,
       deployed,
       record,
     })
+  }
+
+  /// Writes the record, exactly as it was read apart from what was changed.
+  pub(crate) fn write(&self, bytes: &mut Vec<u8>) {
+    // The lists can't grow, so each length still fits in the byte it came from.
+    let [learned_len, ..] = self.learned.len().to_le_bytes();
+    let [learning_len, ..] = self.learning.len().to_le_bytes();
+    bytes.extend(self.main);
+    bytes.push(learned_len);
+    bytes.extend(self.learned.iter().flat_map(|art| art.0.to_le_bytes()));
+    bytes.extend(self.between_arts);
+    bytes.extend([LEARNING_LAYOUT, learning_len]);
+    for learning in &self.learning {
+      bytes.extend(learning.art.0.to_le_bytes());
+      bytes.push(learning.progress);
+    }
+    for slot in self.items {
+      held::HeldItem::write(slot, bytes);
+    }
+    bytes.extend(self.origin);
+    bytes.extend(self.deployed.iter().flatten());
+    bytes.extend(self.record);
+  }
+
+  /// Sets the level.
+  pub(crate) const fn set_level(&mut self, level: u8) {
+    self.main[LEVEL] = level;
+  }
+
+  /// Sets the experience towards the next level.
+  pub(crate) const fn set_exp(&mut self, exp: u8) {
+    self.main[EXP] = exp;
   }
 
   /// Returns which character it is.
@@ -161,13 +205,13 @@ impl Unit {
   /// Returns its level.
   #[must_use]
   pub const fn level(&self) -> u8 {
-    self.main[0x01]
+    self.main[LEVEL]
   }
 
   /// Returns its experience towards the next level.
   #[must_use]
   pub const fn exp(&self) -> u8 {
-    self.main[0x02]
+    self.main[EXP]
   }
 
   /// Returns the stat points it gained.

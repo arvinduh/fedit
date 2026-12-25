@@ -30,6 +30,12 @@ const RANDOM_LEN: usize = 4 * 24;
 /// Number of map labels.
 const MAP_LABELS: usize = 6;
 
+/// Offset of the difficulty in the progress section.
+const DIFFICULTY: usize = 0x05;
+
+/// First act that both armies start together.
+const JOINT_ACT: u8 = 6;
+
 /// Difficulty setting.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Difficulty {
@@ -49,6 +55,17 @@ impl fmt::Display for Difficulty {
 }
 
 impl Difficulty {
+  /// Every difficulty, easiest first.
+  pub const ALL: [Self; 2] = [Self::Normal, Self::Hard];
+
+  /// Returns the number the save uses.
+  pub(crate) const fn number(self) -> u8 {
+    match self {
+      Self::Normal => 0,
+      Self::Hard => 1,
+    }
+  }
+
   /// Reads a difficulty.
   const fn parse(value: u8) -> Result<Self, error::Error> {
     match value {
@@ -72,6 +89,12 @@ pub struct Marks {
 }
 
 impl Marks {
+  /// Most money a purse holds.
+  pub const MAX: Self = Self {
+    gold: 999,
+    silver: 9999,
+  };
+
   /// Reads the money in one purse.
   fn parse(
     cursor: &mut fedit_save::Cursor<'_>,
@@ -115,6 +138,10 @@ pub struct Campaign {
   player_name: String,
   /// Message shown to other players.
   greeting: String,
+  /// Offset of the difficulty in the block.
+  difficulty_offset: usize,
+  /// Offset of the shared purse in the block.
+  joint_marks_offset: usize,
 }
 
 impl Campaign {
@@ -131,8 +158,9 @@ impl Campaign {
       .take(usize::from(variables) * VARIABLE_LEN)
       .map_err(damaged)?;
 
+    let difficulty_offset = cursor.offset() + DIFFICULTY;
     let progress: [u8; 0x13] = cursor.array().map_err(damaged)?;
-    let difficulty = Difficulty::parse(progress[0x05])?;
+    let difficulty = Difficulty::parse(progress[DIFFICULTY])?;
     let army = army::Army::from_number(progress[0x09]).ok_or(
       error::Error::UnknownValue {
         field: "army",
@@ -152,6 +180,7 @@ impl Campaign {
     cursor
       .take(usize::from(listed_items) * 2)
       .map_err(damaged)?;
+    let joint_marks_offset = cursor.offset();
     let joint_marks = Marks::parse(&mut cursor).map_err(damaged)?;
     let army_marks = [
       Marks::parse(&mut cursor).map_err(damaged)?,
@@ -178,7 +207,30 @@ impl Campaign {
       army_marks,
       player_name,
       greeting,
+      difficulty_offset,
+      joint_marks_offset,
     })
+  }
+
+  /// Writes the values that can be changed back to the campaign block.
+  pub(crate) fn store(
+    &self,
+    index: &mut fedit_save::BlockIndex,
+  ) -> Result<(), fedit_save::Error> {
+    index.write(TAG, self.difficulty_offset, &[self.difficulty.number()])?;
+    let Marks { gold, silver } = self.joint_marks;
+    let marks = [gold.to_le_bytes(), silver.to_le_bytes()];
+    index.write(TAG, self.joint_marks_offset, marks.as_flattened())
+  }
+
+  /// Sets the difficulty.
+  pub(crate) const fn set_difficulty(&mut self, difficulty: Difficulty) {
+    self.difficulty = difficulty;
+  }
+
+  /// Sets the money both armies share.
+  pub(crate) const fn set_joint_marks(&mut self, marks: Marks) {
+    self.joint_marks = marks;
   }
 
   /// Returns the play time.
@@ -239,6 +291,15 @@ impl Campaign {
   #[must_use]
   pub const fn joint_marks(&self) -> Marks {
     self.joint_marks
+  }
+
+  /// Returns whether both armies are known to share a purse by now.
+  ///
+  /// They join near the end of act 5. The save doesn't say so, so an act 5 save
+  /// only counts once there is money in the purse.
+  #[must_use]
+  pub fn has_joint_purse(&self) -> bool {
+    self.act >= JOINT_ACT || self.joint_marks != Marks::default()
   }
 
   /// Returns the money each army had of its own before they joined.

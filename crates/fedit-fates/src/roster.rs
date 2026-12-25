@@ -44,6 +44,17 @@ impl fmt::Display for GroupKind {
 }
 
 impl GroupKind {
+  /// Returns the number the save uses.
+  const fn number(self) -> u8 {
+    match self {
+      Self::Deployed => 0,
+      Self::Living => 3,
+      Self::Fallen => 4,
+      Self::Absent => 5,
+      Self::KilledByStory => 6,
+    }
+  }
+
   /// Reads a group's kind.
   const fn parse(value: u8) -> Result<Self, error::Error> {
     match value {
@@ -59,6 +70,10 @@ impl GroupKind {
     }
   }
 }
+
+/// A unit's place among all units of a save, from 0.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct UnitId(pub usize);
 
 /// Units in the same place.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -80,6 +95,11 @@ impl Group {
   #[must_use]
   pub fn units(&self) -> &[unit::Unit] {
     &self.units
+  }
+
+  /// Returns the units for changing them.
+  pub(crate) fn units_mut(&mut self) -> &mut [unit::Unit] {
+    &mut self.units
   }
 }
 
@@ -104,4 +124,23 @@ pub(crate) fn parse(
   }
   cursor.finish().map_err(damaged)?;
   Ok(groups)
+}
+
+/// Writes the units back to the unit block, which keeps its size.
+pub(crate) fn store(
+  groups: &[Group],
+  index: &mut fedit_save::BlockIndex,
+) -> Result<(), fedit_save::Error> {
+  let mut bytes = Vec::new();
+  for group in groups {
+    // Units can't be added, so the count still fits in the byte it came from.
+    let [count, ..] = group.units.len().to_le_bytes();
+    bytes.extend([group.kind.number(), count]);
+    for unit in &group.units {
+      unit.write(&mut bytes);
+    }
+  }
+  bytes.push(END);
+  // The block's tag and layout stay as they are.
+  index.write(TAG, TAG.0.len() + 1, &bytes)
 }

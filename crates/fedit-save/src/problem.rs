@@ -54,10 +54,64 @@ impl<R: PartialEq, E> Problem<R, E> {
 }
 
 impl<R, E> Problem<R, E> {
+  /// Describes a problem that stops the edit that causes it.
+  #[must_use]
+  pub fn block(
+    rule: R,
+    subject: impl Into<String>,
+    detail: impl Into<String>,
+  ) -> Self {
+    Self {
+      severity: Severity::Block,
+      rule,
+      subject: subject.into(),
+      detail: detail.into(),
+      fixes: Vec::new(),
+      existing: false,
+    }
+  }
+
+  /// Describes a problem that the person should only be told about.
+  #[must_use]
+  pub fn warn(
+    rule: R,
+    subject: impl Into<String>,
+    detail: impl Into<String>,
+  ) -> Self {
+    Self {
+      severity: Severity::Warn,
+      ..Self::block(rule, subject, detail)
+    }
+  }
+
+  /// Adds a fix, after any better ones.
+  #[must_use]
+  pub fn with_fix(mut self, description: impl Into<String>, edit: E) -> Self {
+    self.fixes.push(Fix {
+      description: description.into(),
+      edit,
+    });
+    self
+  }
+
   /// Returns whether the problem stops the edit.
   #[must_use]
   pub fn is_blocking(&self) -> bool {
     self.severity == Severity::Block
+  }
+}
+
+/// Turns the problems that a save already had when it was opened into
+/// warnings, so that they don't stop edits to anything else.
+pub fn mark_existing<R: PartialEq, E>(
+  problems: &mut [Problem<R, E>],
+  opened_with: &[Problem<R, E>],
+) {
+  for problem in problems {
+    if opened_with.iter().any(|old| old.is_same_fault(problem)) {
+      problem.existing = true;
+      problem.severity = Severity::Warn;
+    }
   }
 }
 
@@ -128,21 +182,18 @@ impl<R, E> Default for Applied<R, E> {
 
 #[cfg(test)]
 mod tests {
+  use std::slice;
+
   use super::*;
 
   fn problem(severity: Severity, fixes: &[&str]) -> Problem<u8, u8> {
-    let fixes = fixes.iter().map(|description| Fix {
-      description: (*description).to_string(),
-      edit: 0,
-    });
-    Problem {
-      severity,
-      rule: 0,
-      subject: "gold".to_string(),
-      detail: format!("{severity:?}"),
-      fixes: fixes.collect(),
-      existing: false,
-    }
+    let problem = match severity {
+      Severity::Block => Problem::block(0, "gold", "Block"),
+      Severity::Warn => Problem::warn(0, "gold", "Warn"),
+    };
+    fixes.iter().fold(problem, |problem, description| {
+      problem.with_fix(*description, 0)
+    })
   }
 
   #[test]
@@ -164,10 +215,24 @@ mod tests {
     let old = problem(Severity::Warn, &[]);
     let mut new = Problem {
       severity: Severity::Block,
-      ..old.clone()
+      ..old.clone().with_fix("fix", 0)
     };
     assert!(new.is_same_fault(&old), "severity and fixes don't matter");
     new.detail = "another value".to_string();
     assert!(!new.is_same_fault(&old), "a new value is a new fault");
+  }
+
+  #[test]
+  fn problems_from_before_only_warn() {
+    let old = problem(Severity::Block, &["fix"]);
+    let new = Problem {
+      subject: "level".to_string(),
+      ..old.clone()
+    };
+    let mut problems = [old.clone(), new.clone()];
+    mark_existing(&mut problems, slice::from_ref(&old));
+    assert_eq!(problems[0].severity, Severity::Warn, "it was there before");
+    assert!(problems[0].existing, "and is marked");
+    assert_eq!(problems[1], new, "a new one still blocks");
   }
 }

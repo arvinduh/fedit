@@ -1,14 +1,15 @@
 //! Save layout shared by the 3DS Fire Emblem games.
 //!
 //! Owns the block index every decompressed save starts with, telling the games
-//! apart, bounds-checked byte reading, and how a refused edit is described.
-//! Lower layers handle compression and checksums; each game's crate owns what
-//! its blocks mean and which edits are safe.
+//! apart, bounds-checked byte reading, and the steps that every edit goes
+//! through. Lower layers handle compression and checksums; each game's crate
+//! owns what its blocks mean and which edits are safe.
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
 pub mod blocks;
 pub mod cursor;
+pub mod edit;
 pub mod error;
 pub mod game;
 pub mod problem;
@@ -18,5 +19,6 @@ pub use blocks::Block;
 pub use blocks::BlockIndex;
 pub use blocks::Tag;
 pub use cursor::Cursor;
+pub use edit::Editable;
 pub use error::Error;
 pub use game::Game;

@@ -25,6 +25,7 @@ pub struct Unit {
   pub class: u8,
   pub level: u8,
   pub exp: u8,
+  pub seals: u8,
   pub einherjar: bool,
   pub gained: [i8; 8],
   pub weapon_exp: [u8; 8],
@@ -46,6 +47,7 @@ impl Default for Unit {
       class: 1,
       level: 1,
       exp: 0,
+      seals: 0,
       einherjar: false,
       gained: [0; 8],
       weapon_exp: [0; 8],
@@ -68,6 +70,7 @@ impl Unit {
     main[0x00] = 0x07;
     main[0x09] = self.level;
     main[0x0A] = self.exp;
+    main[0x0C] = self.seals;
     main[0x0D..0x0F].copy_from_slice(&self.character.to_le_bytes());
     main[0x0F] = self.class;
     main[0x1F..0x27].copy_from_slice(&self.gained.map(i8::cast_unsigned));
@@ -172,6 +175,11 @@ impl Save {
   pub fn preview(&self) -> Vec<u8> {
     let mut preview = [0; PREVIEW_LEN];
     preview[0x00] = 0x01;
+    preview[0x01..0x05].copy_from_slice(&self.frames.to_le_bytes());
+    preview[0x05] = self.chapter;
+    preview[0x06] = self.death_flags & 0x0C;
+    preview[0x0B] = self.route;
+    preview[0x0C] = self.difficulty;
     preview[0x0D] = u8::from(self.battle_prep);
     write_text(&mut preview[0x0F..0x27], self.avatar_name);
     write_text(&mut preview[0x29..0x49], self.chapter_label);

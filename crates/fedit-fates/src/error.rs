@@ -1,13 +1,17 @@
 //! Fates save error definitions.
 //!
-//! Owns [`enum@Error`] for reading a chapter save.
+//! Owns [`enum@Error`] for reading and editing a chapter save.
 
 use thiserror;
 
 use fedit_compress;
 use fedit_save;
 
-/// Errors raised while reading a Fates chapter save.
+use crate::check;
+use crate::roster;
+use crate::unit;
+
+/// Errors raised while reading or editing a Fates chapter save.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
   /// The container could not be unpacked.
@@ -52,5 +56,34 @@ pub enum Error {
     field: &'static str,
     /// Value found.
     value: u8,
+  },
+  /// The edit breaks a rule, or can't be stored.
+  #[error(transparent)]
+  Rejected(#[from] check::Rejected),
+  /// An edit was for a unit that isn't in the save.
+  #[error("there is no unit {}", .id.0)]
+  NoSuchUnit {
+    /// Place the unit was looked for.
+    id: roster::UnitId,
+  },
+  /// An edit would equip skill 0, which stands for an empty slot.
+  #[error("skill 0 is an empty slot, so it can't be equipped")]
+  NotASkill,
+  /// An edit would equip more skills than there are slots.
+  #[error("{count} skills don't fit in {} slots", unit::EQUIPPED_SKILLS_LEN)]
+  TooManySkills {
+    /// Number of skills.
+    count: usize,
+  },
+  /// An edit would forge something that isn't a known weapon, or to a level
+  /// that can't be stored.
+  #[error("{unit} has nothing in slot {slot} that can be forged to +{level}")]
+  CannotForge {
+    /// Name of the unit.
+    unit: String,
+    /// The inventory slot, from 0.
+    slot: usize,
+    /// The new forge level.
+    level: u8,
   },
 }

@@ -175,9 +175,16 @@ impl Save {
     ]
   }
 
+  /// Writes the preview header.
+  pub fn preview(&self) -> Vec<u8> {
+    let mut preview = vec![7; PREVIEW_LEN];
+    preview[0x0F] = self.difficulty;
+    preview
+  }
+
   /// Writes the whole save as an unpacked container.
   pub fn container(&self) -> fedit_compress::Container {
-    container(vec![7; PREVIEW_LEN], &self.blocks())
+    container(self.preview(), &self.blocks())
   }
 
   /// Writes the campaign block.
