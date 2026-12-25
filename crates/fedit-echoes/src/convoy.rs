@@ -38,6 +38,21 @@ impl Convoys {
     Ok(convoys)
   }
 
+  /// Writes the convoy block.
+  pub(crate) fn write(&self) -> Vec<u8> {
+    let mut bytes = TAG.with_layout(LAYOUT);
+    for slots in [&self.alm, &self.celica] {
+      // Slots can't be added, so the count still fits in the two bytes it came
+      // from.
+      let [low, high, ..] = slots.len().to_le_bytes();
+      bytes.extend([low, high]);
+      for &slot in slots {
+        held::HeldItem::write(slot, &mut bytes);
+      }
+    }
+    bytes
+  }
+
   /// Returns one army's slots.
   pub(crate) fn slots(&self, army: army::Army) -> &[Option<held::HeldItem>] {
     match army {

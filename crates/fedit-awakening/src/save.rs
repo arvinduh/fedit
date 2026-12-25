@@ -13,6 +13,7 @@ mod bookmark;
 mod campaign;
 pub mod check;
 pub mod convoy;
+pub mod draft;
 pub mod edit;
 mod forge;
 mod guard;
@@ -26,6 +27,7 @@ pub(crate) mod utils;
 
 pub use avatar::AvatarCustomization;
 pub use check::Rejected;
+pub use draft::Draft;
 pub use edit::Applied;
 pub use edit::BattleEdit;
 pub use edit::Edit;
@@ -118,6 +120,20 @@ pub enum Error {
     /// Which change was refused.
     edit: &'static str,
   },
+  /// None of the player's units is the character that was looked for.
+  #[error("{character} is not in the army")]
+  NotInSave {
+    /// Character looked for.
+    character: roster::Character,
+  },
+  /// More than one of the player's units is the character that was looked for.
+  #[error("{count} units in the army are {character}")]
+  SeveralUnits {
+    /// Character looked for.
+    character: roster::Character,
+    /// Number of units that are.
+    count: usize,
+  },
   /// The edit breaks a rule, or can't be stored.
   #[error(transparent)]
   Rejected(#[from] Rejected),
@@ -155,7 +171,7 @@ pub enum Error {
 
 /// An uncompressed Fire Emblem Awakening save.
 ///
-/// A `Save` is never worse than the file it was opened from: [`Save::apply`] and
+/// A `Save` is never worse than the file it was opened from: [`Save::edit`] and
 /// its variants are the only way to change one, and they refuse an edit that
 /// breaks a rule or can't be stored.
 #[derive(Clone, Debug, PartialEq)]
@@ -355,6 +371,28 @@ impl Save {
   #[must_use]
   pub fn unit(&self, id: check::UnitId) -> Option<&roster::Unit> {
     self.groups().group(id.group).get(id.index)
+  }
+
+  /// Finds the player's one unit that is this character.
+  ///
+  /// # Errors
+  ///
+  /// Fails if there is none, or if there are several, such as avatars from
+  /// other players.
+  pub fn find(
+    &self,
+    character: roster::Character,
+  ) -> Result<check::UnitId, Error> {
+    let units = self.player_units();
+    let mut units = units.filter(|(_, unit)| unit.character() == character);
+    let (first, _) = units.next().ok_or(Error::NotInSave { character })?;
+    match units.count() {
+      0 => Ok(first),
+      others => Err(Error::SeveralUnits {
+        character,
+        count: others + 1,
+      }),
+    }
   }
 
   /// Finds one of the player's units by name (case-insensitive).

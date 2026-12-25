@@ -1,7 +1,8 @@
 //! Campaign progress: the `2RSU` block.
 //!
 //! Owns play time, act, turns, difficulty, money and the player's name. The
-//! block goes on with script variables, shops and map state, which aren't read.
+//! block goes on with script variables, shops and map state, which are kept as
+//! they are.
 
 use std::fmt;
 use std::time;
@@ -24,14 +25,14 @@ const SECTION_LAYOUT: u8 = 5;
 /// Length of one script variable's record.
 const VARIABLE_LEN: usize = 13;
 
+/// Length of one listed item's record.
+const LISTED_ITEM_LEN: usize = 2;
+
 /// Length of the four random number generators' state.
 const RANDOM_LEN: usize = 4 * 24;
 
 /// Number of map labels.
 const MAP_LABELS: usize = 6;
-
-/// Offset of the difficulty in the progress section.
-const DIFFICULTY: usize = 0x05;
 
 /// First act that both armies start together.
 const JOINT_ACT: u8 = 6;
@@ -103,6 +104,12 @@ impl Marks {
     let silver = cursor.u16()?;
     Ok(Self { gold, silver })
   }
+
+  /// Writes the money in one purse.
+  fn write(self, bytes: &mut Vec<u8>) {
+    bytes.extend(self.gold.to_le_bytes());
+    bytes.extend(self.silver.to_le_bytes());
+  }
 }
 
 impl fmt::Display for Marks {
@@ -112,36 +119,63 @@ impl fmt::Display for Marks {
 }
 
 /// Campaign progress.
+///
+/// Holds every byte of the block once: values with a known meaning under their
+/// names, and the bytes between them as they are.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Campaign {
   /// Play time in frames.
   frames: u32,
+  /// Bytes after the play time.
+  after_frames: [u8; 12],
+  /// Script variables.
+  variables: Vec<[u8; VARIABLE_LEN]>,
+  /// Bytes after the variables.
+  after_variables: [u8; 5],
   /// Difficulty setting.
   difficulty: Difficulty,
+  /// Bytes after the difficulty.
+  after_difficulty: [u8; 3],
   /// Army being played.
   army: army::Army,
   /// Act the story is in.
   act: u8,
   /// Turns taken in the whole campaign.
   turns: u16,
+  /// Byte between the two numbers of turns.
+  between_turns: u8,
   /// Turns taken in this act.
   act_turns: u16,
   /// Month number.
   month: u8,
   /// Valentian year.
   year: u16,
+  /// Bytes after the year.
+  after_year: [u8; 0x10],
+  /// The player's settings.
+  settings: [u8; 0x13],
+  /// State of the random number generators.
+  random: [u8; RANDOM_LEN],
+  /// Labels of maps, without the zero that ends each.
+  labels: [Vec<u8>; MAP_LABELS],
+  /// Byte after the labels.
+  after_labels: u8,
+  /// Items in a list whose purpose isn't known.
+  listed_items: Vec<[u8; LISTED_ITEM_LEN]>,
   /// Money both armies share once they have joined.
   joint_marks: Marks,
   /// Money each army had of its own.
   army_marks: [Marks; 2],
+  /// The owner's ID and the time the campaign began, after a zero.
+  owner: [u8; 1 + 16],
+  /// The same once more.
+  owner_again: [u8; 1 + 16],
   /// Name the player goes by.
-  player_name: String,
+  player_name: text::Text,
   /// Message shown to other players.
-  greeting: String,
-  /// Offset of the difficulty in the block.
-  difficulty_offset: usize,
-  /// Offset of the shared purse in the block.
-  joint_marks_offset: usize,
+  greeting: text::Text,
+  /// Everything after the greeting.
+  after_greeting: Vec<u8>,
 }
 
 impl Campaign {
@@ -152,75 +186,120 @@ impl Campaign {
     let damaged = |source| error::Error::Block { tag: TAG, source };
     let mut cursor = index.open(TAG, LAYOUT)?;
     let frames = cursor.u32().map_err(damaged)?;
-    cursor.take(12).map_err(damaged)?;
+    let after_frames = cursor.array().map_err(damaged)?;
     let variables = cursor.u16().map_err(damaged)?;
-    cursor
-      .take(usize::from(variables) * VARIABLE_LEN)
+    let variables = (0..variables)
+      .map(|_| cursor.array())
+      .collect::<Result<_, _>>()
       .map_err(damaged)?;
-
-    let difficulty_offset = cursor.offset() + DIFFICULTY;
-    let progress: [u8; 0x13] = cursor.array().map_err(damaged)?;
-    let difficulty = Difficulty::parse(progress[DIFFICULTY])?;
-    let army = army::Army::from_number(progress[0x09]).ok_or(
-      error::Error::UnknownValue {
-        field: "army",
-        value: progress[0x09],
-      },
-    )?;
-    cursor.take(0x10).map_err(damaged)?;
+    let after_variables = cursor.array().map_err(damaged)?;
+    let difficulty = Difficulty::parse(cursor.u8().map_err(damaged)?)?;
+    let after_difficulty = cursor.array().map_err(damaged)?;
+    let army = cursor.u8().map_err(damaged)?;
+    let unknown_army = error::Error::UnknownValue {
+      field: "army",
+      value: army,
+    };
+    let army = army::Army::from_number(army).ok_or(unknown_army)?;
+    let act = cursor.u8().map_err(damaged)?;
+    let turns = cursor.u16().map_err(damaged)?;
+    let between_turns = cursor.u8().map_err(damaged)?;
+    let act_turns = cursor.u16().map_err(damaged)?;
+    let month = cursor.u8().map_err(damaged)?;
+    let year = cursor.u16().map_err(damaged)?;
+    let after_year = cursor.array().map_err(damaged)?;
     let settings_layout = cursor.u8().map_err(damaged)?;
     error::expect("settings layout", settings_layout, SECTION_LAYOUT)?;
-    cursor.take(0x13).map_err(damaged)?;
-    cursor.take(RANDOM_LEN).map_err(damaged)?;
-    for _ in 0..MAP_LABELS {
-      skip_label(&mut cursor).map_err(damaged)?;
+    let settings = cursor.array().map_err(damaged)?;
+    let random = cursor.array().map_err(damaged)?;
+    let mut labels = [const { Vec::new() }; MAP_LABELS];
+    for label in &mut labels {
+      *label = parse_label(&mut cursor).map_err(damaged)?;
     }
-    cursor.take(1).map_err(damaged)?;
+    let after_labels = cursor.u8().map_err(damaged)?;
     let listed_items = cursor.u8().map_err(damaged)?;
-    cursor
-      .take(usize::from(listed_items) * 2)
+    let listed_items = (0..listed_items)
+      .map(|_| cursor.array())
+      .collect::<Result<_, _>>()
       .map_err(damaged)?;
-    let joint_marks_offset = cursor.offset();
     let joint_marks = Marks::parse(&mut cursor).map_err(damaged)?;
     let army_marks = [
       Marks::parse(&mut cursor).map_err(damaged)?,
       Marks::parse(&mut cursor).map_err(damaged)?,
     ];
-
-    // The owner's ID and the time the campaign began, twice, each after a zero.
-    cursor.take(1 + 16).map_err(damaged)?;
+    let owner = cursor.array().map_err(damaged)?;
     let owner_layout = cursor.u8().map_err(damaged)?;
     error::expect("owner layout", owner_layout, SECTION_LAYOUT)?;
-    cursor.take(1 + 16).map_err(damaged)?;
-    let player_name = text::take_utf16le(&mut cursor).map_err(damaged)?;
-    let greeting = text::take_utf16le(&mut cursor).map_err(damaged)?;
     Ok(Self {
       frames,
+      after_frames,
+      variables,
+      after_variables,
       difficulty,
+      after_difficulty,
       army,
-      act: progress[0x0A],
-      turns: u16::from_le_bytes([progress[0x0B], progress[0x0C]]),
-      act_turns: u16::from_le_bytes([progress[0x0E], progress[0x0F]]),
-      month: progress[0x10],
-      year: u16::from_le_bytes([progress[0x11], progress[0x12]]),
+      act,
+      turns,
+      between_turns,
+      act_turns,
+      month,
+      year,
+      after_year,
+      settings,
+      random,
+      labels,
+      after_labels,
+      listed_items,
       joint_marks,
       army_marks,
-      player_name,
-      greeting,
-      difficulty_offset,
-      joint_marks_offset,
+      owner,
+      owner_again: cursor.array().map_err(damaged)?,
+      player_name: text::Text::parse(&mut cursor).map_err(damaged)?,
+      greeting: text::Text::parse(&mut cursor).map_err(damaged)?,
+      after_greeting: cursor.rest().to_vec(),
     })
   }
 
-  /// Writes the values that can be changed back to the campaign block.
-  pub(crate) fn store(
-    &self,
-    index: &mut fedit_save::BlockIndex,
-  ) -> Result<(), fedit_save::Error> {
-    index.write(TAG, self.difficulty_offset, &[self.difficulty.number()])?;
-    let Marks { gold, silver } = self.joint_marks;
-    let marks = [gold.to_le_bytes(), silver.to_le_bytes()];
-    index.write(TAG, self.joint_marks_offset, marks.as_flattened())
+  /// Writes the campaign block.
+  pub(crate) fn write(&self) -> Vec<u8> {
+    // No list can grow, so each length still fits in the bytes it came from.
+    let [low, high, ..] = self.variables.len().to_le_bytes();
+    let [listed_items, ..] = self.listed_items.len().to_le_bytes();
+    let mut bytes = TAG.with_layout(LAYOUT);
+    bytes.extend(self.frames.to_le_bytes());
+    bytes.extend(self.after_frames);
+    bytes.extend([low, high]);
+    bytes.extend(self.variables.as_flattened());
+    bytes.extend(self.after_variables);
+    bytes.push(self.difficulty.number());
+    bytes.extend(self.after_difficulty);
+    bytes.extend([self.army.number(), self.act]);
+    bytes.extend(self.turns.to_le_bytes());
+    bytes.push(self.between_turns);
+    bytes.extend(self.act_turns.to_le_bytes());
+    bytes.push(self.month);
+    bytes.extend(self.year.to_le_bytes());
+    bytes.extend(self.after_year);
+    bytes.push(SECTION_LAYOUT);
+    bytes.extend(self.settings);
+    bytes.extend(self.random);
+    for label in &self.labels {
+      bytes.extend(label);
+      bytes.push(0);
+    }
+    bytes.extend([self.after_labels, listed_items]);
+    bytes.extend(self.listed_items.as_flattened());
+    self.joint_marks.write(&mut bytes);
+    for marks in self.army_marks {
+      marks.write(&mut bytes);
+    }
+    bytes.extend(self.owner);
+    bytes.push(SECTION_LAYOUT);
+    bytes.extend(self.owner_again);
+    self.player_name.write(&mut bytes);
+    self.greeting.write(&mut bytes);
+    bytes.extend(&self.after_greeting);
+    bytes
   }
 
   /// Sets the difficulty.
@@ -312,21 +391,26 @@ impl Campaign {
 
   /// Returns the name the player goes by, which can be empty.
   #[must_use]
-  pub fn player_name(&self) -> &str {
-    &self.player_name
+  pub fn player_name(&self) -> String {
+    self.player_name.to_string()
   }
 
   /// Returns the message shown to other players, which can be empty.
   #[must_use]
-  pub fn greeting(&self) -> &str {
-    &self.greeting
+  pub fn greeting(&self) -> String {
+    self.greeting.to_string()
   }
 }
 
-/// Skips text that ends with a zero byte.
-fn skip_label(
+/// Reads text that ends with a zero byte, which is left out.
+fn parse_label(
   cursor: &mut fedit_save::Cursor<'_>,
-) -> Result<(), fedit_save::Error> {
-  while cursor.u8()? != 0 {}
-  Ok(())
+) -> Result<Vec<u8>, fedit_save::Error> {
+  let mut label = Vec::new();
+  loop {
+    match cursor.u8()? {
+      0 => return Ok(label),
+      byte => label.push(byte),
+    }
+  }
 }

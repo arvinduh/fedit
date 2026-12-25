@@ -1,12 +1,12 @@
-//! Every change that can be made to a save, and the only way to make one.
+//! The only way to change a save, and the changes as values.
 //!
-//! [`ChapterSave::apply`] makes the change on a copy and checks the copy. Only
-//! if nothing blocks it does the copy replace the save, so a refused edit
-//! changes nothing and a [`ChapterSave`] never gets worse than it was opened.
+//! [`ChapterSave::edit`] lends out a copy of the save to change, and checks the
+//! copy. Only if nothing blocks it does the copy replace the save, so a refused
+//! edit changes nothing and a [`ChapterSave`] never gets worse than it was
+//! opened.
 //!
-//! No edit here changes the size of a block.
-
-use std::slice;
+//! An [`Edit`] is one of those changes as a value. Suggested fixes are given as
+//! values, so that a program can show them before making them.
 
 use fedit_save::edit;
 use fedit_save::problem;
@@ -14,12 +14,14 @@ use fedit_save::problem;
 use crate::campaign;
 use crate::check;
 use crate::check::Rule;
+use crate::draft;
 use crate::error;
-use crate::roster;
 use crate::roster::UnitId;
 use crate::save::ChapterSave;
 
-/// One change to a save.
+/// One change to a save, as a value.
+///
+/// [`draft::Draft::make`] makes it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Edit {
   /// Sets the difficulty.
@@ -31,7 +33,7 @@ pub enum Edit {
   Unit(UnitId, UnitEdit),
 }
 
-/// A change to one unit.
+/// A change to one unit, as a value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UnitEdit {
   /// Sets the level, up to 20. Points gained from leveling stay.
@@ -44,41 +46,22 @@ pub enum UnitEdit {
 pub type Applied = problem::Applied<Rule, Edit>;
 
 impl edit::Editable for ChapterSave {
+  type Draft<'a> = draft::Draft<'a>;
   type Edit = Edit;
   type Rule = Rule;
   type Error = error::Error;
 
   const READS_BACK: Rule = Rule::ReadsBack;
 
-  fn change(
-    &mut self,
+  fn draft<'a>(&'a mut self, _: &'a edit::Permit) -> draft::Draft<'a> {
+    draft::Draft::new(self)
+  }
+
+  fn make(
+    draft: &mut draft::Draft<'_>,
     edit: &Edit,
-    _: &edit::Permit,
   ) -> Result<(), error::Error> {
-    match *edit {
-      Edit::Difficulty(difficulty) => {
-        self.preview.set_difficulty(difficulty);
-        self.campaign.set_difficulty(difficulty);
-      }
-      Edit::JointMarks(marks) => {
-        if !self.campaign.has_joint_purse() {
-          return Err(error::Error::NoJointPurse);
-        }
-        self.campaign.set_joint_marks(marks);
-      }
-      Edit::Unit(id, edit) => {
-        let units = self.groups.iter_mut().flat_map(roster::Group::units_mut);
-        let unit = units.into_iter().nth(id.0);
-        let unit = unit.ok_or(error::Error::NoSuchUnit { id })?;
-        match edit {
-          UnitEdit::Level(level) => unit.set_level(level),
-          UnitEdit::Exp(exp) => unit.set_exp(exp),
-        }
-      }
-    }
-    self.campaign.store(&mut self.index)?;
-    roster::store(&self.groups, &mut self.index)?;
-    Ok(())
+    draft.make(edit)
   }
 
   fn find_problems(&self) -> Vec<check::Problem> {
@@ -86,8 +69,8 @@ impl edit::Editable for ChapterSave {
   }
 
   fn read_back(&self) -> Result<(), String> {
-    let mut stored =
-      Self::read(self.container()).map_err(|err| err.to_string())?;
+    let stored = self.container().and_then(Self::read);
+    let mut stored = stored.map_err(|err| err.to_string())?;
     stored.opened_with.clone_from(&self.opened_with);
     if stored == *self {
       Ok(())
@@ -98,23 +81,30 @@ impl edit::Editable for ChapterSave {
 }
 
 impl ChapterSave {
-  /// Makes one edit, or changes nothing if the edit isn't safe.
+  /// Changes the save through a [`draft::Draft`], or not at all if the result
+  /// isn't safe.
+  ///
+  /// The changes are made in order, but the rules only look at the result.
   ///
   /// ```no_run
   /// use fedit_echoes::ChapterSave;
-  /// use fedit_echoes::Edit;
-  /// use fedit_echoes::UnitEdit;
+  /// use fedit_echoes::Character;
   /// use fedit_echoes::campaign::Difficulty;
-  /// use fedit_echoes::roster::UnitId;
   ///
   /// let mut save = ChapterSave::from_file(&std::fs::read("Chapter0")?)?;
-  /// save.apply(&Edit::Difficulty(Difficulty::Normal))?;
-  /// save.apply(&Edit::Unit(UnitId(0), UnitEdit::Level(12)))?;
+  /// let alm = save.find(Character::Alm)?;
+  /// save.edit(|draft| {
+  ///   draft.set_difficulty(Difficulty::Normal);
+  ///   let mut alm = draft.unit(alm)?;
+  ///   alm.set_level(12);
+  ///   alm.set_exp(0);
+  ///   Ok(())
+  /// })?;
   /// std::fs::write("Chapter0-edited", save.to_file()?)?;
   /// # Ok::<(), Box<dyn std::error::Error>>(())
   /// ```
   ///
-  /// Nothing else can change a save:
+  /// Nothing else can change a save, and a draft can't be kept for later:
   ///
   /// ```compile_fail,E0616
   /// fn change(save: &mut fedit_echoes::ChapterSave) {
@@ -122,37 +112,38 @@ impl ChapterSave {
   /// }
   /// ```
   ///
+  /// ```compile_fail,E0521
+  /// fn change(save: &mut fedit_echoes::ChapterSave) {
+  ///   let mut kept = None;
+  ///   let _ = save.edit(|draft| {
+  ///     kept = Some(draft);
+  ///     Ok(())
+  ///   });
+  /// }
+  /// ```
+  ///
   /// # Errors
   ///
   /// Returns [`error::Error::Rejected`] with every problem and its fixes if the
-  /// edit breaks a rule, or another error if there is no place for it.
-  pub fn apply(&mut self, edit: &Edit) -> Result<Applied, error::Error> {
-    self.apply_all(slice::from_ref(edit))
-  }
-
-  /// Makes several edits as one step, or changes nothing if the result isn't
-  /// safe.
-  ///
-  /// The edits are made in order, but the rules only look at the result.
-  ///
-  /// # Errors
-  ///
-  /// Same as [`Self::apply`].
-  pub fn apply_all(&mut self, edits: &[Edit]) -> Result<Applied, error::Error> {
-    edit::apply_all(self, edits)
-  }
-
-  /// Makes several edits as one step, together with the first fix offered for
-  /// each problem they cause.
-  ///
-  /// # Errors
-  ///
-  /// Same as [`Self::apply`], if a problem is left after the fixes.
-  pub fn apply_all_with_fixes(
+  /// result breaks a rule, or the error that `change` returned.
+  pub fn edit(
     &mut self,
-    edits: &[Edit],
+    change: impl FnOnce(&mut draft::Draft<'_>) -> Result<(), error::Error>,
   ) -> Result<Applied, error::Error> {
-    edit::apply_all_with_fixes(self, edits)
+    edit::edit(self, change)
+  }
+
+  /// Changes the save like [`Self::edit`], and also makes the first fix offered
+  /// for each problem that causes.
+  ///
+  /// # Errors
+  ///
+  /// Same as [`Self::edit`], if a problem is left after the fixes.
+  pub fn edit_with_fixes(
+    &mut self,
+    change: impl FnOnce(&mut draft::Draft<'_>) -> Result<(), error::Error>,
+  ) -> Result<Applied, error::Error> {
+    edit::edit_with_fixes(self, change)
   }
 
   /// Lists what is wrong with the save.
@@ -179,7 +170,7 @@ impl ChapterSave {
   /// [`error::Error::Container`] if the save can't be packed.
   pub fn to_file(&self) -> Result<Vec<u8>, error::Error> {
     edit::check(self)?;
-    let container = self.container();
+    let container = self.container()?;
     Ok(fedit_compress::repack(
       &container.preview,
       &container.payload,

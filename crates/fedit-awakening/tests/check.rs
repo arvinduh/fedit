@@ -64,7 +64,7 @@ fn robin(edit: UnitEdit) -> Edit {
 /// Makes the edits, and asserts that a refusal left the save as it was.
 fn problems_of(raw: &[u8], edits: &[Edit]) -> Result<Vec<Problem>, Error> {
   let mut save = load(raw);
-  let result = save.apply_all(edits);
+  let result = save.edit(|draft| draft.make_all(edits));
   if result.is_err() {
     assert!(save == load(raw), "a refused edit changes nothing");
   }
@@ -94,7 +94,7 @@ fn assert_refused(raw: &[u8], rule: Rule, fixes: usize, edits: &[Edit]) {
     assert_eq!(broken(&repaired), [], "after '{}'", fix.description);
   }
 
-  let applied = load(raw).apply_all_with_fixes(edits);
+  let applied = load(raw).edit_with_fixes(|draft| draft.make_all(edits));
   assert_eq!(applied.is_ok(), fixes > 0, "{problem}: {applied:?}");
   if let Ok(applied) = applied {
     assert!(applied.fixed.contains(problem), "{problem}");
@@ -147,11 +147,12 @@ fn test_equipped_forged_weapon_counts_as_its_base() {
       ..Forging::default()
     },
   });
-  save.apply(&forge).expect("forge weapon");
+  save.edit(|draft| draft.make(&forge)).expect("forge weapon");
   assert_eq!(save.roster()[index].equipped_slot(), Some(slot));
 
   let class = robin(UnitEdit::Class(Class::Cleric));
-  let Err(Error::Rejected(rejected)) = save.apply(&class) else {
+  let Err(Error::Rejected(rejected)) = save.edit(|draft| draft.make(&class))
+  else {
     panic!("a Cleric can't use swords");
   };
   assert!(rejected.blocking().any(|p| p.rule == Rule::EquippedItem));
@@ -177,10 +178,13 @@ fn test_level_must_fit_the_class() {
   let mut save = load(CHAPTER0);
   let olivia = UnitId::camp(index_of(&save, Character::Olivia));
   save
-    .apply(&Edit::Unit(olivia, UnitEdit::Level(30)))
+    .edit(|draft| draft.unit(olivia)?.set_level(30))
     .expect("Dancers reach level 30");
   let class = Edit::Unit(olivia, UnitEdit::Class(Class::Mage));
-  assert!(save.apply(&class).is_err(), "Mages don't");
+  assert!(
+    save.edit(|draft| draft.make(&class)).is_err(),
+    "Mages don't"
+  );
 }
 
 #[test]
@@ -199,7 +203,9 @@ fn test_unusual_values_warn() {
   assert_warned(CHAPTER0, Rule::StatCap, &[strength]);
   let mut save = load(CHAPTER0);
   let applied = save
-    .apply_all_with_fixes(&[stahl(UnitEdit::Class(Class::Lord))])
+    .edit_with_fixes(|draft| {
+      draft.make_all(&[stahl(UnitEdit::Class(Class::Lord))])
+    })
     .expect("only a warning");
   assert!(applied.warnings.iter().any(|p| p.rule == Rule::ClassUsual));
 }
@@ -322,13 +328,15 @@ fn test_only_the_result_of_several_edits_counts() {
 fn test_only_new_problems_are_reported() {
   let mut save = load(CHAPTER0);
   let strong = stahl(UnitEdit::Stat(StatKind::Strength, 99));
-  let applied = save.apply(&strong).expect("set strength");
+  let applied = save
+    .edit(|draft| draft.make(&strong))
+    .expect("set strength");
   assert_eq!(applied.warnings.len(), 1);
   let mut save = load(&save.to_bytes().expect("pack save"));
 
   let above_cap = |p: &Problem| p.rule == Rule::StatCap && p.existing;
   assert!(save.problems().iter().any(above_cap));
-  let applied = save.apply(&Edit::Gold(5)).expect("set gold");
+  let applied = save.edit(|draft| draft.set_gold(5)).expect("set gold");
   assert_eq!(applied, awakening::Applied::default());
   assert!(save.problems().iter().any(above_cap));
   assert!(
@@ -340,7 +348,9 @@ fn test_only_new_problems_are_reported() {
 #[test]
 fn test_boots_bonus_is_written() {
   let mut save = load(CHAPTER0);
-  save.apply(&stahl(UnitEdit::Boots(2))).expect("set boots");
+  save
+    .edit(|draft| draft.make(&stahl(UnitEdit::Boots(2))))
+    .expect("set boots");
   let reloaded = load(&save.to_bytes().expect("pack save"));
   assert_eq!(unit(&reloaded, Character::Stahl).boots_movement(), 2);
 }

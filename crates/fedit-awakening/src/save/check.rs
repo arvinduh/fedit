@@ -1,6 +1,6 @@
 //! The rules every edit must pass before it is accepted.
 //!
-//! [`Save::apply`] runs them on a copy of the save with the edit made. They look
+//! [`Save::edit`] runs them on a copy of the save with the edit made. They look
 //! at the whole copy, so a new kind of edit can't skip one. They never change
 //! anything: fixes are offered with each problem.
 

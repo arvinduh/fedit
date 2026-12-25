@@ -59,3 +59,14 @@ pub(crate) fn parse(
   cursor.finish().map_err(damaged)?;
   Ok(items)
 }
+
+/// Writes the convoy block.
+pub(crate) fn write(items: &[ConvoyItem]) -> Vec<u8> {
+  let mut bytes = TAG.with_layout(LAYOUT);
+  // Entries can't be added, so the count still fits in the two bytes it came
+  // from.
+  let [low, high, ..] = items.len().to_le_bytes();
+  bytes.extend([low, high]);
+  bytes.extend(items.iter().flat_map(|item| item.bytes));
+  bytes
+}

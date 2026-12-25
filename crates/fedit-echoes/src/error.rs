@@ -7,6 +7,7 @@ use thiserror;
 use fedit_compress;
 use fedit_save;
 
+use crate::character;
 use crate::check;
 use crate::roster;
 
@@ -56,6 +57,20 @@ pub enum Error {
   /// The edit breaks a rule, or can't be stored.
   #[error(transparent)]
   Rejected(#[from] check::Rejected),
+  /// No unit is the character that was looked for.
+  #[error("{character} is not in this save")]
+  NotInSave {
+    /// Character looked for.
+    character: character::Character,
+  },
+  /// More than one unit is the character that was looked for.
+  #[error("{count} units in this save are {character}")]
+  SeveralUnits {
+    /// Character looked for.
+    character: character::Character,
+    /// Number of units that are.
+    count: usize,
+  },
   /// An edit was for a unit that isn't in the save.
   #[error("there is no unit {}", .id.0)]
   NoSuchUnit {

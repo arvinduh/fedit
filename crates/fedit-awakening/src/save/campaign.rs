@@ -149,7 +149,7 @@ impl Save {
 
   /// Sets the game mode in both places the save stores it.
   ///
-  /// The status of fallen units depends on the mode, so [`crate::Save::apply`]
+  /// The status of fallen units depends on the mode, so [`crate::Save::edit`]
   /// refuses this while there are any.
   ///
   /// # Errors

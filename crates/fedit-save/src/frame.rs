@@ -1,0 +1,196 @@
+//! Rebuilding a payload from its parts.
+//!
+//! A game's crate turns the blocks it understands into its own types. The
+//! [`Frame`] is everything else: the index, the order of the blocks, and the
+//! blocks nothing understands yet. So each byte of a save is held once, either
+//! by a type that knows what it means or here.
+
+use crate::blocks;
+use crate::error;
+
+/// A payload without the blocks that a game's crate writes itself.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Frame {
+  /// The index, and the padding after it.
+  index: Vec<u8>,
+  /// Length of the preview header in front of the payload.
+  preview_len: usize,
+  /// Every block, in file order.
+  slots: Vec<Slot>,
+}
+
+/// One block's place in a payload.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Slot {
+  /// The block's name.
+  tag: blocks::Tag,
+  /// Where the block was in the file, as the index stores it.
+  offset: [u8; 4],
+  /// The whole block, or `None` if a game's crate writes it.
+  bytes: Option<Vec<u8>>,
+}
+
+impl Frame {
+  /// Keeps everything but the blocks in `written`, which the caller has read
+  /// and will write itself.
+  ///
+  /// # Errors
+  ///
+  /// Fails if one of them doesn't exist.
+  pub fn new(
+    index: &blocks::BlockIndex,
+    written: &[blocks::Tag],
+  ) -> Result<Self, error::Error> {
+    for &tag in written {
+      index.require(tag)?;
+    }
+    let mut offset = index.preview_len() + index.index_bytes().len();
+    let mut slots = Vec::new();
+    for block in index.blocks() {
+      let (tag, bytes) = (block.tag(), block.bytes());
+      slots.push(Slot {
+        tag,
+        offset: stored(offset)?,
+        bytes: (!written.contains(&tag)).then(|| bytes.to_vec()),
+      });
+      offset += bytes.len();
+    }
+    Ok(Self {
+      index: index.index_bytes().to_vec(),
+      preview_len: index.preview_len(),
+      slots,
+    })
+  }
+
+  /// Returns the blocks that nothing understands yet, in file order.
+  pub fn blocks(&self) -> impl Iterator<Item = (blocks::Tag, &[u8])> {
+    let slots = self.slots.iter();
+    slots.filter_map(|slot| Some((slot.tag, slot.bytes.as_deref()?)))
+  }
+
+  /// Builds the payload with the blocks that a game's crate has written, tags
+  /// included.
+  ///
+  /// They can have another size than before. Later blocks move to make room, and
+  /// the index is updated to match.
+  ///
+  /// # Errors
+  ///
+  /// Fails if a block is missing or has no place, or if a block that stores its
+  /// own position would have to move.
+  pub fn build(
+    &self,
+    written: &[(blocks::Tag, Vec<u8>)],
+  ) -> Result<Vec<u8>, error::Error> {
+    let is_written = |slot: &&Slot| slot.bytes.is_none();
+    for &(tag, _) in written {
+      let mut slots = self.slots.iter().filter(is_written);
+      if !slots.any(|slot| slot.tag == tag) {
+        return Err(error::Error::MissingBlock { tag });
+      }
+    }
+    let mut index = self.index.clone();
+    let mut data = Vec::new();
+    let (words, _) = index.as_chunks_mut();
+    // The first word is the signature.
+    let entries = words.iter_mut().skip(1);
+    for (slot, entry) in self.slots.iter().zip(entries) {
+      let tag = slot.tag;
+      let given = || written.iter().find(|(name, _)| *name == tag);
+      let bytes = slot.bytes.as_ref().or_else(|| Some(&given()?.1));
+      let bytes = bytes.ok_or(error::Error::MissingBlock { tag })?;
+      *entry = stored(self.preview_len + self.index.len() + data.len())?;
+      // Blocks known to store their own position all have it at their end.
+      let has_position = bytes.last_chunk() == Some(&slot.offset);
+      if *entry != slot.offset && has_position {
+        return Err(error::Error::FixedBlock { tag });
+      }
+      data.extend_from_slice(bytes);
+    }
+    Ok([index, data].concat())
+  }
+}
+
+/// Returns an offset in the file as the index stores it.
+fn stored(offset: usize) -> Result<[u8; 4], error::Error> {
+  let stored = u32::try_from(offset);
+  let stored =
+    stored.map_err(|_| error::Error::OffsetOutOfBounds { offset })?;
+  Ok(stored.to_le_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  const A: blocks::Tag = blocks::Tag(*b"AAAA");
+  const B: blocks::Tag = blocks::Tag(*b"BBBB");
+  const C: blocks::Tag = blocks::Tag(*b"CCCC");
+
+  /// Builds a payload with three blocks, behind a preview of 8 bytes.
+  fn payload(offsets: [u32; 3], data: &[u8]) -> Vec<u8> {
+    let mut payload = b"EDNI".to_vec();
+    payload.extend(offsets.iter().flat_map(|offset| offset.to_le_bytes()));
+    payload.extend([0, 0, 0, 0, 7, 7]);
+    payload.extend(data);
+    payload
+  }
+
+  /// Returns the frame of a payload.
+  fn frame(payload: Vec<u8>, written: &[blocks::Tag]) -> Frame {
+    let index = blocks::BlockIndex::parse(payload, 8).expect("valid index");
+    Frame::new(&index, written).expect("blocks exist")
+  }
+
+  #[test]
+  fn the_same_blocks_give_the_same_payload() {
+    let whole = payload([30, 36, 42], b"AAAA12BBBB34CCCC56");
+    let frame = frame(whole.clone(), &[B]);
+    let raw: Vec<_> = frame.blocks().collect();
+    let expected = [(A, &b"AAAA12"[..]), (C, b"CCCC56")];
+    assert_eq!(raw, expected, "blocks that nobody writes");
+    let built = frame.build(&[(B, b"BBBB34".to_vec())]);
+    assert_eq!(built, Ok(whole), "every byte is back");
+  }
+
+  #[test]
+  fn later_blocks_make_room() {
+    let whole = payload([30, 36, 42], b"AAAA12BBBB34CCCC56");
+    let frame = frame(whole, &[B]);
+    let bigger = frame.build(&[(B, b"BBBB3456".to_vec())]);
+    let expected = payload([30, 36, 44], b"AAAA12BBBB3456CCCC56");
+    assert_eq!(bigger, Ok(expected), "only the last block moved");
+  }
+
+  #[test]
+  fn every_written_block_has_to_be_there_once() {
+    let whole = payload([30, 36, 42], b"AAAA12BBBB34CCCC56");
+    let index = blocks::BlockIndex::parse(whole.clone(), 8);
+    let index = index.expect("valid index");
+    let gone = blocks::Tag(*b"DDDD");
+    let missing = |tag| error::Error::MissingBlock { tag };
+    let no_place = Frame::new(&index, &[gone]);
+    assert_eq!(no_place, Err(missing(gone)), "not in the save");
+    let frame = frame(whole, &[B]);
+    assert_eq!(frame.build(&[]), Err(missing(B)), "not written");
+    let block = |tag: blocks::Tag| (tag, tag.0.to_vec());
+    let extra = frame.build(&[block(B), block(A)]);
+    assert_eq!(extra, Err(missing(A)), "already kept as it was");
+  }
+
+  #[test]
+  fn a_block_that_stores_its_position_stays_put() {
+    // Both the last block and the one in the middle end with their position.
+    let whole = payload([30, 36, 44], b"AAAA12BBBB\x24\0\0\0CCCC\x2C\0\0\0");
+    let frame = frame(whole, &[A, B]);
+    let middle = (B, b"BBBB\x24\0\0\0".to_vec());
+    let same = frame.build(&[(A, b"AAAA34".to_vec()), middle.clone()]);
+    let expected = payload([30, 36, 44], b"AAAA34BBBB\x24\0\0\0CCCC\x2C\0\0\0");
+    assert_eq!(same, Ok(expected), "nothing moves");
+    let moved = frame.build(&[(A, b"AAAA".to_vec()), middle]);
+    let fixed = |tag| Err(error::Error::FixedBlock { tag });
+    assert_eq!(moved, fixed(B), "a written block would move");
+    let shorter = [(A, b"AAAA12".to_vec()), (B, b"BBBB".to_vec())];
+    assert_eq!(frame.build(&shorter), fixed(C), "a kept block would move");
+  }
+}

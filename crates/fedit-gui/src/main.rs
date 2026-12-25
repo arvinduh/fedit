@@ -225,7 +225,7 @@ fn edit_unit(
   let missing = || format!("Unit {unit_index} not found");
   let (unit, _) = slot.player_units().nth(unit_index).ok_or_else(missing)?;
   slot
-    .apply(&awakening::Edit::Unit(unit, edit))
+    .edit(|draft| draft.unit(unit)?.make(edit))
     .map_err(|e| e.to_string())?;
   let edited = slot.unit(unit).ok_or_else(missing)?;
   Ok(map_unit_to_dto(unit_index, edited))

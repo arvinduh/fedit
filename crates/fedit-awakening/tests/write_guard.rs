@@ -52,7 +52,8 @@ fn write(save: &Save) -> Vec<u8> {
 /// stays as it was.
 fn assert_refused(raw: &[u8], expected: &str, edit: &Edit) {
   let mut save = load(raw);
-  let Err(Error::Rejected(rejected)) = save.apply(edit) else {
+  let Err(Error::Rejected(rejected)) = save.edit(|draft| draft.make(edit))
+  else {
     panic!("{edit:?} is refused");
   };
   let disabled: Vec<&str> = rejected
@@ -107,9 +108,9 @@ fn test_no_edit_write_preserves_every_byte() {
 #[test]
 fn test_supported_edits_are_written() {
   let mut save = load(MAP1);
-  save.apply(&Edit::Gold(1234)).expect("set gold");
+  save.edit(|draft| draft.set_gold(1234)).expect("set gold");
   save
-    .apply(&Edit::Unit(UnitId::camp(0), UnitEdit::Level(5)))
+    .edit(|draft| draft.unit(UnitId::camp(0))?.set_level(5))
     .expect("set level");
   let reloaded = load(&write(&save));
   assert_eq!(reloaded.gold(), 1234);
@@ -145,7 +146,11 @@ fn test_campaign_edits_refused() {
     assert_refused(raw, expected, &paralogue);
   }
   let difficulty = Edit::Difficulty(awakening::Difficulty::LunaticPlus);
-  assert!(load(CHAPTER0).apply(&difficulty).is_err());
+  assert!(
+    load(CHAPTER0)
+      .edit(|draft| draft.make(&difficulty))
+      .is_err()
+  );
 }
 
 #[test]
@@ -186,7 +191,9 @@ fn test_chroms_marriage_is_settled_after_chapter_11() {
     support(Character::Sumia, s),
   ];
   let mut save = load(CHAPTER1);
-  save.apply_all(&edits).expect("marry someone else");
+  save
+    .edit(|draft| draft.make_all(&edits))
+    .expect("marry someone else");
   let reloaded = load(&write(&save));
   assert_eq!(reloaded.spouse_of(Character::Chrom), Some(Character::Sumia));
   assert_eq!(reloaded.spouse_of(Character::RobinF), None);
@@ -237,7 +244,7 @@ fn test_battle_map_edits_refused() {
   for group in [Group::Deployed, Group::Enemy] {
     let mut save = load(MAP1);
     let id = UnitId { group, index: 0 };
-    let result = save.apply(&Edit::Unit(id, UnitEdit::Level(5)));
+    let result = save.edit(|draft| draft.unit(id)?.set_level(5));
     assert!(matches!(result, Err(Error::UnsupportedEdit { .. })));
   }
 }
@@ -259,7 +266,7 @@ fn block(bytes: &[u8], tag: [u8; 4]) -> usize {
 /// Makes `edit` and returns the unpacked offsets it changed on disk.
 fn changed_bytes(raw: &[u8], edit: &Edit) -> Vec<usize> {
   let mut save = load(raw);
-  save.apply(edit).expect("make edit");
+  save.edit(|draft| draft.make(edit)).expect("make edit");
   let before = unpacked(raw);
   let after = unpacked(&write(&save));
   assert_eq!(before.len(), after.len(), "edit resized the save");
@@ -273,7 +280,7 @@ fn test_play_time_is_stored_in_frames() {
   let time = awakening::PlayTime::from_secs(45_296);
   let edit = Edit::PlayTime(time);
   let mut save = load(CHAPTER0);
-  save.apply(&edit).expect("set play time");
+  save.edit(|draft| draft.make(&edit)).expect("set play time");
   let bytes = unpacked(&write(&save));
   let campaign = block(&bytes, *b"RESU") + 5;
   let frames = (45_296 * 60_u32).to_le_bytes();
@@ -302,7 +309,9 @@ fn test_difficulty_changes_only_its_two_bytes() {
     assert_eq!(bytes[changed[1] + 1..changed[1] + 5], gold);
 
     let mut save = load(raw);
-    save.apply(&edit).expect("set difficulty");
+    save
+      .edit(|draft| draft.make(&edit))
+      .expect("set difficulty");
     let reloaded = load(&write(&save));
     assert_eq!(reloaded.preview().difficulty(), Some(difficulty));
     assert_eq!(reloaded.preview().mode(), load(raw).preview().mode());
@@ -320,9 +329,11 @@ fn test_mode_changes_only_its_two_bytes() {
   assert!(changed[1] > user, "in the campaign block");
 
   let mut save = load(CHAPTER0);
-  save.apply(&classic).expect("set mode");
+  save.edit(|draft| draft.make(&classic)).expect("set mode");
   let casual = Edit::Mode(awakening::GameMode::Casual);
-  save.apply(&casual).expect("set mode back");
+  save
+    .edit(|draft| draft.make(&casual))
+    .expect("set mode back");
   assert_eq!(unpacked(&write(&save)), bytes);
 }
 
@@ -353,7 +364,7 @@ fn test_forging_convoy_item_moves_it() {
     item: ItemType::from_id(2),
     forging: forging("Copy"),
   });
-  save.apply(&forge).expect("forge weapon");
+  save.edit(|draft| draft.make(&forge)).expect("forge weapon");
   let position = save.forges()[0].position();
   let reloaded = load(&write(&save));
   assert!(reloaded.convoy().find_by_id(2).is_none());
@@ -379,7 +390,7 @@ fn test_avatar_changes_only_its_record_and_header_name() {
     }
 
     let mut save = load(raw);
-    save.apply(&edit).expect("set avatar");
+    save.edit(|draft| draft.make(&edit)).expect("set avatar");
     let reloaded = load(&write(&save));
     assert_eq!(reloaded.preview().avatar_name(), "Morgan");
     assert_eq!(reloaded.avatar_customization().expect("read"), custom);
@@ -418,7 +429,7 @@ fn test_asset_and_flaw_change_two_bytes_and_the_stats() {
   let edit = Edit::Avatar(custom.clone());
   let mut save = load(CHAPTER0);
   save
-    .apply_all_with_fixes(slice::from_ref(&edit))
+    .edit_with_fixes(|draft| draft.make_all(slice::from_ref(&edit)))
     .expect("set asset and flaw");
   let bytes = unpacked(&write(&save));
   assert_eq!(bytes[record + 26..record + 28], [6, 1]);
@@ -435,7 +446,7 @@ fn test_asset_and_flaw_change_two_bytes_and_the_stats() {
   assert_eq!((mother.asset, mother.flaw), (custom.asset, custom.flaw));
 
   custom.asset = StatFocus::Unknown(0);
-  assert!(save.apply(&Edit::Avatar(custom)).is_err());
+  assert!(save.edit(|draft| draft.set_avatar(&custom)).is_err());
 }
 
 #[test]
@@ -451,7 +462,7 @@ fn test_out_of_range_avatar_values_rejected() {
   cases[4].birthday_day = 30;
   for custom in cases {
     let edit = Edit::Avatar(custom);
-    assert!(save.apply(&edit).is_err(), "{edit:?}");
+    assert!(save.edit(|draft| draft.make(&edit)).is_err(), "{edit:?}");
   }
 }
 
@@ -465,7 +476,7 @@ fn test_forging_in_battle_save_moves_later_blocks() {
     forging: forging("New"),
     uses: None,
   });
-  save.apply(&forge).expect("forge weapon");
+  save.edit(|draft| draft.make(&forge)).expect("forge weapon");
   let written = write(&save);
 
   let before = unpacked(MAP1);

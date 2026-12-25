@@ -14,6 +14,7 @@ pub mod save;
 pub use global::GlobalSave;
 pub use save::Applied;
 pub use save::BattleEdit;
+pub use save::Draft;
 pub use save::Edit;
 pub use save::ForgeEdit;
 pub use save::Forging;

@@ -7,6 +7,7 @@ use std::slice;
 
 use fedit_compress;
 use fedit_echoes::ChapterSave;
+use fedit_echoes::Character;
 use fedit_echoes::Edit;
 use fedit_echoes::Error;
 use fedit_echoes::UnitEdit;
@@ -84,7 +85,7 @@ fn purse(gold: u16, silver: u16) -> Edit {
 /// nothing.
 fn broken_rules(save: &mut ChapterSave, edits: &[Edit]) -> Vec<Rule> {
   let before = save.clone();
-  let result = save.apply_all(edits);
+  let result = save.edit(|draft| draft.make_all(edits));
   assert!(*save == before, "a refused edit changes nothing: {edits:?}");
   match result {
     Err(Error::Rejected(rejected)) => {
@@ -126,7 +127,7 @@ fn a_save_without_edits_is_written_as_it_was() {
   let built = sample().container();
   let save = open(&sample());
   assert_eq!(save.problems(), [], "the sample follows every rule");
-  assert_eq!(save.container(), built, "same bytes");
+  assert_eq!(save.container().expect("save builds"), built, "same bytes");
   let packed = save.to_file().expect("save packs");
   let unpacked = fedit_compress::unpack(&packed).expect("file unpacks");
   assert_eq!(unpacked, built, "same bytes after packing");
@@ -152,13 +153,22 @@ fn each_edit_changes_only_what_it_names() {
     (unit(0, UnitEdit::Exp(99)), vec![tinu(FIRST_UNIT + 2)]),
   ] {
     let mut save = open(&sample());
-    let applied = save.apply(&edit).expect("edit is allowed");
+    let applied = save
+      .edit(|draft| draft.make(&edit))
+      .expect("edit is allowed");
     assert_eq!(applied.warnings, [], "{edit:?}");
-    let found = differences(&sample().container(), &save.container());
+    let found = differences(
+      &sample().container(),
+      &save.container().expect("save builds"),
+    );
     assert_eq!(found, expected, "{edit:?}");
     let reopened = ChapterSave::from_file(&save.to_file().expect("save packs"));
     let reopened = reopened.expect("edited save opens");
-    assert_eq!(reopened.container(), save.container(), "{edit:?} is kept");
+    assert_eq!(
+      reopened.container().expect("save builds"),
+      save.container().expect("save builds"),
+      "{edit:?} is kept"
+    );
   }
 }
 
@@ -171,13 +181,78 @@ fn edited_values_read_back() {
     unit(1, UnitEdit::Level(3)),
     unit(2, UnitEdit::Exp(4)),
   ];
-  save.apply_all(&edits).expect("edits are allowed");
+  save
+    .edit(|draft| draft.make_all(&edits))
+    .expect("edits are allowed");
   let campaign = save.campaign();
   assert_eq!(campaign.difficulty(), Difficulty::Normal, "difficulty");
   let marks = campaign.joint_marks();
   assert_eq!((marks.gold, marks.silver), (0, 7), "shared purse");
   let levels: Vec<_> = save.units().map(|u| (u.level(), u.exp())).collect();
   assert_eq!(levels, [(10, 50), (3, 99), (20, 4)], "levels and EXP");
+}
+
+#[test]
+fn units_are_found_by_character() {
+  let named = |character: Character| synthetic::Unit {
+    character: character.id().0,
+    ..Default::default()
+  };
+  let units = [Character::Alm, Character::Celica, Character::Alm].map(named);
+  let save = open(&synthetic::Save {
+    groups: vec![(3, units.to_vec())],
+    ..Default::default()
+  });
+  let found = save.find(Character::Celica).expect("there is one");
+  assert_eq!(found, UnitId(1), "place among all units");
+  let several = save.find(Character::Alm);
+  assert!(
+    matches!(several, Err(Error::SeveralUnits { count: 2, .. })),
+    "there are two: {several:?}"
+  );
+  let missing = save.find(Character::Clair);
+  assert!(
+    matches!(missing, Err(Error::NotInSave { .. })),
+    "there is none: {missing:?}"
+  );
+}
+
+#[test]
+fn a_draft_changes_everything_in_one_step() {
+  let mut save = open(&sample());
+  let applied = save.edit(|draft| {
+    draft.set_difficulty(Difficulty::Normal);
+    draft.set_joint_marks(Marks { gold: 1, silver: 2 })?;
+    let mut first = draft.unit(UnitId(0))?;
+    first.set_level(first.level() + 1);
+    first.set_exp(0);
+    assert_eq!((first.level(), first.exp()), (11, 0), "changes so far");
+    Ok(())
+  });
+  assert_eq!(applied.expect("allowed").warnings, [], "nothing to say");
+  let edits = [
+    Edit::Difficulty(Difficulty::Normal),
+    purse(1, 2),
+    unit(0, UnitEdit::Level(11)),
+    unit(0, UnitEdit::Exp(0)),
+  ];
+  let mut by_values = open(&sample());
+  by_values
+    .edit(|draft| draft.make_all(&edits))
+    .expect("allowed");
+  assert!(save == by_values, "values do the same");
+
+  let before = save.clone();
+  let refused = save.edit(|draft| {
+    draft.set_difficulty(Difficulty::Hard);
+    draft.unit(UnitId(0))?.set_level(21);
+    Ok(())
+  });
+  assert!(
+    matches!(refused, Err(Error::Rejected(_))),
+    "level 20 is the limit: {refused:?}"
+  );
+  assert!(save == before, "the difficulty wasn't kept");
 }
 
 #[test]
@@ -192,7 +267,9 @@ fn values_past_a_limit_are_refused() {
     let mut save = open(&sample());
     let broken = broken_rules(&mut save, slice::from_ref(&edit));
     assert_eq!(broken, [rule], "{edit:?}");
-    let applied = save.apply_all_with_fixes(&[edit]).expect("can be fixed");
+    let applied = save
+      .edit_with_fixes(|draft| draft.make_all(&[edit]))
+      .expect("can be fixed");
     assert_eq!(applied.fixed[0].rule, rule, "{edit:?} is fixed");
     assert_eq!(save.problems(), [], "nothing is left of {edit:?}");
   }
@@ -202,7 +279,7 @@ fn values_past_a_limit_are_refused() {
 fn edits_without_a_place_are_refused() {
   let mut save = open(&sample());
   let before = save.clone();
-  let missing = save.apply(&unit(3, UnitEdit::Level(5)));
+  let missing = save.edit(|draft| draft.make(&unit(3, UnitEdit::Level(5))));
   assert!(
     matches!(missing, Err(Error::NoSuchUnit { id: UnitId(3) })),
     "there are three units: {missing:?}"
@@ -222,7 +299,7 @@ fn the_purse_has_to_be_shared_already() {
     built.act = act;
     built.marks[0] = joint;
     let mut save = open(&built);
-    let result = save.apply(&purse(5, 5));
+    let result = save.edit(|draft| draft.make(&purse(5, 5)));
     if is_shared {
       assert!(result.is_ok(), "act {act} with {joint:?}: {result:?}");
     } else {
@@ -251,12 +328,12 @@ fn problems_from_before_do_not_stop_edits() {
     "as warnings: {problems:?}"
   );
   save
-    .apply(&unit(1, UnitEdit::Exp(0)))
+    .edit(|draft| draft.make(&unit(1, UnitEdit::Exp(0))))
     .expect("another unit");
   let broken = broken_rules(&mut save, &[unit(0, UnitEdit::Level(98))]);
   assert_eq!(broken, [Rule::LevelLimit], "still too high");
   save
-    .apply(&Edit::Difficulty(Difficulty::Hard))
+    .edit(|draft| draft.make(&Edit::Difficulty(Difficulty::Hard)))
     .expect("an edit writes both copies");
   assert_eq!(save.problems().len(), 2, "the header matches now");
 }

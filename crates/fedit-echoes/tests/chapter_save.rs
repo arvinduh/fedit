@@ -264,7 +264,36 @@ fn keeps_blocks_it_does_not_understand() {
   let built = full_save().container();
   let save = fedit_echoes::ChapterSave::from_container(built.clone())
     .expect("valid save");
-  assert_eq!(save.index().payload(), built.payload, "every byte is kept");
+  assert_eq!(
+    save.container().expect("save builds").payload,
+    built.payload,
+    "every byte is kept"
+  );
+}
+
+#[test]
+fn every_byte_is_kept_whatever_it_is() {
+  let whole = full_save().container();
+  let header = whole.preview.len();
+  let mut opened = 0;
+  for at in 0..header + whole.payload.len() {
+    for flip in [0x01, 0x80, 0xFF] {
+      let mut changed = whole.clone();
+      let byte = match at.checked_sub(header) {
+        Some(at) => &mut changed.payload[at],
+        None => &mut changed.preview[at],
+      };
+      *byte ^= flip;
+      // Some values are refused, but none can be changed without a word.
+      let save = fedit_echoes::ChapterSave::from_container(changed.clone());
+      if let Ok(save) = save {
+        let built = save.container().expect("save builds");
+        assert!(built == changed, "byte {at} with {flip:#04X} flipped");
+        opened += 1;
+      }
+    }
+  }
+  assert!(opened > 1000, "only {opened} of them opened");
 }
 
 #[test]

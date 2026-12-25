@@ -2,7 +2,7 @@
 //!
 //! Some set up a save that no sample file shows, by moving units to another
 //! group. The others are for the setters behind edits that are still disabled,
-//! which [`Save::apply`] refuses.
+//! which [`Save::edit`] refuses.
 
 use super::*;
 use crate::save::avatar::StatFocus;
@@ -70,7 +70,9 @@ fn test_units_still_deployed_after_a_chapter_can_be_edited() {
       },
     }),
   ];
-  save.apply_all(&edits).expect("edit Chrom");
+  save
+    .edit(|draft| draft.make_all(&edits))
+    .expect("edit Chrom");
   let position = save.forges()[0].position();
   assert!(save.is_forge_in_use(position), "Chrom carries it");
   let reopened = Save::from_bytes(&save.to_bytes().expect("pack save"))
@@ -102,12 +104,12 @@ fn test_group_decides_who_has_fallen() {
     assert!(save.dead_units().iter().all(|u| u.current_hp() > 0));
 
     assert_eq!(save.problems(), []);
-    save.apply(&Edit::Gold(5)).expect("set gold");
+    save.edit(|draft| draft.set_gold(5)).expect("set gold");
     let id = UnitId {
       group: Group::Dead,
       index: 0,
     };
-    let result = save.apply(&Edit::Unit(id, UnitEdit::Level(5)));
+    let result = save.edit(|draft| draft.unit(id)?.set_level(5));
     assert!(matches!(result, Err(Error::UnsupportedEdit { .. })));
   }
 }
@@ -152,11 +154,13 @@ fn test_logbook_units_use_their_own_record() {
     Edit::Unit(id, UnitEdit::Equip(None)),
     Edit::Unit(id, UnitEdit::CurrentHp(1)),
   ];
-  save.apply_all(&edits).expect("change class");
+  save
+    .edit(|draft| draft.make_all(&edits))
+    .expect("change class");
   let raw_class = save.unit(id).expect("logbook unit").to_bytes()[3];
   assert_eq!(raw_class, Class::Cavalier.id(Gender::Male));
   let bride = Edit::Unit(id, UnitEdit::Class(Class::Bride));
-  assert!(save.apply(&bride).is_err());
+  assert!(save.edit(|draft| draft.make(&bride)).is_err());
 }
 
 #[test]
@@ -190,7 +194,7 @@ fn test_mode_waits_for_fallen_units() {
   });
   assert_eq!(save.problems(), []);
   let error = save
-    .apply(&Edit::Mode(GameMode::Casual))
+    .edit(|draft| draft.set_mode(GameMode::Casual))
     .expect_err("a unit has fallen");
   let expected = "changing the game mode while units have fallen";
   assert!(error.to_string().contains(expected), "{error}");
@@ -284,7 +288,7 @@ fn support(a: Character, b: Character, rank: SupportRank) -> Edit {
 
 /// Lists the rules that an edit breaks.
 fn broken_rules(save: &mut Save, edit: &Edit) -> Vec<Rule> {
-  match save.apply(edit) {
+  match save.edit(|draft| draft.make(edit)) {
     Err(Error::Rejected(rejected)) => {
       rejected.blocking().map(|problem| problem.rule).collect()
     }
@@ -305,11 +309,13 @@ fn test_marriages_stay_consistent() {
   let second = support(C::RobinF, C::Stahl, SupportRank::S);
   assert_eq!(broken_rules(&mut save, &second), [Rule::OneSpouse]);
   let first = support(C::Lissa, C::Stahl, SupportRank::S);
-  save.apply(&first).expect("marry Lissa");
+  save.edit(|draft| draft.make(&first)).expect("marry Lissa");
   let second = support(C::Lissa, C::Vaike, SupportRank::S);
   assert_eq!(broken_rules(&mut save, &second), [Rule::OneSpouse]);
   save
-    .apply_all(&[support(C::Lissa, C::Stahl, SupportRank::A), second])
+    .edit(|draft| {
+      draft.make_all(&[support(C::Lissa, C::Stahl, SupportRank::A), second])
+    })
     .expect("marry someone else");
   assert_eq!(save.spouse_of(C::Stahl), None);
   assert_eq!(save.spouse_of(C::Lissa), Some(C::Vaike));
@@ -327,7 +333,7 @@ fn test_marriages_stay_consistent() {
     (C::Lucina, C::Owain, SupportRank::C),
     (C::RobinF, C::Lucina, SupportRank::C),
   ] {
-    let result = save.apply(&support(a, b, rank));
+    let result = save.edit(|draft| draft.make(&support(a, b, rank)));
     assert!(matches!(result, Err(Error::Support(_))), "{result:?}");
   }
 }
@@ -351,14 +357,18 @@ fn test_supports_that_were_given_can_be_taken_back() {
   let pair = |rank| support(C::Olivia, C::Stahl, rank);
   assert_eq!(save.support(C::Olivia, C::Stahl), Ok(SupportRank::None));
   for rank in SupportRank::ALL {
-    save.apply(&pair(rank)).expect("set support");
+    save
+      .edit(|draft| draft.make(&pair(rank)))
+      .expect("set support");
     let reopened = Save::from_bytes(&save.to_bytes().expect("pack save"))
       .expect("open packed save");
     for (a, b) in [(C::Olivia, C::Stahl), (C::Stahl, C::Olivia)] {
       assert_eq!(reopened.support(a, b), Ok(rank));
     }
   }
-  save.apply(&pair(SupportRank::None)).expect("take it back");
+  save
+    .edit(|draft| draft.make(&pair(SupportRank::None)))
+    .expect("take it back");
   let payload = save.payload_bytes().expect("build payload");
   assert!(payload == original, "every byte is back");
 }
@@ -417,11 +427,14 @@ fn test_paralogues_follow_the_story() {
     child: owain,
     father: Character::Vaike,
   };
-  let applied = save.clone().apply(&father).expect("marry Lissa");
+  let applied = save
+    .clone()
+    .edit(|draft| draft.make(&father))
+    .expect("marry Lissa");
   let rules: Vec<Rule> = applied.warnings.iter().map(|p| p.rule).collect();
   assert_eq!(rules, [Rule::ParalogueOpen]);
   let applied = save
-    .apply_all_with_fixes(&[father])
+    .edit_with_fixes(|draft| draft.make_all(&[father]))
     .expect("marry Lissa and open the paralogue");
   assert_eq!(applied.fixed.len(), 1);
   assert_eq!(state(&save, 5), ParalogueState::Unlocked);
@@ -431,7 +444,9 @@ fn test_paralogues_follow_the_story() {
   // Undoing the marriage locks it again.
   let undo = support(Character::Lissa, Character::Vaike, SupportRank::A);
   assert_eq!(broken_rules(&mut save, &undo), [Rule::ParalogueReached]);
-  save.apply_all_with_fixes(&[undo]).expect("lock it as well");
+  save
+    .edit_with_fixes(|draft| draft.make_all(&[undo]))
+    .expect("lock it as well");
   assert_eq!(state(&save, 5), ParalogueState::Locked);
 
   for number in [0, 24] {

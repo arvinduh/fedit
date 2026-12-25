@@ -8,6 +8,7 @@ use fedit_compress;
 use fedit_save;
 
 use crate::campaign;
+use crate::character;
 use crate::check;
 use crate::convoy;
 use crate::error;
@@ -18,6 +19,10 @@ use crate::weapon_name;
 
 /// Block that only saves made during a battle have.
 const BATTLE: fedit_save::Tag = fedit_save::Tag(*b"SREP");
+
+/// Blocks that are read into types of this crate, and written from them.
+const WRITTEN: [fedit_save::Tag; 4] =
+  [campaign::TAG, roster::TAG, weapon_name::TAG, convoy::TAG];
 
 /// A Fates chapter save.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -32,8 +37,8 @@ pub struct ChapterSave {
   convoy: Vec<convoy::ConvoyItem>,
   /// Names the player gave forged weapons.
   weapon_names: Vec<weapon_name::WeaponName>,
-  /// Every block, including those not understood yet.
-  pub(crate) index: fedit_save::BlockIndex,
+  /// The index, and every block that isn't understood yet.
+  frame: fedit_save::Frame,
   /// What was wrong with the save when it was opened.
   pub(crate) opened_with: Vec<check::Problem>,
 }
@@ -86,19 +91,31 @@ impl ChapterSave {
       groups: roster::parse(&index)?,
       convoy: convoy::parse(&index)?,
       weapon_names: weapon_name::parse(&index)?,
-      index,
+      frame: fedit_save::Frame::new(&index, &WRITTEN)?,
       opened_with: Vec::new(),
     })
   }
 
-  /// Returns the unpacked file that stores the save as it is now.
-  #[must_use]
-  pub fn container(&self) -> fedit_compress::Container {
-    fedit_compress::Container {
+  /// Builds the unpacked file that stores the save as it is now.
+  ///
+  /// Everything in it comes from this value, because the file that was opened
+  /// isn't kept.
+  ///
+  /// # Errors
+  ///
+  /// Fails if a block that stores its own position would have to move.
+  pub fn container(&self) -> Result<fedit_compress::Container, error::Error> {
+    let payload = self.frame.build(&[
+      (campaign::TAG, self.campaign.write()),
+      (roster::TAG, roster::write(&self.groups)),
+      (weapon_name::TAG, weapon_name::write(&self.weapon_names)),
+      (convoy::TAG, convoy::write(&self.convoy)),
+    ])?;
+    Ok(fedit_compress::Container {
       kind: fedit_compress::ContainerKind::Slot,
       preview: self.preview.bytes().to_vec(),
-      payload: self.index.payload().to_vec(),
-    }
+      payload,
+    })
   }
 
   /// Returns the file select header.
@@ -126,6 +143,30 @@ impl ChapterSave {
     self.groups.iter().flat_map(roster::Group::units)
   }
 
+  /// Finds the one unit that is this character.
+  ///
+  /// # Errors
+  ///
+  /// Fails if there is none, or if there are several, such as copies from other
+  /// players.
+  pub fn find(
+    &self,
+    character: character::Character,
+  ) -> Result<roster::UnitId, error::Error> {
+    let units = self.units().enumerate();
+    let mut units =
+      units.filter(|(_, unit)| unit.character() == character.id());
+    let (first, _) =
+      units.next().ok_or(error::Error::NotInSave { character })?;
+    match units.count() {
+      0 => Ok(roster::UnitId(first)),
+      others => Err(error::Error::SeveralUnits {
+        character,
+        count: others + 1,
+      }),
+    }
+  }
+
   /// Returns the items in storage.
   #[must_use]
   pub fn convoy(&self) -> &[convoy::ConvoyItem] {
@@ -140,14 +181,13 @@ impl ChapterSave {
 
   /// Finds the name an item refers to.
   #[must_use]
-  pub fn weapon_name(&self, id: weapon_name::WeaponNameId) -> Option<&str> {
+  pub fn weapon_name(&self, id: weapon_name::WeaponNameId) -> Option<String> {
     let found = self.weapon_names.iter().find(|name| name.id() == id);
     found.map(weapon_name::WeaponName::name)
   }
 
-  /// Returns every block, including those not understood yet.
-  #[must_use]
-  pub const fn index(&self) -> &fedit_save::BlockIndex {
-    &self.index
+  /// Returns the blocks that aren't understood yet, with their tags.
+  pub fn other_blocks(&self) -> impl Iterator<Item = (fedit_save::Tag, &[u8])> {
+    self.frame.blocks()
   }
 }

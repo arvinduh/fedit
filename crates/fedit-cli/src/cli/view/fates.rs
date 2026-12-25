@@ -235,7 +235,7 @@ pub fn print_convoy(
       item.quantity().to_string(),
       item.forge_or_uses().to_string(),
       item.item().to_string(),
-      custom.to_string(),
+      custom,
     ]
   });
   let names = ["Item ID", "Qty", "Forge/Uses", "Name", "Custom Name"];
@@ -247,6 +247,6 @@ pub fn print_convoy(
 fn custom_name(
   save: &fedit_fates::ChapterSave,
   id: Option<weapon_name::WeaponNameId>,
-) -> Option<&str> {
+) -> Option<String> {
   save.weapon_name(id?)
 }
