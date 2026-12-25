@@ -13,6 +13,7 @@ pub mod error;
 pub mod hash;
 pub mod manifest;
 pub mod paths;
+pub mod save_file;
 pub mod saveset;
 pub mod write;
 
@@ -35,6 +36,7 @@ pub use paths::backups_dir;
 pub use paths::data_dir;
 pub use paths::manifest_path;
 pub use paths::portraits_dir;
+pub use save_file::SaveFile;
 pub use saveset::SaveSet;
 pub use saveset::SlotKind;
 pub use saveset::SlotSummary;

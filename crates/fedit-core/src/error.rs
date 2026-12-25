@@ -5,6 +5,12 @@
 use std::io;
 use std::path;
 
+use awakening;
+use fedit_compress;
+use fedit_echoes;
+use fedit_fates;
+use fedit_save;
+use serde_json;
 use thiserror;
 
 /// Application core subsystem errors.
@@ -31,6 +37,37 @@ pub enum Error {
   /// Fire Emblem save campaign error.
   #[error(transparent)]
   AwakeningSave(#[from] awakening::save::Error),
+
+  /// Fates chapter save could not be read.
+  #[error(transparent)]
+  Fates(#[from] fedit_fates::Error),
+
+  /// Echoes chapter save could not be read.
+  #[error(transparent)]
+  Echoes(#[from] fedit_echoes::Error),
+
+  /// File could not be unpacked.
+  #[error(transparent)]
+  Container(#[from] fedit_compress::Error),
+
+  /// Unpacked file has no readable block index.
+  #[error(transparent)]
+  Layout(#[from] fedit_save::Error),
+
+  /// File doesn't belong to a game that can be recognized.
+  #[error("this is not a save from a known game")]
+  UnknownGame,
+
+  /// Save belongs to a game whose saves can't be edited yet.
+  #[error("fedit can only view {game} saves so far, not edit them")]
+  ViewOnly {
+    /// Game the save belongs to.
+    game: fedit_save::Game,
+  },
+
+  /// File holds data shared by all playthroughs, and no units or items.
+  #[error("this is a Global file, not a chapter or battle save")]
+  NotSlotSave,
 
   /// File read back differently from what was written.
   #[error("'{path}' was not changed: the new save did not read back correctly")]

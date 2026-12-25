@@ -2,6 +2,7 @@
 //!
 //! Owns play time, route, difficulty, gold and the chapters already cleared.
 
+use std::fmt;
 use std::time;
 
 use fedit_save;
@@ -32,6 +33,16 @@ pub enum Route {
   Revelation,
 }
 
+impl fmt::Display for Route {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(match self {
+      Self::Birthright => "Birthright",
+      Self::Conquest => "Conquest",
+      Self::Revelation => "Revelation",
+    })
+  }
+}
+
 /// Difficulty setting.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Difficulty {
@@ -43,6 +54,16 @@ pub enum Difficulty {
   Lunatic,
 }
 
+impl fmt::Display for Difficulty {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(match self {
+      Self::Normal => "Normal",
+      Self::Hard => "Hard",
+      Self::Lunatic => "Lunatic",
+    })
+  }
+}
+
 /// What happens to units that fall in battle.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Mode {
@@ -52,6 +73,16 @@ pub enum Mode {
   Casual,
   /// Fallen units return on the next turn.
   Phoenix,
+}
+
+impl fmt::Display for Mode {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(match self {
+      Self::Classic => "Classic",
+      Self::Casual => "Casual",
+      Self::Phoenix => "Phoenix",
+    })
+  }
 }
 
 /// A chapter the player has cleared.
