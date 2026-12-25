@@ -1,6 +1,8 @@
 //! UTF-16LE text as the games store it.
 //!
-//! Owns reading of null-terminated names and titles.
+//! Owns reading and writing of null-terminated names and titles.
+
+use std::fmt;
 
 use crate::cursor;
 use crate::error;
@@ -20,20 +22,41 @@ pub fn read_utf16le(bytes: &[u8]) -> String {
   String::from_utf16_lossy(&units)
 }
 
-/// Reads text of unknown length, along with the null that ends it.
+/// Text of any length, exactly as a save stores it.
 ///
-/// # Errors
-///
-/// Fails if the data ends before a null.
-pub fn take_utf16le(
-  cursor: &mut cursor::Cursor<'_>,
-) -> Result<String, error::Error> {
-  let mut units = Vec::new();
-  loop {
-    match cursor.u16()? {
-      0 => return Ok(String::from_utf16_lossy(&units)),
-      unit => units.push(unit),
+/// Prints with U+FFFD in place of a code unit that isn't valid text.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Text {
+  /// Code units, without the null that ends them.
+  units: Vec<u16>,
+}
+
+impl Text {
+  /// Reads text of unknown length, along with the null that ends it.
+  ///
+  /// # Errors
+  ///
+  /// Fails if the data ends before a null.
+  pub fn parse(cursor: &mut cursor::Cursor<'_>) -> Result<Self, error::Error> {
+    let mut units = Vec::new();
+    loop {
+      match cursor.u16()? {
+        0 => return Ok(Self { units }),
+        unit => units.push(unit),
+      }
     }
+  }
+
+  /// Writes the text and the null that ends it.
+  pub fn write(&self, bytes: &mut Vec<u8>) {
+    bytes.extend(self.units.iter().flat_map(|unit| unit.to_le_bytes()));
+    bytes.extend([0, 0]);
+  }
+}
+
+impl fmt::Display for Text {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(&String::from_utf16_lossy(&self.units))
   }
 }
 
@@ -51,9 +74,21 @@ mod tests {
   #[test]
   fn variable_width_text_consumes_the_null() {
     let mut cursor = cursor::Cursor::new(b"A\0\0\0\x07");
-    assert_eq!(take_utf16le(&mut cursor).as_deref(), Ok("A"), "text");
+    let text = Text::parse(&mut cursor).expect("text ends with a null");
+    assert_eq!(text.to_string(), "A", "text");
     assert_eq!(cursor.u8(), Ok(7), "next byte follows the null");
     let mut endless = cursor::Cursor::new(b"A\0b\0");
-    assert!(take_utf16le(&mut endless).is_err(), "no null");
+    assert!(Text::parse(&mut endless).is_err(), "no null");
+  }
+
+  #[test]
+  fn text_is_written_as_it_was_read() {
+    let stored = [b'A', 0, 0x00, 0xD8, 0, 0];
+    let text = Text::parse(&mut cursor::Cursor::new(&stored));
+    let text = text.expect("text ends with a null");
+    assert_eq!(text.to_string(), "A\u{FFFD}", "lone surrogate");
+    let mut written = Vec::new();
+    text.write(&mut written);
+    assert_eq!(written, stored, "but it isn't lost");
   }
 }

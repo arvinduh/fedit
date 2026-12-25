@@ -34,7 +34,7 @@ pub struct WeaponName {
   /// Number items refer to it by.
   id: WeaponNameId,
   /// The name itself.
-  name: String,
+  name: text::Text,
 }
 
 impl WeaponName {
@@ -46,8 +46,8 @@ impl WeaponName {
 
   /// Returns the name itself.
   #[must_use]
-  pub fn name(&self) -> &str {
-    &self.name
+  pub fn name(&self) -> String {
+    self.name.to_string()
   }
 }
 
@@ -62,9 +62,22 @@ pub(crate) fn parse(
   for _ in 0..count {
     names.push(WeaponName {
       id: WeaponNameId(cursor.u8().map_err(damaged)?),
-      name: text::take_utf16le(&mut cursor).map_err(damaged)?,
+      name: text::Text::parse(&mut cursor).map_err(damaged)?,
     });
   }
   cursor.finish().map_err(damaged)?;
   Ok(names)
+}
+
+/// Writes the weapon name block.
+pub(crate) fn write(names: &[WeaponName]) -> Vec<u8> {
+  let mut bytes = TAG.with_layout(LAYOUT);
+  // Names can't be added, so the count still fits in the byte it came from.
+  let [count, ..] = names.len().to_le_bytes();
+  bytes.push(count);
+  for name in names {
+    bytes.push(name.id.0);
+    name.name.write(&mut bytes);
+  }
+  bytes
 }

@@ -1,18 +1,23 @@
 //! Making edits so that a save never holds a state its rules refuse.
 //!
-//! Every edit goes through [`apply_all`] or [`apply_all_with_fixes`]. They make
-//! it on a copy and check the copy. Only if nothing blocks it does the copy
-//! replace the save, so a refused edit changes nothing.
+//! Every edit goes through [`edit`] or [`edit_with_fixes`]. They lend out a
+//! draft, which is a copy of the save that can be changed, and check the copy
+//! once the changes are done. Only if nothing blocks it does the copy replace
+//! the save, so a refused edit changes nothing.
+//!
+//! Each game's save has methods for these two, and those are what most code
+//! should call. [`apply_all`] and [`apply_all_with_fixes`] take changes that are
+//! already values, which suits tools that work on the saves of several games.
 
 use crate::problem;
 
 /// How often fixes are tried for the problems that earlier fixes caused.
 const FIX_ROUNDS: usize = 4;
 
-/// Shows that a change is part of an edit that will be checked.
+/// Shows that a draft is part of an edit that will be checked.
 ///
-/// Only this module can make one. A game's crate has to put its unchecked
-/// changes in a public trait, and this keeps everyone else from calling them.
+/// Only this module can make one. A game's crate has to lend out its drafts
+/// through a public trait, and this keeps everyone else from getting one.
 ///
 /// ```compile_fail,E0423
 /// let permit = fedit_save::edit::Permit(());
@@ -21,8 +26,11 @@ const FIX_ROUNDS: usize = 4;
 pub struct Permit(());
 
 /// A save that can be edited.
-pub trait Editable: Clone {
-  /// One change to a save.
+pub trait Editable: Clone + 'static {
+  /// A copy of the save while it is being changed. Its methods are the changes
+  /// that can be made.
+  type Draft<'a>;
+  /// One change to a save, as a value.
   type Edit;
   /// A rule that every save must follow.
   type Rule: PartialEq;
@@ -32,16 +40,18 @@ pub trait Editable: Clone {
   /// The rule that a save reads back exactly as it was written.
   const READS_BACK: Self::Rule;
 
-  /// Makes one change without checking the result.
+  /// Lends the save out for changes that aren't checked.
+  fn draft<'a>(&'a mut self, permit: &'a Permit) -> Self::Draft<'a>;
+
+  /// Makes a change that is given as a value.
   ///
   /// # Errors
   ///
   /// Fails if the save has no place for the change, such as a unit that isn't
-  /// there. The save can be left half changed.
-  fn change(
-    &mut self,
+  /// there. The draft can be left half changed.
+  fn make(
+    draft: &mut Self::Draft<'_>,
     edit: &Self::Edit,
-    permit: &Permit,
   ) -> Result<(), Self::Error>;
 
   /// Lists what is wrong with the save.
@@ -92,67 +102,90 @@ type Applied<S> =
 type Problems<S> =
   Vec<problem::Problem<<S as Editable>::Rule, <S as Editable>::Edit>>;
 
-/// Makes several edits as one step, or changes nothing if the result isn't safe.
+/// Makes changes as one step, or changes nothing if the result isn't safe.
 ///
-/// The edits are made in order, but the rules only look at the result.
+/// The changes are made in order, but the rules only look at the result.
 ///
 /// # Errors
 ///
-/// Fails if an edit can't be made, or if the result breaks a rule.
-pub fn apply_all<S: Editable>(
+/// Fails if a change can't be made, or if the result breaks a rule.
+pub fn edit<S: Editable>(
   save: &mut S,
-  edits: &[S::Edit],
+  change: impl FnOnce(&mut S::Draft<'_>) -> Result<(), S::Error>,
 ) -> Result<Applied<S>, S::Error> {
-  let draft = edited(save, edits)?;
-  replace(save, draft)
+  let mut copy = save.clone();
+  change(&mut copy.draft(&Permit(())))?;
+  replace(save, copy)
 }
 
-/// Makes several edits as one step, together with the first fix offered for
-/// each problem they cause.
+/// Makes changes as one step, together with the first fix offered for each
+/// problem they cause.
 ///
 /// # Errors
 ///
-/// Same as [`apply_all`], if a problem is left after the fixes.
-pub fn apply_all_with_fixes<S: Editable>(
+/// Same as [`edit`], if a problem is left after the fixes.
+pub fn edit_with_fixes<S: Editable>(
   save: &mut S,
-  edits: &[S::Edit],
+  change: impl FnOnce(&mut S::Draft<'_>) -> Result<(), S::Error>,
 ) -> Result<Applied<S>, S::Error> {
-  let mut draft = edited(save, edits)?;
+  let mut copy = save.clone();
+  change(&mut copy.draft(&Permit(())))?;
   let mut fixed = Vec::new();
   for _ in 0..FIX_ROUNDS {
-    let mut problems = problems_added(save, &draft);
+    let mut problems = problems_added(save, &copy);
     problems.retain(|problem| !problem.fixes.is_empty());
     if problems.is_empty() {
       break;
     }
-    for problem in problems {
-      if let Some(fix) = problem.fixes.first() {
-        draft.change(&fix.edit, &Permit(()))?;
-      }
-      fixed.push(problem);
+    let permit = Permit(());
+    let mut draft = copy.draft(&permit);
+    for fix in problems.iter().filter_map(|p| p.fixes.first()) {
+      S::make(&mut draft, &fix.edit)?;
     }
+    drop(draft);
+    fixed.extend(problems);
   }
-  let applied = replace(save, draft)?;
+  let applied = replace(save, copy)?;
   Ok(problem::Applied { fixed, ..applied })
 }
 
-/// Returns an unchecked copy of a save with the edits made.
-fn edited<S: Editable>(save: &S, edits: &[S::Edit]) -> Result<S, S::Error> {
-  let mut draft = save.clone();
-  for edit in edits {
-    draft.change(edit, &Permit(()))?;
-  }
-  Ok(draft)
+/// Same as [`edit`], for changes that are already values.
+///
+/// # Errors
+///
+/// Same as [`edit`].
+pub fn apply_all<S: Editable>(
+  save: &mut S,
+  edits: &[S::Edit],
+) -> Result<Applied<S>, S::Error> {
+  edit(save, |draft| make_all::<S>(draft, edits))
+}
+
+/// Same as [`edit_with_fixes`], for changes that are already values.
+///
+/// # Errors
+///
+/// Same as [`edit_with_fixes`].
+pub fn apply_all_with_fixes<S: Editable>(
+  save: &mut S,
+  edits: &[S::Edit],
+) -> Result<Applied<S>, S::Error> {
+  edit_with_fixes(save, |draft| make_all::<S>(draft, edits))
+}
+
+/// Makes changes that are given as values, in order.
+fn make_all<S: Editable>(
+  draft: &mut S::Draft<'_>,
+  edits: &[S::Edit],
+) -> Result<(), S::Error> {
+  edits.iter().try_for_each(|edit| S::make(draft, edit))
 }
 
 /// Replaces a save with an edited copy if nothing blocks the copy.
-fn replace<S: Editable>(
-  save: &mut S,
-  draft: S,
-) -> Result<Applied<S>, S::Error> {
-  check(&draft)?;
-  let warnings = problems_added(save, &draft);
-  *save = draft;
+fn replace<S: Editable>(save: &mut S, copy: S) -> Result<Applied<S>, S::Error> {
+  check(&copy)?;
+  let warnings = problems_added(save, &copy);
+  *save = copy;
   Ok(problem::Applied {
     fixed: Vec::new(),
     warnings,
@@ -160,9 +193,9 @@ fn replace<S: Editable>(
 }
 
 /// Lists the problems of an edited copy that the save itself doesn't have.
-fn problems_added<S: Editable>(save: &S, draft: &S) -> Problems<S> {
+fn problems_added<S: Editable>(save: &S, copy: &S) -> Problems<S> {
   let before = save.find_problems();
-  let mut problems = draft.find_problems();
+  let mut problems = copy.find_problems();
   problems.retain(|new| !before.iter().any(|old| old.is_same_fault(new)));
   problems
 }
@@ -175,6 +208,16 @@ mod tests {
   /// 12, and an odd sum gets a warning.
   #[derive(Clone, Debug, Default, Eq, PartialEq)]
   struct Numbers([u8; 2]);
+
+  /// Numbers that can be changed.
+  struct Draft<'a>(&'a mut [u8; 2]);
+
+  impl Draft<'_> {
+    fn set(&mut self, place: usize, number: u8) -> Result<(), Error> {
+      *self.0.get_mut(place).ok_or(Error::NoSuchNumber)? = number;
+      Ok(())
+    }
+  }
 
   /// Sets one of the numbers.
   #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -201,15 +244,19 @@ mod tests {
   }
 
   impl Editable for Numbers {
+    type Draft<'a> = Draft<'a>;
     type Edit = Set;
     type Rule = Rule;
     type Error = Error;
 
     const READS_BACK: Rule = Rule::ReadsBack;
 
-    fn change(&mut self, edit: &Set, _: &Permit) -> Result<(), Error> {
-      *self.0.get_mut(edit.0).ok_or(Error::NoSuchNumber)? = edit.1;
-      Ok(())
+    fn draft<'a>(&'a mut self, _: &'a Permit) -> Draft<'a> {
+      Draft(&mut self.0)
+    }
+
+    fn make(draft: &mut Draft<'_>, edit: &Set) -> Result<(), Error> {
+      draft.set(edit.0, edit.1)
     }
 
     fn find_problems(&self) -> Vec<problem::Problem<Rule, Set>> {
@@ -255,6 +302,23 @@ mod tests {
       }
       Ok(())
     }
+  }
+
+  #[test]
+  fn changes_are_kept_once_they_are_all_made() {
+    let mut save = Numbers([4, 4]);
+    let applied = edit(&mut save, |draft| {
+      draft.set(0, 9)?;
+      draft.set(1, 1)
+    });
+    assert_eq!(applied, Ok(problem::Applied::default()), "10 is fine");
+    assert_eq!(save, Numbers([9, 1]), "both numbers were set");
+    let refused = edit(&mut save, |draft| {
+      draft.set(0, 2)?;
+      Err(Error::NoSuchNumber)
+    });
+    assert_eq!(refused, Err(Error::NoSuchNumber), "the caller gave up");
+    assert_eq!(save, Numbers([9, 1]), "nothing changed");
   }
 
   #[test]

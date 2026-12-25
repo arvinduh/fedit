@@ -117,12 +117,9 @@ pub(crate) fn parse(
   Ok(groups)
 }
 
-/// Writes the units back to the unit block, which keeps its size.
-pub(crate) fn store(
-  groups: &[Group],
-  index: &mut fedit_save::BlockIndex,
-) -> Result<(), fedit_save::Error> {
-  let mut bytes = Vec::new();
+/// Writes the unit block.
+pub(crate) fn write(groups: &[Group]) -> Vec<u8> {
+  let mut bytes = TAG.with_layout(LAYOUT);
   for group in groups {
     // Units can't be added, so the count still fits in the byte it came from.
     let [count, ..] = group.units.len().to_le_bytes();
@@ -132,6 +129,5 @@ pub(crate) fn store(
     }
   }
   bytes.push(END);
-  // The block's tag and layout stay as they are.
-  index.write(TAG, TAG.0.len() + 1, &bytes)
+  bytes
 }

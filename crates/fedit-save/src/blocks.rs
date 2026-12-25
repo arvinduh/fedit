@@ -14,16 +14,13 @@ use std::ops;
 
 use crate::cursor;
 use crate::error;
+use crate::frame;
 
 /// Signature at the start of the index.
 const MAGIC: [u8; 4] = *b"EDNI";
 
 /// Size of an index entry, which is also the size of a tag.
 const WORD: usize = 4;
-
-/// Blocks that store their own position in the file, so moving one would need a
-/// change inside it too. This one is in Fates saves.
-const FIXED_BLOCKS: [Tag; 1] = [Tag(*b"80KL")];
 
 /// Four-byte name at the start of a block.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -32,6 +29,16 @@ pub struct Tag(pub [u8; 4]);
 impl fmt::Display for Tag {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     write!(f, "\"{}\"", self.0.escape_ascii())
+  }
+}
+
+impl Tag {
+  /// Returns the start of a block with this name and layout.
+  #[must_use]
+  pub fn with_layout(self, layout: u8) -> Vec<u8> {
+    let mut block = self.0.to_vec();
+    block.push(layout);
+    block
   }
 }
 
@@ -143,6 +150,12 @@ impl BlockIndex {
     &self.payload
   }
 
+  /// Returns the length of the preview header in front of the payload.
+  #[must_use]
+  pub const fn preview_len(&self) -> usize {
+    self.preview_len
+  }
+
   /// Returns the bytes in front of the first block: the index itself, and the
   /// padding after it.
   #[must_use]
@@ -239,30 +252,8 @@ impl BlockIndex {
     &self,
     replaced: &[(Tag, Vec<u8>)],
   ) -> Result<Vec<u8>, error::Error> {
-    for &(tag, _) in replaced {
-      self.require(tag)?;
-    }
-    let mut index = self.index_bytes().to_vec();
-    let mut data = Vec::new();
-    let (words, _) = index.as_chunks_mut::<WORD>();
-    // The first word is the signature.
-    let entries = words.iter_mut().skip(1);
-    for (block, entry) in self.blocks().zip(entries) {
-      let offset = self.preview_len + self.index_bytes().len() + data.len();
-      let stored = u32::try_from(offset)
-        .map_err(|_| error::Error::OffsetOutOfBounds { offset })?
-        .to_le_bytes();
-      if *entry != stored && FIXED_BLOCKS.contains(&block.tag) {
-        return Err(error::Error::FixedBlock { tag: block.tag });
-      }
-      *entry = stored;
-      let bytes = replaced
-        .iter()
-        .find(|(tag, _)| *tag == block.tag)
-        .map_or(block.bytes, |(_, bytes)| bytes);
-      data.extend_from_slice(bytes);
-    }
-    Ok([index, data].concat())
+    let tags: Vec<Tag> = replaced.iter().map(|&(tag, _)| tag).collect();
+    frame::Frame::new(self, &tags)?.build(replaced)
   }
 }
 
@@ -433,21 +424,6 @@ mod tests {
       .expect("replaced block");
     let expected = payload(&[0xC0 + 16, 0xC0 + 21, 0], b"AAAA1BBBB");
     assert_eq!(bigger, expected, "offsets still count the preview");
-  }
-
-  #[test]
-  fn a_block_that_stores_its_position_stays_put() {
-    let index = BlockIndex::parse(payload(&[16, 22, 0], b"AAAA1280KL34"), 0)
-      .expect("valid index");
-    let tag = Tag(*b"80KL");
-    assert_eq!(
-      index.payload_with(&[(Tag(*b"AAAA"), b"AAAA".to_vec())]),
-      Err(error::Error::FixedBlock { tag }),
-      "it would move"
-    );
-    let same_size = index.payload_with(&[(Tag(*b"AAAA"), b"AAAA99".to_vec())]);
-    let expected = payload(&[16, 22, 0], b"AAAA9980KL34");
-    assert_eq!(same_size, Ok(expected), "nothing moves");
   }
 
   #[test]

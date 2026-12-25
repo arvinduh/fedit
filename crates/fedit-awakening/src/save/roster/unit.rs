@@ -925,7 +925,7 @@ impl Unit {
 
   /// Sets the skill at the specified slot index (0..5).
   ///
-  /// The skill must also be learned: [`crate::Save::apply`] refuses to equip one
+  /// The skill must also be learned: [`crate::Save::edit`] refuses to equip one
   /// that isn't.
   ///
   /// # Errors
@@ -975,7 +975,7 @@ impl Unit {
   /// Changes the unit's class with biological gender eligibility enforcement.
   ///
   /// Nothing else changes. If the new class can't use the equipped weapon or
-  /// reach the unit's level, [`crate::Save::apply`] refuses the edit and offers
+  /// reach the unit's level, [`crate::Save::edit`] refuses the edit and offers
   /// a fix.
   ///
   /// # Errors
@@ -1061,7 +1061,7 @@ impl Unit {
 
   /// Sets an item in a specific inventory slot (0..5).
   ///
-  /// An equipped slot stays equipped, so [`crate::Save::apply`] refuses the edit
+  /// An equipped slot stays equipped, so [`crate::Save::edit`] refuses the edit
   /// if the unit can't use the new item.
   ///
   /// # Errors

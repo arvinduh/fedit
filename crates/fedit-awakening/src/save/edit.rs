@@ -1,13 +1,14 @@
-//! Every change that can be made to a save, and the only way to make one.
+//! The only way to change a save, and the changes as values.
 //!
-//! [`Save::apply`] makes the change on a copy and checks the copy. Only if
-//! nothing blocks it does the copy replace the save, so a refused edit changes
-//! nothing and a [`Save`] never holds a state that can't be written.
+//! [`Save::edit`] lends out a copy of the save to change, and checks the copy.
+//! Only if nothing blocks it does the copy replace the save, so a refused edit
+//! changes nothing and a [`Save`] never holds a state that can't be written.
 //!
-//! The setters behind each edit are private to this crate. They only look at
+//! An [`Edit`] is one of those changes as a value. Suggested fixes are given as
+//! values, so that a program can show them before making them.
+//!
+//! The setters behind each change are private to this crate. They only look at
 //! the value they set. Rules between values are in [`crate::check`].
-
-use std::slice;
 
 use fedit_save::edit;
 use fedit_save::problem;
@@ -24,11 +25,12 @@ use crate::save::check::Problem;
 use crate::save::check::Rule;
 use crate::save::check::UnitId;
 use crate::save::convoy;
+use crate::save::draft;
 use crate::save::roster;
 
-/// One change to a save.
+/// One change to a save, as a value.
 ///
-/// Variants marked as disabled are always refused, because fedit can't store
+/// [`draft::Draft::make`] makes it. Variants marked as disabled are always refused, because fedit can't store
 /// them correctly yet.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Edit {
@@ -98,7 +100,7 @@ pub enum Edit {
   Battle(BattleEdit),
 }
 
-/// A change to one unit.
+/// A change to one unit, as a value.
 ///
 /// Slots count from 0 to 4.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -280,14 +282,19 @@ pub enum BattleEdit {
 pub type Applied = problem::Applied<Rule, Edit>;
 
 impl edit::Editable for Save {
+  type Draft<'a> = draft::Draft<'a>;
   type Edit = Edit;
   type Rule = Rule;
   type Error = Error;
 
   const READS_BACK: Rule = Rule::ReadsBack;
 
-  fn change(&mut self, edit: &Edit, _: &edit::Permit) -> Result<(), Error> {
-    self.change_unchecked(edit)
+  fn draft<'a>(&'a mut self, _: &'a edit::Permit) -> draft::Draft<'a> {
+    draft::Draft::new(self)
+  }
+
+  fn make(draft: &mut draft::Draft<'_>, edit: &Edit) -> Result<(), Error> {
+    draft.make(edit)
   }
 
   fn find_problems(&self) -> Vec<Problem> {
@@ -300,27 +307,38 @@ impl edit::Editable for Save {
 }
 
 impl Save {
-  /// Makes one edit, or changes nothing if the edit isn't safe.
+  /// Changes the save through a [`draft::Draft`], or not at all if the result
+  /// isn't safe.
+  ///
+  /// The changes are made in order, but the rules only look at the result. So
+  /// this can change a class and unequip the weapon that the new class can't
+  /// use.
   ///
   /// ```
-  /// use fedit_awakening::Edit;
   /// use fedit_awakening::Save;
-  /// use fedit_awakening::UnitEdit;
   /// use fedit_awakening::check::UnitId;
   /// use fedit_awakening::save::Error;
   ///
   /// # let bytes =
   /// #   include_bytes!("../../tests/fixtures/20200831-225628/Chapter0");
   /// let mut save = Save::from_bytes(bytes)?;
-  /// save.apply(&Edit::Gold(5000))?;
+  /// save.edit(|draft| {
+  ///   draft.set_gold(5000)?;
+  ///   draft.unit(UnitId::camp(0))?.set_level(5)
+  /// })?;
   /// assert_eq!(save.gold(), 5000);
   ///
-  /// let level = Edit::Unit(UnitId::camp(0), UnitEdit::Level(31));
-  /// assert!(save.apply(&level).is_err());
+  /// // Level 31 is too high, so the gold isn't changed either.
+  /// let refused = save.edit(|draft| {
+  ///   draft.set_gold(1)?;
+  ///   draft.unit(UnitId::camp(0))?.set_level(31)
+  /// });
+  /// assert!(refused.is_err());
+  /// assert_eq!(save.gold(), 5000);
   /// # Ok::<(), Error>(())
   /// ```
   ///
-  /// Nothing else can change a save:
+  /// Nothing else can change a save, and a draft can't be kept for later:
   ///
   /// ```compile_fail,E0624
   /// fn change(save: &mut fedit_awakening::Save) {
@@ -334,42 +352,42 @@ impl Save {
   /// }
   /// ```
   ///
-  /// # Errors
-  ///
-  /// Returns [`Error::Rejected`] with every problem and its fixes if the edit
-  /// breaks a rule, or another [`Error`] if a value is out of range.
-  pub fn apply(&mut self, edit: &Edit) -> Result<Applied, Error> {
-    self.apply_all(slice::from_ref(edit))
-  }
-
-  /// Makes several edits as one step, or changes nothing if the result isn't
-  /// safe.
-  ///
-  /// The edits are made in order, but the rules only look at the result. So this
-  /// can change a class and unequip the weapon that the new class can't use.
+  /// ```compile_fail,E0521
+  /// fn change(save: &mut fedit_awakening::Save) {
+  ///   let mut kept = None;
+  ///   let _ = save.edit(|draft| {
+  ///     kept = Some(draft);
+  ///     Ok(())
+  ///   });
+  /// }
+  /// ```
   ///
   /// # Errors
   ///
-  /// Same as [`Self::apply`].
-  pub fn apply_all(&mut self, edits: &[Edit]) -> Result<Applied, Error> {
-    edit::apply_all(self, edits)
-  }
-
-  /// Makes several edits as one step, together with the first fix offered for
-  /// each problem they cause.
-  ///
-  /// # Errors
-  ///
-  /// Same as [`Self::apply`], if a problem is left after the fixes.
-  pub fn apply_all_with_fixes(
+  /// Returns [`Error::Rejected`] with every problem and its fixes if the result
+  /// breaks a rule, or the error that `change` returned.
+  pub fn edit(
     &mut self,
-    edits: &[Edit],
+    change: impl FnOnce(&mut draft::Draft<'_>) -> Result<(), Error>,
   ) -> Result<Applied, Error> {
-    edit::apply_all_with_fixes(self, edits)
+    edit::edit(self, change)
+  }
+
+  /// Changes the save like [`Self::edit`], and also makes the first fix offered
+  /// for each problem that causes.
+  ///
+  /// # Errors
+  ///
+  /// Same as [`Self::edit`], if a problem is left after the fixes.
+  pub fn edit_with_fixes(
+    &mut self,
+    change: impl FnOnce(&mut draft::Draft<'_>) -> Result<(), Error>,
+  ) -> Result<Applied, Error> {
+    edit::edit_with_fixes(self, change)
   }
 
   /// Makes one change without checking the result.
-  fn change_unchecked(&mut self, edit: &Edit) -> Result<(), Error> {
+  pub(crate) fn change(&mut self, edit: &Edit) -> Result<(), Error> {
     match edit {
       Edit::Gold(gold) => self.set_gold(*gold),
       Edit::Renown(renown) => self.set_renown(*renown),
@@ -434,7 +452,11 @@ impl Save {
   }
 
   /// Makes one change to a unit.
-  fn change_unit(&mut self, id: UnitId, edit: UnitEdit) -> Result<(), Error> {
+  pub(crate) fn change_unit(
+    &mut self,
+    id: UnitId,
+    edit: UnitEdit,
+  ) -> Result<(), Error> {
     let unit = self.unit_mut(id)?;
     match edit {
       UnitEdit::Class(class) => unit.set_class(class)?,

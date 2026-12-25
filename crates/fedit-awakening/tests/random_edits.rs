@@ -479,7 +479,7 @@ fn run(raw: &[u8], mut random: Random) -> Outcome {
     let context = format!("step {step}: {edit:?}");
     let before = save.clone();
     outcome.tried.insert(name(&edit));
-    match save.apply(&edit) {
+    match save.edit(|draft| draft.make(&edit)) {
       Ok(applied) => {
         let blocked = applied
           .warnings

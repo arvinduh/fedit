@@ -81,6 +81,12 @@ impl<'a> Cursor<'a> {
     self.array().map(u32::from_le_bytes)
   }
 
+  /// Returns everything that hasn't been read.
+  #[must_use]
+  pub fn rest(self) -> &'a [u8] {
+    &self.bytes[self.offset..]
+  }
+
   /// Confirms that everything has been read.
   ///
   /// # Errors

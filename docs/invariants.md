@@ -5,16 +5,17 @@ models, save file serialization, unit mutation, and game state transitions.
 
 ## 0. Edits
 
-- **One way in:** `Save::apply`, `Save::apply_all` and
-  `Save::apply_all_with_fixes` are the only ways to change a `Save`. Every
-  possible change is a variant of `Edit`.
-- **All or nothing:** Edits are made on a copy, which replaces the save only if
-  no rule blocks it and it reads back exactly as it was set. A refused edit
-  changes nothing.
+- **One way in:** `Save::edit` and `Save::edit_with_fixes` are the only ways to
+  change a `Save`. They lend out a `Draft`, and its methods are the changes that
+  can be made. A draft can't outlive the edit it was lent out for.
+- **All or nothing:** A draft is a copy, which replaces the save only if no rule
+  blocks it and it reads back exactly as it was set. A refused edit changes
+  nothing.
 - **Never worse than opened:** Problems the save had when it was opened are
   warnings. An edit that adds a blocking problem is refused.
 - **Nothing silent:** An edit changes only what it names. Follow-up changes, such
-  as unequipping a weapon, are offered as fixes, and each fix is an `Edit`.
+  as unequipping a weapon, are offered as fixes. Each fix is an `Edit`, which is
+  a change as a value, so it can be shown first and made with `Draft::make`.
 
 ## 1. Character & Biological Gender Invariants
 

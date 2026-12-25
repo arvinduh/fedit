@@ -1,4 +1,4 @@
-//! The rules behind [`Save::apply`](crate::save::Save::apply).
+//! The rules behind [`Save::edit`](crate::save::Save::edit).
 //!
 //! Each function looks at a whole save on its own terms. Telling new problems
 //! from those the save was opened with is up to the caller.

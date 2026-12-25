@@ -19,21 +19,6 @@ const LAYOUT: u8 = 6;
 /// Length of one cleared chapter's record.
 const RECORD_LEN: usize = 0x10;
 
-/// Length of the data after the cleared chapters.
-const TAIL_LEN: usize = 0x14E;
-
-/// Offset of the flags that hold the mode, after the cleared chapters.
-const FLAGS: usize = 0xE5;
-
-/// Offset of the difficulty, after the cleared chapters.
-const DIFFICULTY: usize = 0xEA;
-
-/// Offset of the route, after the cleared chapters.
-const ROUTE: usize = 0xEB;
-
-/// Offset of the gold, after the cleared chapters.
-const GOLD: usize = 0xEE;
-
 /// Most gold the game lets the player hold.
 pub const MAX_GOLD: u32 = 999_999;
 
@@ -202,26 +187,37 @@ impl ClearedChapter {
 }
 
 /// Campaign progress.
+///
+/// Holds every byte of the block once: values with a known meaning under their
+/// names, and the bytes between them as they are.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Campaign {
   /// Play time in frames.
   frames: u32,
+  /// Bytes after the play time.
+  after_frames: [u8; 4],
   /// Chapter the save is at.
   chapter: chapter::ChapterId,
+  /// Bytes after the chapter.
+  after_chapter: [u8; 4],
   /// Cleared chapters, oldest first.
   cleared: Vec<ClearedChapter>,
-  /// Which version of the story is being played.
-  route: Route,
+  /// Bytes after the cleared chapters.
+  after_cleared: [u8; 0xE5],
+  /// Flags, some of which hold the mode.
+  flags: u8,
+  /// Bytes after the flags.
+  after_flags: [u8; 4],
   /// Difficulty setting.
   difficulty: Difficulty,
-  /// What happens to units that fall in battle.
-  mode: Mode,
+  /// Which version of the story is being played.
+  route: Route,
+  /// Bytes after the route.
+  after_route: [u8; 2],
   /// Gold held.
   gold: u32,
-  /// Offset in the block of the data after the cleared chapters.
-  tail_offset: usize,
-  /// Data after the cleared chapters, with the values above in it.
-  tail: [u8; TAIL_LEN],
+  /// Bytes after the gold.
+  after_gold: [u8; 0x5C],
 }
 
 impl Campaign {
@@ -233,55 +229,68 @@ impl Campaign {
     let damaged = |source| error::Error::Block { tag, source };
     let mut cursor = index.open(TAG, LAYOUT)?;
     let frames = cursor.u32().map_err(damaged)?;
-    cursor.take(4).map_err(damaged)?;
+    let after_frames = cursor.array().map_err(damaged)?;
     let chapter = chapter::ChapterId(cursor.u8().map_err(damaged)?);
-    cursor.take(4).map_err(damaged)?;
+    let after_chapter = cursor.array().map_err(damaged)?;
     let count = cursor.u8().map_err(damaged)?;
     let cleared = (0..count)
       .map(|_| cursor.array().map(|bytes| ClearedChapter { bytes }))
       .collect::<Result<_, _>>()
       .map_err(damaged)?;
-    let tail_offset = cursor.offset();
-    let tail: [u8; TAIL_LEN] = cursor.array().map_err(damaged)?;
-    cursor.finish().map_err(damaged)?;
-    let gold = std::array::from_fn(|byte| tail[GOLD + byte]);
-    Ok(Self {
+    let campaign = Self {
       frames,
+      after_frames,
       chapter,
+      after_chapter,
       cleared,
-      route: Route::parse(tail[ROUTE])?,
-      difficulty: Difficulty::parse(tail[DIFFICULTY])?,
-      mode: Mode::from_flags(tail[FLAGS]),
-      gold: u32::from_le_bytes(gold),
-      tail_offset,
-      tail,
-    })
+      after_cleared: cursor.array().map_err(damaged)?,
+      flags: cursor.u8().map_err(damaged)?,
+      after_flags: cursor.array().map_err(damaged)?,
+      difficulty: Difficulty::parse(cursor.u8().map_err(damaged)?)?,
+      route: Route::parse(cursor.u8().map_err(damaged)?)?,
+      after_route: cursor.array().map_err(damaged)?,
+      gold: cursor.u32().map_err(damaged)?,
+      after_gold: cursor.array().map_err(damaged)?,
+    };
+    cursor.finish().map_err(damaged)?;
+    Ok(campaign)
   }
 
-  /// Writes the values that can be changed back to the campaign block.
-  pub(crate) fn store(
-    &self,
-    index: &mut fedit_save::BlockIndex,
-  ) -> Result<(), fedit_save::Error> {
-    index.write(TAG, self.tail_offset, &self.tail)
+  /// Writes the campaign block.
+  pub(crate) fn write(&self) -> Vec<u8> {
+    let mut bytes = TAG.with_layout(LAYOUT);
+    bytes.extend(self.frames.to_le_bytes());
+    bytes.extend(self.after_frames);
+    bytes.push(self.chapter.0);
+    bytes.extend(self.after_chapter);
+    // No chapter can be added, so the count still fits in the byte it came
+    // from.
+    let [cleared, ..] = self.cleared.len().to_le_bytes();
+    bytes.push(cleared);
+    bytes.extend(self.cleared.iter().flat_map(|chapter| chapter.bytes));
+    bytes.extend(self.after_cleared);
+    bytes.push(self.flags);
+    bytes.extend(self.after_flags);
+    bytes.extend([self.difficulty.number(), self.route.number()]);
+    bytes.extend(self.after_route);
+    bytes.extend(self.gold.to_le_bytes());
+    bytes.extend(self.after_gold);
+    bytes
   }
 
   /// Sets the gold held.
-  pub(crate) fn set_gold(&mut self, gold: u32) {
+  pub(crate) const fn set_gold(&mut self, gold: u32) {
     self.gold = gold;
-    self.tail[GOLD..GOLD + 4].copy_from_slice(&gold.to_le_bytes());
   }
 
   /// Sets the difficulty.
   pub(crate) const fn set_difficulty(&mut self, difficulty: Difficulty) {
     self.difficulty = difficulty;
-    self.tail[DIFFICULTY] = difficulty.number();
   }
 
   /// Sets what happens to units that fall in battle.
   pub(crate) const fn set_mode(&mut self, mode: Mode) {
-    self.mode = mode;
-    self.tail[FLAGS] = self.tail[FLAGS] & !Mode::FLAGS | mode.flags();
+    self.flags = self.flags & !Mode::FLAGS | mode.flags();
   }
 
   /// Returns the play time in frames.
@@ -324,7 +333,7 @@ impl Campaign {
   /// Returns what happens to units that fall in battle.
   #[must_use]
   pub const fn mode(&self) -> Mode {
-    self.mode
+    Mode::from_flags(self.flags)
   }
 
   /// Returns the gold held.

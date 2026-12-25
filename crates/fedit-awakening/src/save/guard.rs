@@ -1,6 +1,6 @@
 //! Edits that fedit can't store correctly yet.
 //!
-//! [`Save::apply`] compares each edited copy with the state the save was opened
+//! [`Save::edit`] compares each edited copy with the state the save was opened
 //! in, so one list here covers every kind of edit. An entry stays until the
 //! matching writer is corrected.
 

@@ -9,6 +9,7 @@ use fedit_save;
 
 use crate::army;
 use crate::campaign;
+use crate::character;
 use crate::check;
 use crate::convoy;
 use crate::error;
@@ -16,6 +17,9 @@ use crate::held;
 use crate::preview;
 use crate::roster;
 use crate::unit;
+
+/// Blocks that are read into types of this crate, and written from them.
+const WRITTEN: [fedit_save::Tag; 3] = [campaign::TAG, roster::TAG, convoy::TAG];
 
 /// An Echoes chapter save.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -28,8 +32,8 @@ pub struct ChapterSave {
   pub(crate) groups: Vec<roster::Group>,
   /// Items in storage.
   convoys: convoy::Convoys,
-  /// Every block, including those not understood yet.
-  pub(crate) index: fedit_save::BlockIndex,
+  /// The index, and every block that isn't understood yet.
+  frame: fedit_save::Frame,
   /// What was wrong with the save when it was opened.
   pub(crate) opened_with: Vec<check::Problem>,
 }
@@ -78,19 +82,30 @@ impl ChapterSave {
       campaign: campaign::Campaign::parse(&index)?,
       groups: roster::parse(&index)?,
       convoys: convoy::Convoys::parse(&index)?,
-      index,
+      frame: fedit_save::Frame::new(&index, &WRITTEN)?,
       opened_with: Vec::new(),
     })
   }
 
-  /// Returns the unpacked file that stores the save as it is now.
-  #[must_use]
-  pub fn container(&self) -> fedit_compress::Container {
-    fedit_compress::Container {
+  /// Builds the unpacked file that stores the save as it is now.
+  ///
+  /// Everything in it comes from this value, because the file that was opened
+  /// isn't kept.
+  ///
+  /// # Errors
+  ///
+  /// Fails if a block that stores its own position would have to move.
+  pub fn container(&self) -> Result<fedit_compress::Container, error::Error> {
+    let payload = self.frame.build(&[
+      (campaign::TAG, self.campaign.write()),
+      (roster::TAG, roster::write(&self.groups)),
+      (convoy::TAG, self.convoys.write()),
+    ])?;
+    Ok(fedit_compress::Container {
       kind: fedit_compress::ContainerKind::Slot,
       preview: self.preview.bytes().to_vec(),
-      payload: self.index.payload().to_vec(),
-    }
+      payload,
+    })
   }
 
   /// Returns the header the game shows on its file select screen.
@@ -118,15 +133,38 @@ impl ChapterSave {
     self.groups.iter().flat_map(roster::Group::units)
   }
 
+  /// Finds the one unit that is this character.
+  ///
+  /// # Errors
+  ///
+  /// Fails if there is none, or if there are several, such as copies from other
+  /// players.
+  pub fn find(
+    &self,
+    character: character::Character,
+  ) -> Result<roster::UnitId, error::Error> {
+    let units = self.units().enumerate();
+    let mut units =
+      units.filter(|(_, unit)| unit.character() == character.id());
+    let (first, _) =
+      units.next().ok_or(error::Error::NotInSave { character })?;
+    match units.count() {
+      0 => Ok(roster::UnitId(first)),
+      others => Err(error::Error::SeveralUnits {
+        character,
+        count: others + 1,
+      }),
+    }
+  }
+
   /// Returns the slots of an army's convoy, with `None` for an empty one.
   #[must_use]
   pub fn convoy(&self, army: army::Army) -> &[Option<held::HeldItem>] {
     self.convoys.slots(army)
   }
 
-  /// Returns every block, including those not understood yet.
-  #[must_use]
-  pub const fn index(&self) -> &fedit_save::BlockIndex {
-    &self.index
+  /// Returns the blocks that aren't understood yet, with their tags.
+  pub fn other_blocks(&self) -> impl Iterator<Item = (fedit_save::Tag, &[u8])> {
+    self.frame.blocks()
   }
 }

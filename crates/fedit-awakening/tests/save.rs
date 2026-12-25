@@ -30,7 +30,9 @@ fn set_all<T: Copy>(
   let unit = UnitId::camp(index);
   let edits: Vec<Edit> =
     values.iter().map(|&v| Edit::Unit(unit, edit(v))).collect();
-  save.apply_all_with_fixes(&edits).expect("edit unit");
+  save
+    .edit_with_fixes(|draft| draft.make_all(&edits))
+    .expect("edit unit");
 }
 
 #[test]
@@ -55,8 +57,10 @@ fn test_chapter0_save_roundtrip() {
   assert_eq!(slot.convoy().len(), 55);
   assert_eq!(slot.gold(), 11_575);
 
-  slot.apply(&Edit::Gold(999_999)).expect("set gold");
-  assert!(slot.apply(&Edit::Gold(1_000_000)).is_err());
+  slot
+    .edit(|draft| draft.set_gold(999_999))
+    .expect("set gold");
+  assert!(slot.edit(|draft| draft.set_gold(1_000_000)).is_err());
   let frederick = slot
     .find_unit_by_name("frederick")
     .expect("frederick exists");
@@ -92,7 +96,7 @@ fn test_chapter0_save_roundtrip() {
       uses: 42,
     },
   ] {
-    slot.apply(&edit).expect("make edit");
+    slot.edit(|draft| draft.make(&edit)).expect("make edit");
   }
   assert_eq!(slot.gold(), 999_999);
   assert_eq!(slot.user().gold(), 999_999);
@@ -141,7 +145,7 @@ fn test_avatar_customization_can_be_neutral() {
   assert_eq!(custom.name, "Robin");
   assert_eq!(custom.gender, awakening::roster::Gender::Female);
   custom.flaw = custom.asset;
-  assert!(slot.apply(&Edit::Avatar(custom)).is_ok());
+  assert!(slot.edit(|draft| draft.set_avatar(&custom)).is_ok());
 }
 
 #[test]
@@ -209,7 +213,7 @@ fn forge(name: &str, might: i8, hit: i8, crit: i8) -> Edit {
 fn test_forged_weapon_lifecycle() {
   let mut slot = awakening::Save::from_bytes(CHAPTER0).expect("parse slot");
   slot
-    .apply(&forge("SuperBlade", 5, 10, 5))
+    .edit(|draft| draft.make(&forge("SuperBlade", 5, 10, 5)))
     .expect("forge weapon");
   assert_eq!(slot.forges().len(), 1);
   assert_eq!(slot.forges()[0].name(), "SuperBlade");
@@ -222,7 +226,7 @@ fn test_forged_weapon_lifecycle() {
     position,
     uses: Some(40),
   });
-  slot.apply(&give).expect("give to unit");
+  slot.edit(|draft| draft.make(&give)).expect("give to unit");
   let id = slot.convoy().forged_item_id(position).expect("item id");
   let carried = slot.roster()[0].item(4).map(Item::id);
   assert_eq!(carried, Some(id));
@@ -235,17 +239,21 @@ fn test_forged_weapon_lifecycle() {
       ..Forging::default()
     },
   });
-  slot.apply(&change).expect("change weapon");
+  slot
+    .edit(|draft| draft.make(&change))
+    .expect("change weapon");
   assert_eq!(slot.forges()[0].name(), "Better");
   assert_eq!(slot.forges()[0].might(), 6);
 
   let remove = Edit::Forge(ForgeEdit::Remove { position });
   let unused = Edit::Forge(ForgeEdit::RemoveUnused);
   assert!(matches!(
-    slot.apply(&remove),
+    slot.edit(|draft| draft.make(&remove)),
     Err(awakening::save::Error::ForgeInUse { .. })
   ));
-  slot.apply(&unused).expect("nothing to remove");
+  slot
+    .edit(|draft| draft.make(&unused))
+    .expect("nothing to remove");
   assert_eq!(slot.forges().len(), 1);
 
   let everywhere = [
@@ -262,15 +270,33 @@ fn test_forged_weapon_lifecycle() {
     ),
     unused,
   ];
-  slot.apply_all(&everywhere).expect("remove the weapon");
+  slot
+    .edit(|draft| draft.make_all(&everywhere))
+    .expect("remove the weapon");
   assert!(slot.forges().is_empty());
 }
 
 #[test]
 fn test_forge_total_stat_bounds() {
   let mut slot = awakening::Save::from_bytes(CHAPTER0).expect("parse slot");
-  assert!(slot.apply(&forge("Valid", 5, 15, 10)).is_ok());
-  assert!(slot.apply(&forge("NegativeMight", -10, 0, 0)).is_err());
-  assert!(slot.apply(&forge("OverflowMight", 100, 0, 0)).is_err());
-  assert!(slot.apply(&forge("OverflowHit", 0, 60, 0)).is_err());
+  assert!(
+    slot
+      .edit(|draft| draft.make(&forge("Valid", 5, 15, 10)))
+      .is_ok()
+  );
+  assert!(
+    slot
+      .edit(|draft| draft.make(&forge("NegativeMight", -10, 0, 0)))
+      .is_err()
+  );
+  assert!(
+    slot
+      .edit(|draft| draft.make(&forge("OverflowMight", 100, 0, 0)))
+      .is_err()
+  );
+  assert!(
+    slot
+      .edit(|draft| draft.make(&forge("OverflowHit", 0, 60, 0)))
+      .is_err()
+  );
 }

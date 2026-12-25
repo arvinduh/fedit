@@ -248,7 +248,7 @@ fn reads_items_and_their_names() {
   assert_eq!(named.forge_or_uses(), 3, "forge level");
   assert!(named.is_equipped(), "equipped");
   let name = named.name_id().and_then(|id| save.weapon_name(id));
-  assert_eq!(name, Some("Poke"), "name");
+  assert_eq!(name.as_deref(), Some("Poke"), "name");
   assert!(!plain.is_equipped(), "not equipped");
   assert_eq!(plain.name_id(), None, "no name");
   assert_eq!(odd.name_id(), None, "one is not a name");
@@ -260,7 +260,7 @@ fn reads_items_and_their_names() {
   assert_eq!(stored.forge_or_uses(), 200, "stored uses");
   assert_eq!(stored.quantity(), 40, "stored quantity");
   let name = stored.name_id().and_then(|id| save.weapon_name(id));
-  assert_eq!(name, Some("Other"), "stored name");
+  assert_eq!(name.as_deref(), Some("Other"), "stored name");
 }
 
 #[test]
@@ -284,13 +284,40 @@ fn keeps_blocks_it_does_not_understand() {
   let built = full_save().container();
   let save = fedit_fates::ChapterSave::from_container(built.clone())
     .expect("valid save");
-  assert_eq!(save.index().payload(), built.payload, "every byte is kept");
-  let shop = save.index().get(fedit_save::Tag(*b"POHS"));
   assert_eq!(
-    shop.map(|block| block.bytes()),
-    Some(&b"POHS\x06"[..]),
-    "an unread block can still be looked up"
+    save.container().expect("save builds").payload,
+    built.payload,
+    "every byte is kept"
   );
+  let mut others = save.other_blocks();
+  let shop = others.find(|(tag, _)| *tag == fedit_save::Tag(*b"POHS"));
+  let (_, shop) = shop.expect("an unread block can still be looked up");
+  assert_eq!(shop, b"POHS\x06", "as it was");
+}
+
+#[test]
+fn every_byte_is_kept_whatever_it_is() {
+  let whole = full_save().container();
+  let header = whole.preview.len();
+  let mut opened = 0;
+  for at in 0..header + whole.payload.len() {
+    for flip in [0x01, 0x80, 0xFF] {
+      let mut changed = whole.clone();
+      let byte = match at.checked_sub(header) {
+        Some(at) => &mut changed.payload[at],
+        None => &mut changed.preview[at],
+      };
+      *byte ^= flip;
+      // Some values are refused, but none can be changed without a word.
+      let save = fedit_fates::ChapterSave::from_container(changed.clone());
+      if let Ok(save) = save {
+        let built = save.container().expect("save builds");
+        assert!(built == changed, "byte {at} with {flip:#04X} flipped");
+        opened += 1;
+      }
+    }
+  }
+  assert!(opened > 1000, "only {opened} of them opened");
 }
 
 #[test]

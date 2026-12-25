@@ -24,6 +24,14 @@ impl Army {
   /// Both armies, in the order the save keeps them.
   pub const ALL: [Self; 2] = [Self::Alm, Self::Celica];
 
+  /// Returns the number the save uses.
+  pub(crate) const fn number(self) -> u8 {
+    match self {
+      Self::Alm => 1,
+      Self::Celica => 2,
+    }
+  }
+
   /// Reads the number the save uses for an army.
   pub(crate) const fn from_number(number: u8) -> Option<Self> {
     match number {

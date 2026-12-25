@@ -221,21 +221,48 @@ clean vector initials badges and category glyphs.
 
 - `crates/fedit-compress`: Zero-I/O Nintendo 0x28 Huffman codec, PMOC container,
   CRC-32.
-- `crates/fedit-save`: Block index shared by the 3DS games, game detection,
-  bounds-checked byte reading, and the steps every edit goes through: make it
-  on a copy, check the copy, then replace the save.
+- `crates/fedit-save`: Block index shared by the 3DS games, rebuilding a save from
+  its blocks, game detection, bounds-checked byte reading, and the steps every
+  edit goes through: make it on a copy, check the copy, then replace the save.
 - `crates/fedit-core`: Shared types, asset resolution, and save directory
   abstractions.
 - `crates/fedit-awakening`: FE13 domain models (`SaveSlot`, `GlobalSave`,
   `Preview`, `Unit`, `Convoy`, `Paralogue`, `AvatarCustomization`).
 - `crates/fedit-fates`: FE14 chapter saves (`ChapterSave`, `Campaign`, `Unit`,
   `ConvoyItem`), with enums for `Character`, `Class`, `Item`, `Skill` and
-  `Chapter`, and the edits that are safe so far (`Edit`, `UnitEdit`).
+  `Chapter`, and the edits that are safe so far (`Draft`).
 - `crates/fedit-echoes`: FE15 chapter saves (`ChapterSave`, `Campaign`, units,
   both convoys) with enums for named values, and the edits that are safe so far
-  (`Edit`, `UnitEdit`).
+  (`Draft`).
 - `crates/fedit-cli`: Subcommand CLI host and atomic file persistence.
 - `crates/fedit-gui`: Desktop graphical interface built on Tauri v2 and Svelte 5
   with Material 3 Expressive motion and typography.
 - `docs/invariants.md`: System-wide invariants, data constraints, and domain
   rules.
+
+### Use the Crates
+
+Each game's crate opens a save, changes it and packs it again. All changes happen
+inside `edit`, which lends out a draft of the save:
+
+```rust
+use fedit_fates::ChapterSave;
+use fedit_fates::Character;
+
+let mut save = ChapterSave::from_file(&std::fs::read("Chapter0")?)?;
+let leo = save.find(Character::Leo)?;
+save.edit(|draft| {
+  draft.set_gold(5000);
+  let mut leo = draft.unit(leo)?;
+  leo.set_level(20);
+  leo.set_exp(0);
+  Ok(())
+})?;
+std::fs::write("Chapter0-edited", save.to_file()?)?;
+```
+
+The rules run when the block ends. If one of them blocks the result, the save
+stays as it was, and the error lists every problem with its suggested fixes.
+`edit_with_fixes` makes those fixes too. A fix is an `Edit`, a change as a value,
+so a program can show it to the player first and make it with `Draft::make`.
+_Awakening_ saves work the same way through `fedit_awakening::Save`.
