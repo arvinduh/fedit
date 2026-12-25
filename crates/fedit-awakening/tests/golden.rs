@@ -295,13 +295,13 @@ fn assert_save_matches_golden(save: &awakening::Save, expected: &GoldenSave) {
   }
 
   assert_eq!(
-    save.convoy.len(),
+    save.convoy().len(),
     expected.convoy_active_items.len(),
     "convoy active items count mismatch"
   );
   for exp_convoy in &expected.convoy_active_items {
     let actual = save
-      .convoy
+      .convoy()
       .find_by_id(u16::try_from(exp_convoy.slot).expect("valid id"))
       .unwrap_or_else(|| {
         panic!("convoy slot {} expected to exist", exp_convoy.slot)
@@ -463,7 +463,7 @@ fn test_classes_match_golden_catalog() {
 fn test_chapter0_convoy_snapshot() {
   let save =
     awakening::Save::from_bytes(CHAPTER0_RAW).expect("parse Chapter0 save");
-  assert_eq!(save.convoy.len(), 55);
+  assert_eq!(save.convoy().len(), 55);
 
   let expected_items: &[(u16, ItemType, u16)] = &[
     (1, ItemType::BronzeSword, 48),
@@ -477,7 +477,7 @@ fn test_chapter0_convoy_snapshot() {
 
   for (expected_id, expected_type, expected_uses) in expected_items {
     let convoy_entry =
-      save.convoy.find_by_id(*expected_id).expect("item exists");
+      save.convoy().find_by_id(*expected_id).expect("item exists");
     assert_eq!(convoy_entry.item_type(), *expected_type);
     assert_eq!(convoy_entry.durability(), *expected_uses);
   }
@@ -487,7 +487,7 @@ fn test_chapter0_convoy_snapshot() {
 fn test_chapter0_roster_snapshot() {
   let save =
     awakening::Save::from_bytes(CHAPTER0_RAW).expect("parse Chapter0 save");
-  assert_eq!(save.roster.len(), 25);
+  assert_eq!(save.roster().len(), 25);
 
   let expected_roster: &[(Character, Class, u8, u8, u8)] = &[
     (Character::Chrom, Class::GreatLord, 60, 38, 34),
@@ -520,7 +520,7 @@ fn test_chapter0_roster_snapshot() {
   for (i, (expected_char, expected_class, hp, str_, def)) in
     expected_roster.iter().enumerate()
   {
-    let unit = &save.roster[i];
+    let unit = &save.roster()[i];
     assert_eq!(
       unit.character(),
       *expected_char,

@@ -40,7 +40,7 @@ impl Save {
   ///
   /// - Returns [`Error::NotABookmarkSave`] if invoked on a standard chapter save.
   /// - Returns [`Error::Group`] if coordinates are out of bounds or tile is occupied.
-  pub fn bookmark_deploy_unit(
+  pub(crate) fn bookmark_deploy_unit(
     &mut self,
     roster_idx: usize,
     coordinates: [u8; 2],
@@ -61,7 +61,7 @@ impl Save {
   ///
   /// - Returns [`Error::NotABookmarkSave`] if invoked on a standard chapter save.
   /// - Returns [`Error::Group`] if attempting to undeploy mandatory force-deploys (Chrom, Robin).
-  pub fn bookmark_undeploy_unit(
+  pub(crate) fn bookmark_undeploy_unit(
     &mut self,
     blue_idx: usize,
   ) -> Result<(), Error> {
@@ -78,7 +78,7 @@ impl Save {
   ///
   /// - Returns [`Error::NotABookmarkSave`] if invoked on a standard chapter save.
   /// - Returns [`Error::Group`] if coordinates are out of bounds or tile is occupied.
-  pub fn bookmark_move_unit(
+  pub(crate) fn bookmark_move_unit(
     &mut self,
     blue_idx: usize,
     coordinates: [u8; 2],
@@ -99,7 +99,7 @@ impl Save {
   ///
   /// - Returns [`Error::NotABookmarkSave`] if invoked on a standard chapter save.
   /// - Returns [`Error::Group`] if coordinates are out of bounds or tile is occupied.
-  pub fn bookmark_spawn_enemy(
+  pub(crate) fn bookmark_spawn_enemy(
     &mut self,
     character: roster::Character,
     class: roster::Class,
@@ -123,7 +123,10 @@ impl Save {
   /// - Returns [`Error::NotABookmarkSave`] if invoked on a standard chapter save.
   /// - Returns [`Error::Group`] if index is out of bounds, target is a chapter boss,
   ///   or target is a recruitable unit (preventing uncompletable chapter softlocks).
-  pub fn bookmark_remove_enemy(&mut self, index: usize) -> Result<(), Error> {
+  pub(crate) fn bookmark_remove_enemy(
+    &mut self,
+    index: usize,
+  ) -> Result<(), Error> {
     if !self.is_bookmark() {
       return Err(Error::NotABookmarkSave);
     }
@@ -137,7 +140,7 @@ impl Save {
   ///
   /// - Returns [`Error::NotABookmarkSave`] if invoked on a standard chapter save.
   /// - Returns [`Error::Group`] if coordinates are out of bounds or tile is occupied.
-  pub fn bookmark_spawn_ally(
+  pub(crate) fn bookmark_spawn_ally(
     &mut self,
     character: roster::Character,
     class: roster::Class,
@@ -160,7 +163,10 @@ impl Save {
   ///
   /// - Returns [`Error::NotABookmarkSave`] if invoked on a standard chapter save.
   /// - Returns [`Error::Group`] if target is a story-protected friendly NPC.
-  pub fn bookmark_remove_ally(&mut self, index: usize) -> Result<(), Error> {
+  pub(crate) fn bookmark_remove_ally(
+    &mut self,
+    index: usize,
+  ) -> Result<(), Error> {
     if !self.is_bookmark() {
       return Err(Error::NotABookmarkSave);
     }
@@ -174,7 +180,10 @@ impl Save {
   ///
   /// - Returns [`Error::NotABookmarkSave`] if invoked on a standard chapter save.
   /// - Returns [`Error::Group`] if attempting to kill a story anchor unit.
-  pub fn bookmark_kill_unit(&mut self, blue_idx: usize) -> Result<(), Error> {
+  pub(crate) fn bookmark_kill_unit(
+    &mut self,
+    blue_idx: usize,
+  ) -> Result<(), Error> {
     if !self.is_bookmark() {
       return Err(Error::NotABookmarkSave);
     }

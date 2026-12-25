@@ -5,35 +5,18 @@
 //! and pruning of unreferenced IFER entries.
 
 use crate::save::Error;
+use crate::save::Forging;
 use crate::save::Save;
 use crate::save::convoy;
 use crate::save::roster;
 
 impl Save {
-  /// Creates a custom forged weapon in the IFER refinement table.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if the base item is not forgeable, stat totals are out of bounds
-  /// (might $0..=99$, hit $0..=150$, crit $0..=100$), name exceeds character limits,
-  /// or table is full.
-  pub fn create_forged_weapon(
-    &mut self,
-    base: convoy::ItemType,
-    name: impl Into<String>,
-    might: i8,
-    hit: i8,
-    crit: i8,
-  ) -> Result<usize, Error> {
-    Ok(self.forges.create_weapon(base, name, might, hit, crit)?)
-  }
-
   /// Adds a custom forged weapon directly to convoy storage.
   ///
   /// # Errors
   ///
   /// Returns an error if the forged weapon position does not exist or durability overflows.
-  pub fn add_forged_weapon_to_convoy(
+  fn add_forged_weapon_to_convoy(
     &mut self,
     position: usize,
     uses: u16,
@@ -53,16 +36,13 @@ impl Save {
   ///
   /// Returns an error if base item is not forgeable, stat deltas or durability
   /// are out of bounds, or tables are full.
-  pub fn forge_and_store(
+  pub(crate) fn forge_and_store(
     &mut self,
     base: convoy::ItemType,
-    name: impl Into<String>,
-    might: i8,
-    hit: i8,
-    crit: i8,
+    forging: &Forging,
     uses: Option<u16>,
   ) -> Result<usize, Error> {
-    let position = self.create_forged_weapon(base, name, might, hit, crit)?;
+    let position = self.forges.create_weapon(base, forging)?;
     let durability =
       uses.unwrap_or_else(|| u16::from(base.max_durability().unwrap_or(1)));
     self.add_forged_weapon_to_convoy(position, durability)?;
@@ -75,7 +55,7 @@ impl Save {
   ///
   /// Returns an error if the forge position does not exist, unit does not exist,
   /// or inventory slot is invalid.
-  pub fn give_forged_weapon_to_unit(
+  pub(crate) fn give_forged_weapon_to_unit(
     &mut self,
     unit_index: usize,
     inv_slot: usize,
@@ -112,14 +92,11 @@ impl Save {
   ///
   /// Returns an error if the unit index or inventory slot is invalid, item is empty,
   /// or item is not forgeable.
-  pub fn forge_unit_weapon(
+  pub(crate) fn forge_unit_weapon(
     &mut self,
     unit_idx: usize,
     inv_slot: usize,
-    name: impl Into<String>,
-    might_delta: i8,
-    hit_delta: i8,
-    crit_delta: i8,
+    forging: &Forging,
   ) -> Result<usize, Error> {
     let unit = self
       .roster
@@ -131,13 +108,7 @@ impl Save {
       .ok_or(roster::unit::Error::EmptySlot { slot: inv_slot })?;
     let base = item.item_type();
     let durability = item.durability();
-    let forge_pos = self.create_forged_weapon(
-      base,
-      name,
-      might_delta,
-      hit_delta,
-      crit_delta,
-    )?;
+    let forge_pos = self.forges.create_weapon(base, forging)?;
     self.give_forged_weapon_to_unit(
       unit_idx,
       inv_slot,
@@ -152,35 +123,20 @@ impl Save {
   /// # Errors
   ///
   /// Returns an error if the convoy item ID is invalid or item is unforgeable.
-  pub fn forge_convoy_item(
+  pub(crate) fn forge_convoy_item(
     &mut self,
-    convoy_item_id: usize,
-    name: impl Into<String>,
-    might_delta: i8,
-    hit_delta: i8,
-    crit_delta: i8,
+    base: convoy::ItemType,
+    forging: &Forging,
   ) -> Result<usize, Error> {
-    let item_u16 = u16::try_from(convoy_item_id).map_err(|_| {
-      convoy::Error::SlotOutOfBounds {
-        slot: convoy_item_id,
-        max: self.convoy.total_count(),
-      }
-    })?;
-    let item = self.convoy.find_by_id(item_u16).copied().ok_or(
+    let convoy_item_id = usize::from(base.raw_id());
+    let item = self.convoy.find_by_id(base.raw_id()).copied().ok_or(
       convoy::Error::SlotOutOfBounds {
         slot: convoy_item_id,
         max: self.convoy.total_count(),
       },
     )?;
-    let base = item.item_type();
     let durability = item.durability();
-    let forge_pos = self.create_forged_weapon(
-      base,
-      name,
-      might_delta,
-      hit_delta,
-      crit_delta,
-    )?;
+    let forge_pos = self.forges.create_weapon(base, forging)?;
     self.convoy.set_durability(convoy_item_id, 0)?;
     self.add_forged_weapon_to_convoy(forge_pos, durability)?;
     Ok(forge_pos)
@@ -193,7 +149,10 @@ impl Save {
   /// - Returns [`Error::ForgeInUse`] if the forged weapon is currently held in any
   ///   unit's inventory (across roster or active map groups) or in convoy storage.
   /// - Returns [`Error::ForgeNotFound`] if no forge exists at `position`.
-  pub fn remove_forged_weapon(&mut self, position: usize) -> Result<(), Error> {
+  pub(crate) fn remove_forged_weapon(
+    &mut self,
+    position: usize,
+  ) -> Result<(), Error> {
     if self.forges.get(position).is_none() {
       return Err(convoy::forge::Error::ForgeNotFound { position }.into());
     }
@@ -212,7 +171,7 @@ impl Save {
   /// position IDs of remaining weapons.
   ///
   /// Returns the count of pruned forged weapons.
-  pub fn prune_unused_forges(&mut self) -> usize {
+  pub(crate) fn prune_unused_forges(&mut self) -> usize {
     let unreferenced: Vec<usize> = self
       .forges
       .iter()

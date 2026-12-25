@@ -14,28 +14,20 @@ use crate::backup;
 use crate::error;
 use crate::manifest;
 
-/// Writes a checked save to `target`, replacing any file there.
+/// Writes a save to `target`, replacing any file there.
 ///
 /// Returns the backup of the replaced file, or `None` if there was no file.
 ///
-/// A save that hasn't been checked can't be written:
-///
-/// ```compile_fail,E0308
-/// fn write(draft: &fedit_core::awakening::Save, target: &std::path::Path) {
-///   let _ = fedit_core::write_save(draft, target);
-/// }
-/// ```
-///
 /// # Errors
 ///
-/// Returns [`error::Error`] if the backup or write fails, or if the written
-/// file doesn't read back as the same valid save.
+/// Returns [`error::Error`] if packing, the backup or the write fails, or if
+/// the written file doesn't read back.
 pub fn write_save(
-  save: &awakening::CheckedSave,
+  save: &awakening::Save,
   target: &path::Path,
 ) -> Result<Option<manifest::Snapshot>, error::Error> {
-  replace(target, save.as_bytes(), |written| {
-    awakening::Save::from_bytes(written)?.check()?;
+  replace(target, &save.to_bytes()?, |written| {
+    awakening::Save::from_bytes(written)?;
     Ok(())
   })
 }

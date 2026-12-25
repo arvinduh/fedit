@@ -6,13 +6,16 @@ use std::fmt;
 use std::time;
 
 /// In-game elapsed play time duration.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct PlayTime {
   /// Backing duration.
   duration: time::Duration,
 }
 
 impl PlayTime {
+  /// Longest play time a save can be given: 999:59:59.
+  pub const MAX: Self = Self::from_secs(1000 * 3600 - 1);
+
   /// Creates a new `PlayTime` from total seconds elapsed.
   #[must_use]
   pub const fn from_secs(secs: u64) -> Self {

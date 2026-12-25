@@ -39,7 +39,7 @@ impl RosterArgs {
     let slot = awakening::Save::from_bytes(&fs::read(&self.file)?)?;
     if self.json {
       let rows: Vec<serde_json::Value> = slot
-        .roster
+        .roster()
         .iter()
         .enumerate()
         .map(|(i, u)| {
@@ -67,7 +67,7 @@ impl RosterArgs {
     println!(
       "------------------------------------------------------------------"
     );
-    for (i, u) in slot.roster.iter().enumerate() {
+    for (i, u) in slot.roster().iter().enumerate() {
       let name = u.name();
       let class_name = u.class().name();
       println!(

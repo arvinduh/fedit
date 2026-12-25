@@ -8,7 +8,7 @@ use crate::save::header::config;
 use crate::save::roster::unit;
 
 /// Encapsulated unit collections across all six TINU group partitions.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct UnitGroups {
   /// Group 0: Deployed player combatants on battle maps.
   pub(crate) blue: Vec<unit::Unit>,
@@ -87,18 +87,6 @@ impl UnitGroups {
       Group::Camp => &self.main,
       Group::Dead => &self.dead,
       Group::Other => &self.other,
-    }
-  }
-
-  /// Returns the units of one group for editing.
-  pub(crate) fn group_mut(&mut self, group: Group) -> &mut [unit::Unit] {
-    match group {
-      Group::Deployed => &mut self.blue,
-      Group::Enemy => &mut self.red,
-      Group::Ally => &mut self.green,
-      Group::Camp => &mut self.main,
-      Group::Dead => &mut self.dead,
-      Group::Other => &mut self.other,
     }
   }
 
@@ -332,7 +320,7 @@ impl UnitGroups {
   /// - Returns [`Error::IndexOutOfBounds`] if `roster_idx >= self.main.len()`.
   /// - Returns [`Error::CoordinatesOutOfBounds`] if coordinates exceed 32.
   /// - Returns [`Error::TileCollision`] if the target tile is occupied.
-  pub fn deploy_unit(
+  pub(crate) fn deploy_unit(
     &mut self,
     roster_idx: usize,
     coordinates: [u8; 2],
@@ -373,7 +361,7 @@ impl UnitGroups {
   ///
   /// - Returns [`Error::IndexOutOfBounds`] if `blue_idx >= self.blue.len()`.
   /// - Returns [`Error::ForceDeployUnitCannotBeUndeployed`] if character is Chrom or Robin.
-  pub fn undeploy_unit(&mut self, blue_idx: usize) -> Result<(), Error> {
+  pub(crate) fn undeploy_unit(&mut self, blue_idx: usize) -> Result<(), Error> {
     if blue_idx >= self.blue.len() {
       return Err(Error::IndexOutOfBounds {
         index: blue_idx,
@@ -397,7 +385,7 @@ impl UnitGroups {
   /// - Returns [`Error::IndexOutOfBounds`] if `blue_idx >= self.blue.len()`.
   /// - Returns [`Error::CoordinatesOutOfBounds`] if coordinates exceed 32.
   /// - Returns [`Error::TileCollision`] if the target tile is occupied.
-  pub fn move_deployed_unit(
+  pub(crate) fn move_deployed_unit(
     &mut self,
     blue_idx: usize,
     coordinates: [u8; 2],
@@ -433,7 +421,7 @@ impl UnitGroups {
   ///
   /// - Returns [`Error::CoordinatesOutOfBounds`] if coordinates exceed 32.
   /// - Returns [`Error::TileCollision`] if the target tile is occupied.
-  pub fn add_enemy(
+  pub(crate) fn add_enemy(
     &mut self,
     character: unit::Character,
     class: unit::Class,
@@ -470,7 +458,7 @@ impl UnitGroups {
   /// - Returns [`Error::IndexOutOfBounds`] if `index >= self.red.len()`.
   /// - Returns [`Error::CannotRemoveChapterBoss`] if character is a chapter boss.
   /// - Returns [`Error::CannotRemoveRecruitmentTarget`] if character is a recruitable enemy.
-  pub fn remove_enemy(&mut self, index: usize) -> Result<(), Error> {
+  pub(crate) fn remove_enemy(&mut self, index: usize) -> Result<(), Error> {
     if index >= self.red.len() {
       return Err(Error::IndexOutOfBounds {
         index,
@@ -494,7 +482,7 @@ impl UnitGroups {
   ///
   /// - Returns [`Error::CoordinatesOutOfBounds`] if coordinates exceed 32.
   /// - Returns [`Error::TileCollision`] if the target tile is occupied.
-  pub fn add_ally(
+  pub(crate) fn add_ally(
     &mut self,
     character: unit::Character,
     class: unit::Class,
@@ -530,7 +518,7 @@ impl UnitGroups {
   ///
   /// - Returns [`Error::IndexOutOfBounds`] if `index >= self.green.len()`.
   /// - Returns [`Error::CannotRemoveProtectedStoryUnit`] if character is a protected NPC.
-  pub fn remove_ally(&mut self, index: usize) -> Result<(), Error> {
+  pub(crate) fn remove_ally(&mut self, index: usize) -> Result<(), Error> {
     if index >= self.green.len() {
       return Err(Error::IndexOutOfBounds {
         index,
@@ -551,7 +539,7 @@ impl UnitGroups {
   ///
   /// - Returns [`Error::IndexOutOfBounds`] if `blue_idx >= self.blue.len()`.
   /// - Returns [`Error::CannotKillStoryAnchor`] if character is a story anchor.
-  pub fn kill_deployed_unit(
+  pub(crate) fn kill_deployed_unit(
     &mut self,
     blue_idx: usize,
     is_casual: bool,

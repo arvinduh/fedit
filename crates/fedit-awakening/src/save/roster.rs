@@ -73,7 +73,7 @@ pub enum Error {
 }
 
 /// Encapsulated army roster of story and recruited units.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Roster {
   /// Partitioned unit groups.
   groups: UnitGroups,
@@ -117,7 +117,7 @@ impl Roster {
   /// - Returns [`Error::RosterCapacityExceeded`] if `self.len() >= MAX_ROSTER_CAPACITY`.
   /// - Returns [`Error::DuplicateCharacter`] if a unit with the same character already exists.
   /// - Returns [`unit::Error::ClassGenderMismatch`] if the class is ineligible for the character's gender.
-  pub fn add_unit(
+  pub(crate) fn add_unit(
     &mut self,
     character: Character,
     class: Class,
@@ -149,7 +149,7 @@ impl Roster {
   ///
   /// - Returns [`Error::CannotRemoveStoryAnchor`] if the unit is a story anchor.
   /// - Returns [`unit::Error::SlotOutOfBounds`] if `index >= self.len()`.
-  pub fn remove_unit(&mut self, index: usize) -> Result<Unit, Error> {
+  pub(crate) fn remove_unit(&mut self, index: usize) -> Result<Unit, Error> {
     if index >= self.groups.main.len() {
       return Err(Error::Unit(unit::Error::SlotOutOfBounds { slot: index }));
     }
@@ -180,7 +180,7 @@ impl Roster {
   }
 
   /// Returns a mutable reference to the unit at the specified index.
-  pub fn get_mut(&mut self, index: usize) -> Option<&mut Unit> {
+  pub(crate) fn get_mut(&mut self, index: usize) -> Option<&mut Unit> {
     self.groups.main.get_mut(index)
   }
 
@@ -190,7 +190,7 @@ impl Roster {
   }
 
   /// Returns an iterator over mutable unit references in the main camp roster.
-  pub fn iter_mut(&mut self) -> slice::IterMut<'_, Unit> {
+  pub(crate) fn units_mut(&mut self) -> slice::IterMut<'_, Unit> {
     self.groups.main.iter_mut()
   }
 
@@ -204,28 +204,6 @@ impl Roster {
       .find(|u| u.name().eq_ignore_ascii_case(name))
   }
 
-  /// Finds a mutable unit in the roster by character name (case-insensitive).
-  pub fn find_by_name_mut(&mut self, name: &str) -> Option<&mut Unit> {
-    self
-      .groups
-      .main
-      .iter_mut()
-      .find(|u| u.name().eq_ignore_ascii_case(name))
-  }
-
-  /// Revives a dead or retreated unit at the given index to active status.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`unit::Error::SlotOutOfBounds`] if `index >= self.len()`.
-  pub fn revive_unit(&mut self, index: usize) -> Result<(), Error> {
-    let Some(unit) = self.groups.main.get_mut(index) else {
-      return Err(Error::Unit(unit::Error::SlotOutOfBounds { slot: index }));
-    };
-    unit.revive();
-    Ok(())
-  }
-
   /// Sets the operational deployment status of the unit at the given index.
   ///
   /// # Errors
@@ -233,7 +211,7 @@ impl Roster {
   /// - Returns [`unit::Error::SlotOutOfBounds`] if `index >= self.len()`.
   /// - Returns [`Error::CannotRemoveStoryAnchor`] if attempting to set any story
   ///   anchor character (Chrom, Robin, Lucina) to [`UnitStatus::Dead`].
-  pub fn set_unit_status(
+  pub(crate) fn set_unit_status(
     &mut self,
     index: usize,
     status: UnitStatus,
@@ -259,27 +237,12 @@ impl ops::Index<usize> for Roster {
   }
 }
 
-impl ops::IndexMut<usize> for Roster {
-  fn index_mut(&mut self, index: usize) -> &mut Self::Output {
-    &mut self.groups.main[index]
-  }
-}
-
 impl<'a> IntoIterator for &'a Roster {
   type Item = &'a Unit;
   type IntoIter = slice::Iter<'a, Unit>;
 
   fn into_iter(self) -> Self::IntoIter {
     self.groups.main.iter()
-  }
-}
-
-impl<'a> IntoIterator for &'a mut Roster {
-  type Item = &'a mut Unit;
-  type IntoIter = slice::IterMut<'a, Unit>;
-
-  fn into_iter(self) -> Self::IntoIter {
-    self.groups.main.iter_mut()
   }
 }
 
@@ -318,7 +281,7 @@ mod tests {
     assert!(roster.set_unit_status(1, UnitStatus::Dead).is_ok());
 
     // Reviving Donnel
-    assert!(roster.revive_unit(1).is_ok());
+    assert!(roster.set_unit_status(1, UnitStatus::Active).is_ok());
     assert_eq!(roster[1].status(), UnitStatus::Active);
 
     // Out of bounds index

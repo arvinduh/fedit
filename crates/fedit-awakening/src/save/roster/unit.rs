@@ -42,29 +42,11 @@ pub enum Error {
     /// Provided exp.
     exp: u8,
   },
-  /// Growth index or value was out of bounds.
-  #[error("growth index {index} value {value} is out of bounds")]
-  GrowthOutOfBounds {
-    /// Stat index.
-    index: usize,
-    /// Provided value.
-    value: u8,
-  },
-  /// Weapon rank index or value was out of bounds.
-  #[error("weapon rank index {index} value {value} is out of bounds")]
-  WeaponRankOutOfBounds {
-    /// Rank index.
-    index: usize,
-    /// Provided value.
-    value: u8,
-  },
-  /// Character is incompatible with the specified class.
-  #[error("character '{character}' is incompatible with class '{class}'")]
-  ClassIncompatible {
-    /// Target character.
-    character: Character,
-    /// Target class.
-    class: Class,
+  /// Units have no rank for the kind of item.
+  #[error("there is no weapon rank for '{kind:?}'")]
+  NoWeaponRank {
+    /// Provided kind.
+    kind: item::ItemKind,
   },
   /// Class does not match the character's biological gender.
   #[error("class '{class}' does not match gender '{gender}'")]
@@ -115,16 +97,6 @@ pub enum Error {
   /// Combat stat error.
   #[error(transparent)]
   Stat(#[from] stat::Error),
-  /// Movement was out of bounds [min..=max].
-  #[error("movement {value} is out of bounds [{min}..={max}]")]
-  MovementOutOfBounds {
-    /// Provided movement value.
-    value: u8,
-    /// Minimum allowed.
-    min: u8,
-    /// Maximum allowed.
-    max: u8,
-  },
   /// Boots movement bonus exceeded the safe maximum.
   #[error("boots bonus {value} exceeds safe maximum {max}")]
   BootsBonusOutOfBounds {
@@ -132,14 +104,6 @@ pub enum Error {
     value: u8,
     /// Maximum allowed.
     max: u8,
-  },
-  /// Coordinates were out of bounds [0..=32].
-  #[error("coordinates [{x}, {y}] out of bounds [0..=32]")]
-  CoordinatesOutOfBounds {
-    /// Provided X coordinate.
-    x: u8,
-    /// Provided Y coordinate.
-    y: u8,
   },
   /// Unit byte slice length was invalid.
   #[error("invalid unit byte length: expected {expected}, got {actual}")]
@@ -383,16 +347,12 @@ impl Unit {
       UnitStatus::Active
     };
 
-    let battle_state = if coords1 != [0, 0] || coords2 != [0, 0] {
-      Some(BattleState::new(
-        current_hp,
-        boots_movement,
-        coords1,
-        coords2,
-      ))
-    } else {
-      None
-    };
+    let battle_state = Some(BattleState::new(
+      current_hp,
+      boots_movement,
+      coords1,
+      coords2,
+    ));
 
     Ok(Self {
       character: char_id,
@@ -523,25 +483,6 @@ impl Unit {
     self.class.raw_id(self.gender)
   }
 
-  /// Updates the unit's canonical character identity with strict validation.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`Error::ClassIncompatible`] if the current class is ineligible
-  /// for the new character's biological gender. Never silently auto-reclasses!
-  pub fn set_character(&mut self, character: Character) -> Result<(), Error> {
-    let gender = character.gender();
-    if !self.class.is_eligible(gender) {
-      return Err(Error::ClassIncompatible {
-        character,
-        class: self.class,
-      });
-    }
-    self.character = character;
-    self.gender = gender;
-    Ok(())
-  }
-
   /// Returns the canonical character display name.
   #[must_use]
   pub fn name(&self) -> &'static str {
@@ -572,7 +513,7 @@ impl Unit {
   ///
   /// Returns [`Error::ClassGenderMismatch`] if the current class is incompatible
   /// with the requested gender.
-  pub fn set_gender(&mut self, gender: Gender) -> Result<(), Error> {
+  pub(crate) fn set_gender(&mut self, gender: Gender) -> Result<(), Error> {
     if !self.class.is_eligible(gender) {
       return Err(Error::ClassGenderMismatch {
         class: self.class,
@@ -639,6 +580,47 @@ impl Unit {
     }
   }
 
+  /// Returns the combat stat corresponding to `kind` for editing.
+  const fn stat_mut(&mut self, kind: StatKind) -> &mut Stat {
+    match kind {
+      StatKind::Hp => &mut self.hp,
+      StatKind::Strength => &mut self.strength,
+      StatKind::Magic => &mut self.magic,
+      StatKind::Skill => &mut self.skill,
+      StatKind::Speed => &mut self.speed,
+      StatKind::Luck => &mut self.luck,
+      StatKind::Defense => &mut self.defense,
+      StatKind::Resist => &mut self.resistance,
+    }
+  }
+
+  /// Sets the total of a stat by changing the points gained from leveling.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Error::Stat`] if `total` is below the class's and character's
+  /// share, or above 99.
+  pub(crate) fn set_stat(
+    &mut self,
+    kind: StatKind,
+    total: u8,
+  ) -> Result<(), Error> {
+    Ok(self.stat_mut(kind).set_total(total)?)
+  }
+
+  /// Sets the points of a stat that were gained from leveling.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Error::Stat`] if the total would be above 99.
+  pub(crate) fn set_growth(
+    &mut self,
+    kind: StatKind,
+    growth: u8,
+  ) -> Result<(), Error> {
+    Ok(self.stat_mut(kind).set_growth(growth)?)
+  }
+
   /// Returns the level-up stat growth bonuses.
   #[must_use]
   pub fn growths(&self) -> [u8; 8] {
@@ -669,32 +651,6 @@ impl Unit {
     self.boots_movement
   }
 
-  /// Sets total movement tiles, adjusting the boots bonus accordingly.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`Error::MovementOutOfBounds`] if `total < base` or `total > 99`.
-  pub fn set_movement(&mut self, total_movement: u8) -> Result<(), Error> {
-    let base = self.class.base_movement();
-    if total_movement < base || total_movement > stat::UNIVERSAL_STAT_CEILING {
-      return Err(Error::MovementOutOfBounds {
-        value: total_movement,
-        min: base,
-        max: stat::UNIVERSAL_STAT_CEILING,
-      });
-    }
-    let bonus = total_movement - base;
-    if bonus > stat::MAX_SAFE_BOOTS_BONUS {
-      return Err(Error::MovementOutOfBounds {
-        value: total_movement,
-        min: base,
-        max: base.saturating_add(stat::MAX_SAFE_BOOTS_BONUS),
-      });
-    }
-    self.store_boots_movement(bonus);
-    Ok(())
-  }
-
   /// Stores a boots bonus in both places that hold it.
   fn store_boots_movement(&mut self, bonus: u8) {
     self.boots_movement = bonus;
@@ -722,7 +678,7 @@ impl Unit {
   /// # Errors
   ///
   /// Returns [`Error::BootsBonusOutOfBounds`] if `bonus > 91`.
-  pub fn set_boots_movement(&mut self, bonus: u8) -> Result<(), Error> {
+  pub(crate) fn set_boots_movement(&mut self, bonus: u8) -> Result<(), Error> {
     if bonus > stat::MAX_SAFE_BOOTS_BONUS {
       return Err(Error::BootsBonusOutOfBounds {
         value: bonus,
@@ -761,7 +717,7 @@ impl Unit {
   }
 
   /// Sets total battles fought by this unit.
-  pub fn set_battles(&mut self, battles: u16) {
+  pub(crate) fn set_battles(&mut self, battles: u16) {
     self.battles = battles;
   }
 
@@ -772,7 +728,7 @@ impl Unit {
   }
 
   /// Sets total victories won by this unit.
-  pub fn set_victories(&mut self, victories: u16) {
+  pub(crate) fn set_victories(&mut self, victories: u16) {
     self.victories = victories;
   }
 
@@ -789,7 +745,7 @@ impl Unit {
   /// # Errors
   ///
   /// Returns [`Error::LevelOutOfBounds`] if `level` is outside `[1, 30]`.
-  pub fn set_level(&mut self, level: u8) -> Result<(), Error> {
+  pub(crate) fn set_level(&mut self, level: u8) -> Result<(), Error> {
     if level == 0 || level > class::MAX_LEVEL {
       return Err(Error::LevelOutOfBounds { level });
     }
@@ -808,7 +764,7 @@ impl Unit {
   /// # Errors
   ///
   /// Returns [`Error::ExpOutOfBounds`] if `exp > 99`.
-  pub fn set_exp(&mut self, exp: u8) -> Result<(), Error> {
+  pub(crate) fn set_exp(&mut self, exp: u8) -> Result<(), Error> {
     if exp > 99 {
       return Err(Error::ExpOutOfBounds { exp });
     }
@@ -824,13 +780,17 @@ impl Unit {
 
   /// Sets the skill at the specified slot index (0..5).
   ///
-  /// The skill must also be learned: [`crate::Save::check`] refuses a save in
-  /// which a unit has equipped a skill it hasn't learned.
+  /// The skill must also be learned: [`crate::Save::apply`] refuses to equip one
+  /// that isn't.
   ///
   /// # Errors
   ///
   /// Returns [`Error::SkillSlotOutOfBounds`] if `slot >= 5`.
-  pub fn set_skill(&mut self, slot: usize, skill: Skill) -> Result<(), Error> {
+  pub(crate) fn set_skill(
+    &mut self,
+    slot: usize,
+    skill: Skill,
+  ) -> Result<(), Error> {
     if slot >= 5 {
       return Err(Error::SkillSlotOutOfBounds { slot });
     }
@@ -845,14 +805,14 @@ impl Unit {
   }
 
   /// Adds a skill directly to the unit's learned skill repertoire.
-  pub fn learn_skill(&mut self, skill: Skill) {
+  pub(crate) fn learn_skill(&mut self, skill: Skill) {
     if skill != Skill::None && !self.repertoire.contains(&skill) {
       self.repertoire.push(skill);
     }
   }
 
   /// Removes a skill from the learned repertoire and unequips it if active.
-  pub fn unlearn_skill(&mut self, skill: Skill) {
+  pub(crate) fn unlearn_skill(&mut self, skill: Skill) {
     self.repertoire.retain(|&s| s != skill);
     for slot in &mut self.skills {
       if *slot == skill {
@@ -870,14 +830,14 @@ impl Unit {
   /// Changes the unit's class with biological gender eligibility enforcement.
   ///
   /// Nothing else changes. If the new class can't use the equipped weapon or
-  /// reach the unit's level, [`crate::Save::check`] refuses the save and offers
+  /// reach the unit's level, [`crate::Save::apply`] refuses the edit and offers
   /// a fix.
   ///
   /// # Errors
   ///
   /// Returns [`Error::ClassGenderMismatch`] if the unit's biological
   /// gender cannot reclass to the requested class.
-  pub fn set_class(&mut self, class: Class) -> Result<(), Error> {
+  pub(crate) fn set_class(&mut self, class: Class) -> Result<(), Error> {
     if !class.is_eligible(self.gender) {
       return Err(Error::ClassGenderMismatch {
         class,
@@ -942,7 +902,7 @@ impl Unit {
   /// - Returns [`Error::EmptySlot`] if the slot has no item.
   /// - Returns [`Error::CannotEquipNonWeapon`] if the item is not equippable.
   /// - Returns [`Error::ClassCannotEquip`] if the unit's class cannot use it.
-  pub fn equip(&mut self, slot: usize) -> Result<(), Error> {
+  pub(crate) fn equip(&mut self, slot: usize) -> Result<(), Error> {
     if slot >= 5 {
       return Err(Error::SlotOutOfBounds { slot });
     }
@@ -965,19 +925,19 @@ impl Unit {
   }
 
   /// Unequips the currently equipped weapon.
-  pub fn unequip(&mut self) {
+  pub(crate) fn unequip(&mut self) {
     self.equipped_slot = None;
   }
 
   /// Sets an item in a specific inventory slot (0..5).
   ///
-  /// An equipped slot stays equipped, so [`crate::Save::check`] refuses the save
+  /// An equipped slot stays equipped, so [`crate::Save::apply`] refuses the edit
   /// if the unit can't use the new item.
   ///
   /// # Errors
   ///
   /// Returns [`Error::SlotOutOfBounds`] if `slot >= 5`.
-  pub fn set_item(
+  pub(crate) fn set_item(
     &mut self,
     slot: usize,
     item: item::Item,
@@ -994,7 +954,7 @@ impl Unit {
   /// # Errors
   ///
   /// Returns [`Error::SlotOutOfBounds`] if `slot >= 5`.
-  pub fn clear_item(&mut self, slot: usize) -> Result<(), Error> {
+  pub(crate) fn clear_item(&mut self, slot: usize) -> Result<(), Error> {
     if slot >= 5 {
       return Err(Error::SlotOutOfBounds { slot });
     }
@@ -1005,64 +965,28 @@ impl Unit {
     Ok(())
   }
 
-  /// Sets a specific level-up stat growth bonus.
+  /// Sets the experience with a kind of weapon.
   ///
   /// # Errors
   ///
-  /// Returns [`Error::GrowthOutOfBounds`] if `stat_index >= 8`.
-  pub fn set_growth(
+  /// Returns [`Error::NoWeaponRank`] if `kind` is not one of the six kinds that
+  /// have a rank.
+  pub(crate) fn set_weapon_exp(
     &mut self,
-    stat_index: usize,
-    value: u8,
+    kind: item::ItemKind,
+    exp: u8,
   ) -> Result<(), Error> {
-    match stat_index {
-      0 => self.hp.set_growth(value).map_err(Into::into),
-      1 => self.strength.set_growth(value).map_err(Into::into),
-      2 => self.magic.set_growth(value).map_err(Into::into),
-      3 => self.skill.set_growth(value).map_err(Into::into),
-      4 => self.speed.set_growth(value).map_err(Into::into),
-      5 => self.luck.set_growth(value).map_err(Into::into),
-      6 => self.defense.set_growth(value).map_err(Into::into),
-      7 => self.resistance.set_growth(value).map_err(Into::into),
-      _ => Err(Error::GrowthOutOfBounds {
-        index: stat_index,
-        value,
-      }),
-    }
-  }
-
-  /// Sets all level-up growth bonuses to maximum (99 - base).
-  pub fn max_growths(&mut self) {
-    for stat in self.stats_mut() {
-      let _ = stat.set_total(stat::UNIVERSAL_STAT_CEILING);
-    }
-  }
-
-  /// Sets a specific weapon proficiency rank.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`Error::WeaponRankOutOfBounds`] if `rank_index >= 6`.
-  pub fn set_weapon_rank(
-    &mut self,
-    rank_index: usize,
-    value: u8,
-  ) -> Result<(), Error> {
-    if rank_index >= 6 {
-      return Err(Error::WeaponRankOutOfBounds {
-        index: rank_index,
-        value,
-      });
-    }
-    self.weapon_ranks[rank_index] = value;
+    let index = match kind {
+      item::ItemKind::Sword => 0,
+      item::ItemKind::Lance => 1,
+      item::ItemKind::Axe => 2,
+      item::ItemKind::Bow => 3,
+      item::ItemKind::Tome => 4,
+      item::ItemKind::Staff => 5,
+      _ => return Err(Error::NoWeaponRank { kind }),
+    };
+    self.weapon_ranks[index] = exp;
     Ok(())
-  }
-
-  /// Sets all weapon proficiency ranks to S rank (90 `WExp`).
-  pub fn max_weapon_ranks(&mut self) {
-    for i in 0..6 {
-      let _ = self.set_weapon_rank(i, 90);
-    }
   }
 
   /// Returns current operational combat status.
@@ -1095,7 +1019,7 @@ impl Unit {
   ///
   /// Returns [`Error::AnchorUnitProtected`] if attempting to set a story
   /// anchor unit to [`UnitStatus::Dead`].
-  pub fn set_status(&mut self, status: UnitStatus) -> Result<(), Error> {
+  pub(crate) fn set_status(&mut self, status: UnitStatus) -> Result<(), Error> {
     if self.is_story_anchor() && status == UnitStatus::Dead {
       return Err(Error::AnchorUnitProtected {
         character: self.character,
@@ -1106,7 +1030,7 @@ impl Unit {
   }
 
   /// Revives a dead or retreated unit to active status with restored hit points.
-  pub fn revive(&mut self) {
+  pub(crate) fn revive(&mut self) {
     self.status = UnitStatus::Active;
   }
 
@@ -1141,7 +1065,7 @@ impl Unit {
   /// # Errors
   ///
   /// Returns [`Error::Stat`] if `hp > 99`.
-  pub fn set_current_hp(&mut self, hp: u8) -> Result<(), Error> {
+  pub(crate) fn set_current_hp(&mut self, hp: u8) -> Result<(), Error> {
     if hp > stat::UNIVERSAL_STAT_CEILING {
       return Err(
         stat::Error::StatOutOfBounds {
@@ -1169,21 +1093,6 @@ impl Unit {
     }
   }
 
-  /// Sets battle map coordinates `[x, y]` with bounds check `[0..=32]`.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`Error::CoordinatesOutOfBounds`] if coordinates exceed 32.
-  pub fn set_coordinates(&mut self, x: u8, y: u8) -> Result<(), Error> {
-    if x > 32 || y > 32 {
-      return Err(Error::CoordinatesOutOfBounds { x, y });
-    }
-    if let Some(bs) = &mut self.battle_state {
-      bs.coordinates = [x, y];
-    }
-    Ok(())
-  }
-
   /// Returns pair-up partner coordinates `[x, y]` if deployed.
   #[must_use]
   pub const fn pair_up_coordinates(&self) -> Option<[u8; 2]> {
@@ -1192,21 +1101,6 @@ impl Unit {
     } else {
       None
     }
-  }
-
-  /// Sets pair-up partner coordinates `[x, y]` with bounds check `[0..=32]`.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`Error::CoordinatesOutOfBounds`] if coordinates exceed 32.
-  pub fn set_pair_up_coordinates(&mut self, x: u8, y: u8) -> Result<(), Error> {
-    if x > 32 || y > 32 {
-      return Err(Error::CoordinatesOutOfBounds { x, y });
-    }
-    if let Some(bs) = &mut self.battle_state {
-      bs.pair_up_coordinates = [x, y];
-    }
-    Ok(())
   }
 
   /// Writes modified unit fields back into a raw unit slice.
@@ -1404,7 +1298,7 @@ mod tests {
   }
 
   #[test]
-  fn test_class_change_leaves_weapon_for_the_check() {
+  fn test_class_change_leaves_weapon_for_the_rules() {
     let mut unit = Unit::new(Character::Chrom, Class::Lord, 0);
     assert!(
       unit
@@ -1562,8 +1456,7 @@ mod tests {
     assert_eq!(paladin.movement(), 8);
     assert_eq!(paladin.boots_movement(), 0);
 
-    // Increase total movement to 12 (4 boots points)
-    assert!(paladin.set_movement(12).is_ok());
+    assert!(paladin.set_boots_movement(4).is_ok());
     assert_eq!(paladin.boots_movement(), 4);
     assert_eq!(paladin.movement(), 12);
 

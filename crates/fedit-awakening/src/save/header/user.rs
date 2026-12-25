@@ -5,6 +5,9 @@
 /// Maximum allowable campaign gold.
 pub const MAX_GOLD: u32 = 999_999;
 
+/// Maximum renown.
+pub const MAX_RENOWN: u32 = 999_999;
+
 /// Byte offset of the play time field relative to RESU start.
 const TIME_OFFSET: usize = 0x05;
 
@@ -201,14 +204,14 @@ impl<'a> UserMut<'a> {
     }
   }
 
-  /// Sets campaign renown points clamped to [`MAX_GOLD`].
+  /// Sets campaign renown points clamped to [`MAX_RENOWN`].
   pub fn set_renown(&mut self, renown: u32) {
     let Some(b2) = raw_block2_offset(self.raw) else {
       return;
     };
     let off = b2 + 0x6D;
     if off + 4 <= self.raw.len() {
-      let clamped = renown.min(MAX_GOLD);
+      let clamped = renown.min(MAX_RENOWN);
       self.raw[off..off + 4].copy_from_slice(&clamped.to_le_bytes());
     }
   }

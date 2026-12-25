@@ -3,6 +3,19 @@
 This document specifies the core invariant rules enforced across `fedit` domain
 models, save file serialization, unit mutation, and game state transitions.
 
+## 0. Edits
+
+- **One way in:** `Save::apply`, `Save::apply_all` and
+  `Save::apply_all_with_fixes` are the only ways to change a `Save`. Every
+  possible change is a variant of `Edit`.
+- **All or nothing:** Edits are made on a copy, which replaces the save only if
+  no rule blocks it and it reads back exactly as it was set. A refused edit
+  changes nothing.
+- **Never worse than opened:** Problems the save had when it was opened are
+  warnings. An edit that adds a blocking problem is refused.
+- **Nothing silent:** An edit changes only what it names. Follow-up changes, such
+  as unequipping a weapon, are offered as fixes, and each fix is an `Edit`.
+
 ## 1. Character & Biological Gender Invariants
 
 - **Fixed Gender:** 63 out of 65 playable characters possess immutable
@@ -40,9 +53,9 @@ models, save file serialization, unit mutation, and game state transitions.
   automatically resolves reciprocal class pairs (e.g. Priest <-> Cleric,
   War Monk <-> War Cleric). If a class is exclusive and has no reciprocal
   equivalent, the reclassing is rejected.
-- **Active Weapon Auto-Unequip:** When a unit's class changes, any currently
-  equipped weapon that is incompatible with the new class's weapon proficiencies
-  is automatically unequipped to prevent battle animation engine crashes.
+- **Equipped Weapon Fits The Class:** A class change is refused while the unit
+  has a weapon equipped that the new class can't use. Unequipping it is offered
+  as a fix.
 - **Single Equipped Weapon Invariant:** At most one weapon slot can have the
   equipped flag (`0x1000`) set at any time.
 
@@ -74,7 +87,7 @@ models, save file serialization, unit mutation, and game state transitions.
 - **Combat Stats:** Base combat attributes (Strength, Magic, Skill, Speed, Luck,
   Defense, Resistance) are bounded between 0 and 80.
 - **Stat Growths:** Level-up stat growth bonuses are bounded between 0 and 255.
-- **Weapon Ranks:** Weapon proficiency exp is bounded between 0 and 255 (Rank A
-  corresponds to 90 exp).
+- **Weapon Ranks:** Weapon proficiency exp is bounded between 0 and 90, which is
+  rank A.
 - **Item Durability:** Uses byte is masked to 12 bits (`0..=4095`). Values
   exceeding 4095 return `Error::DurabilityOverflow`.

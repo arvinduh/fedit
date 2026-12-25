@@ -12,9 +12,6 @@ use clap;
 use crate::cli::error;
 use crate::cli::write;
 
-/// Longest play time the option accepts, in whole hours.
-const MAX_HOURS: u32 = 999;
-
 /// CLI difficulty setting argument.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 pub enum DifficultyArg {
@@ -44,7 +41,7 @@ impl From<DifficultyArg> for awakening::Difficulty {
 pub struct EditArgs {
   /// Path to the save slot file to edit.
   pub file: path::PathBuf,
-  /// New gold amount to set (clamped to 999,999).
+  /// New gold amount to set, up to 999,999.
   #[arg(long)]
   pub gold: Option<u32>,
   /// New avatar name to set.
@@ -53,7 +50,7 @@ pub struct EditArgs {
   /// New difficulty setting to set.
   #[arg(long)]
   pub difficulty: Option<DifficultyArg>,
-  /// New play time duration ("hh:mm:ss" or total seconds).
+  /// New play time, up to 999:59:59 ("hh:mm:ss" or total seconds).
   #[arg(long)]
   pub play_time: Option<String>,
   /// Destination output path (defaults to in-place overwrite).
@@ -92,18 +89,19 @@ impl EditArgs {
     }
 
     let bytes = fs::read(&self.file)?;
-    let mut slot = awakening::Save::from_bytes(&bytes)?;
+    let slot = awakening::Save::from_bytes(&bytes)?;
 
+    let mut edits = Vec::new();
     if let Some(gold) = self.gold {
-      slot.set_gold(gold)?;
+      edits.push(awakening::Edit::Gold(gold));
     }
     if let Some(ref name) = self.avatar_name {
       let mut avatar = slot.avatar_customization()?;
       avatar.name.clone_from(name);
-      slot.set_avatar_customization(&avatar)?;
+      edits.push(awakening::Edit::Avatar(avatar));
     }
     if let Some(diff) = self.difficulty {
-      slot.set_difficulty(diff.into())?;
+      edits.push(awakening::Edit::Difficulty(diff.into()));
     }
     if let Some(ref input) = self.play_time {
       let time = parse_play_time(input).ok_or_else(|| {
@@ -111,27 +109,28 @@ impl EditArgs {
           input: input.clone(),
         }
       })?;
-      slot.set_play_time(time);
+      edits.push(awakening::Edit::PlayTime(time));
     }
 
     let target = self.output.as_ref().unwrap_or(&self.file);
-    write::check_and_write(slot, target, self.fix)
+    write::edit_and_write(slot, &edits, target, self.fix)
   }
 }
 
-/// Parses a duration of up to 999 hours, as "hh:mm:ss" or whole seconds.
+/// Parses a duration, as "hh:mm:ss" or whole seconds.
 fn parse_play_time(s: &str) -> Option<awakening::PlayTime> {
   let parts = s
     .split(':')
     .map(|part| part.parse().ok())
     .collect::<Option<Vec<u32>>>()?;
   let secs = match parts[..] {
-    [secs] => secs,
-    [h, m, s] if h <= MAX_HOURS && m < 60 && s < 60 => h * 3600 + m * 60 + s,
+    [secs] => u64::from(secs),
+    [h, m, s] if m < 60 && s < 60 => {
+      u64::from(h) * 3600 + u64::from(m * 60 + s)
+    }
     _ => return None,
   };
-  (secs < (MAX_HOURS + 1) * 3600)
-    .then(|| awakening::PlayTime::from_secs(u64::from(secs)))
+  Some(awakening::PlayTime::from_secs(secs))
 }
 
 #[cfg(test)]
@@ -144,7 +143,7 @@ mod tests {
     assert_eq!(secs("90"), Some(90));
     assert_eq!(secs("150:01:02"), Some(540_062));
     assert_eq!(secs("999:59:59"), Some(3_599_999));
-    for bad in ["", "abc", "1:2", "1:60:00", "1000:00:00", "3600000", "-1"] {
+    for bad in ["", "abc", "1:2", "1:60:00", "-1"] {
       assert_eq!(secs(bad), None, "{bad} is refused");
     }
   }

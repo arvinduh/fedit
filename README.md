@@ -68,35 +68,38 @@ cargo run -p fedit-cli -- edit Chapter0 \
   --backup
 ```
 
-### Save Checks
+### Edit Safety
 
-Every edited save is checked as a whole before it is written. A problem the edit
-caused is either a block, which leaves the file untouched, or a warning.
+Every edit is checked before it is made, so a save in `fedit` is never worse than
+the file it was opened from. An edit that breaks a rule is refused and changes
+nothing.
 
-- **Blocked:** equipping an item the class can't use, equipping a skill that
+- **Refused:** equipping an item the class can't use, equipping a skill that
   isn't learned or is already equipped, levels above the class limit, HP above
   the maximum, missing forged weapons, duplicate characters, IDs `fedit` doesn't
-  know, and any value that wouldn't read back as it was set.
-- **Warned:** stats above the class cap, classes a character doesn't normally
-  have, and units that would start a chapter below full HP.
+  know, values that are out of range, and any value that wouldn't read back as it
+  was set.
+- **Made with a warning:** stats above the class cap, classes a character doesn't
+  normally have, and units that would start a chapter below full HP.
 
-Add `--fix` to `edit`, `unit` or `convoy` to apply and print the suggested fixes.
-Nothing is fixed without it, and there is no option to write a blocked save.
-Problems the save already had when it was opened only warn.
+The options of one command count as one edit: either all of them are made or none
+is. Add `--fix` to `edit`, `unit` or `convoy` to make and print the suggested
+fixes along with the edit. Nothing is fixed without it, and no option skips the
+rules. Problems the save already had when it was opened don't stop other edits.
 
-The original is backed up before every write. `fedit restore` brings it back.
+The whole save is checked once more before it is written, and the original is
+backed up. `fedit restore` brings it back.
 
 ### Disabled Edits
 
-`fedit` refuses to write a save containing a change it cannot store correctly
-yet. This currently covers:
+`fedit` refuses edits that it cannot store correctly yet:
 
-- Game mode, chapter and Lunatic+
+- Game mode, chapter, paralogues and Lunatic+
 - Avatar gender
 - Supports and marriages
 - Killing, retreating or reviving a unit
 - Adding, removing or replacing units
-- Moving units on the battle map
+- Moving units on the battle map, and editing units that are on it
 
 ### Decompress & Repack Containers
 

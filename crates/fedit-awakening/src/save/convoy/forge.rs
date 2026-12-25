@@ -9,6 +9,7 @@ use std::slice;
 use thiserror;
 
 use super::item::ItemType;
+use crate::save::Forging;
 use crate::save::utils::text;
 
 /// Maximum number of forged weapons supported in the IFER block.
@@ -115,27 +116,6 @@ pub struct ForgedWeapon {
 }
 
 impl ForgedWeapon {
-  /// Constructs a new forged weapon with the given attributes.
-  #[must_use]
-  pub fn new(
-    position: usize,
-    name: impl Into<String>,
-    weapon_id: u16,
-    might: i8,
-    hit: i8,
-    crit: i8,
-  ) -> Self {
-    Self {
-      position,
-      name: name.into(),
-      weapon_id,
-      might,
-      hit,
-      crit,
-      is_enemy: false,
-    }
-  }
-
   /// Returns the position that forged item ids refer to.
   #[must_use]
   pub const fn position(&self) -> usize {
@@ -329,11 +309,6 @@ impl ForgeTable {
     self.weapons.iter().find(|w| w.position == position)
   }
 
-  /// Returns a mutable reference to the forged weapon at the given position.
-  fn get_mut(&mut self, position: usize) -> Option<&mut ForgedWeapon> {
-    self.weapons.iter_mut().find(|w| w.position == position)
-  }
-
   /// Returns an iterator over all forged weapons.
   pub fn iter(&self) -> slice::Iter<'_, ForgedWeapon> {
     self.weapons.iter()
@@ -358,217 +333,128 @@ impl<'a> IntoIterator for &'a ForgeTable {
 }
 
 impl ForgeTable {
-  /// Creates and adds a new forged weapon to the table, validating bounds and allocating a position.
+  /// Checks a forged weapon's name and stats against its base.
   ///
   /// # Errors
   ///
   /// - Returns [`Error::CannotForgeItem`] if `base` is not forgeable.
-  /// - Returns [`Error::MightOutOfBounds`] if `might` is outside `[-10, 10]`.
-  /// - Returns [`Error::HitOutOfBounds`] if `hit` is outside `[-50, 50]`.
-  /// - Returns [`Error::CritOutOfBounds`] if `crit` is outside `[-50, 50]`.
-  /// - Returns [`Error::NameTooLong`] if the custom name exceeds character limits.
-  /// - Returns [`Error::ForgeTableFull`] if 150 weapons already exist.
-  pub fn create_weapon(
-    &mut self,
-    base: ItemType,
-    name: impl Into<String>,
-    might: i8,
-    hit: i8,
-    crit: i8,
-  ) -> Result<usize, Error> {
+  /// - Returns [`Error::MightOutOfBounds`] if the total is outside `[0, 99]`.
+  /// - Returns [`Error::HitOutOfBounds`] if the total is outside `[0, 150]`.
+  /// - Returns [`Error::CritOutOfBounds`] if the total is outside `[0, 100]`.
+  /// - Returns [`Error::NameTooLong`] if the name exceeds character limits.
+  fn validate(&self, base: ItemType, forging: &Forging) -> Result<(), Error> {
     if !base.is_forgeable() {
       return Err(Error::CannotForgeItem { item: base });
     }
-    let total_might = i16::from(base.might()) + i16::from(might);
-    if !(0..=99).contains(&total_might) {
+    let might = i16::from(base.might()) + i16::from(forging.might);
+    if !(0..=99).contains(&might) {
       return Err(Error::MightOutOfBounds {
-        value: total_might,
+        value: might,
         min: 0,
         max: 99,
       });
     }
-    let total_hit = i16::from(base.hit()) + i16::from(hit);
-    if !(0..=150).contains(&total_hit) {
+    let hit = i16::from(base.hit()) + i16::from(forging.hit);
+    if !(0..=150).contains(&hit) {
       return Err(Error::HitOutOfBounds {
-        value: total_hit,
+        value: hit,
         min: 0,
         max: 150,
       });
     }
-    let total_crit = i16::from(base.crit()) + i16::from(crit);
-    if !(0..=100).contains(&total_crit) {
+    let crit = i16::from(base.crit()) + i16::from(forging.crit);
+    if !(0..=100).contains(&crit) {
       return Err(Error::CritOutOfBounds {
-        value: total_crit,
+        value: crit,
         min: 0,
         max: 100,
       });
     }
-    let name = name.into();
-    let max_len = if self.is_west {
+    let max = if self.is_west {
       MAX_NAME_LEN_WEST
     } else {
       MAX_NAME_LEN_JP
     };
-    let char_count = name.chars().count();
-    if char_count > max_len {
-      return Err(Error::NameTooLong {
-        len: char_count,
-        max: max_len,
-      });
+    let len = forging.name.encode_utf16().count();
+    if len > max {
+      return Err(Error::NameTooLong { len, max });
     }
-    if self.weapons.len() >= MAX_FORGED_WEAPONS {
-      return Err(Error::ForgeTableFull {
-        max: MAX_FORGED_WEAPONS,
-      });
-    }
+    Ok(())
+  }
+
+  /// Adds a new forged weapon at the first free position, and returns it.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Error::ForgeTableFull`] if 150 weapons already exist, or any
+  /// error from [`Self::validate`].
+  pub(crate) fn create_weapon(
+    &mut self,
+    base: ItemType,
+    forging: &Forging,
+  ) -> Result<usize, Error> {
+    self.validate(base, forging)?;
     let position = (0..MAX_FORGED_WEAPONS)
-      .find(|&id| !self.weapons.iter().any(|w| w.position == id))
-      .unwrap_or(self.weapons.len());
+      .find(|&position| self.get(position).is_none())
+      .ok_or(Error::ForgeTableFull {
+        max: MAX_FORGED_WEAPONS,
+      })?;
     self.weapons.push(ForgedWeapon {
       position,
-      name,
+      name: forging.name.clone(),
       weapon_id: base.raw_id(),
-      might,
-      hit,
-      crit,
+      might: forging.might,
+      hit: forging.hit,
+      crit: forging.crit,
       is_enemy: false,
     });
     Ok(position)
   }
 
-  /// Adds a new forged weapon to the table, allocating an unused position ID.
+  /// Changes the name and stats of a forged weapon.
   ///
   /// # Errors
   ///
-  /// Returns [`Error::ForgeTableFull`] if 150 weapons already exist.
-  pub fn add_forge(
+  /// Returns [`Error::ForgeNotFound`] if no weapon exists at `position`, or any
+  /// error from [`Self::validate`].
+  pub(crate) fn change_weapon(
     &mut self,
-    mut weapon: ForgedWeapon,
-  ) -> Result<usize, Error> {
-    if self.weapons.len() >= MAX_FORGED_WEAPONS {
-      return Err(Error::ForgeTableFull {
-        max: MAX_FORGED_WEAPONS,
-      });
+    position: usize,
+    forging: &Forging,
+  ) -> Result<(), Error> {
+    let weapon = self
+      .get(position)
+      .ok_or(Error::ForgeNotFound { position })?;
+    self.validate(ItemType::from_raw(weapon.weapon_id), forging)?;
+    for weapon in &mut self.weapons {
+      if weapon.position == position {
+        weapon.name.clone_from(&forging.name);
+        weapon.might = forging.might;
+        weapon.hit = forging.hit;
+        weapon.crit = forging.crit;
+      }
     }
-
-    let next_id = (0..MAX_FORGED_WEAPONS)
-      .find(|&id| !self.weapons.iter().any(|w| w.position == id))
-      .unwrap_or(self.weapons.len());
-
-    weapon.position = next_id;
-    self.weapons.push(weapon);
-    Ok(next_id)
+    Ok(())
   }
 
   /// Removes the forged weapon at the specified position.
-  pub fn remove_forge(&mut self, position: usize) -> Option<ForgedWeapon> {
-    if let Some(idx) = self.weapons.iter().position(|w| w.position == position)
-    {
-      Some(self.weapons.remove(idx))
-    } else {
-      None
-    }
-  }
-
-  /// Sets the might delta for the forged weapon at `position`.
-  ///
-  /// # Errors
-  ///
-  /// - Returns [`Error::ForgeNotFound`] if no weapon exists at `position`.
-  /// - Returns [`Error::MightOutOfBounds`] if `might` is outside `[-10, 10]`.
-  pub fn set_might(&mut self, position: usize, might: i8) -> Result<(), Error> {
-    let w = self
-      .get_mut(position)
-      .ok_or(Error::ForgeNotFound { position })?;
-    let base = ItemType::from_raw(w.weapon_id);
-    let total_might = i16::from(base.might()) + i16::from(might);
-    if !(0..=99).contains(&total_might) {
-      return Err(Error::MightOutOfBounds {
-        value: total_might,
-        min: 0,
-        max: 99,
-      });
-    }
-    w.might = might;
-    Ok(())
-  }
-
-  /// Sets the hit delta for the forged weapon at `position`.
-  ///
-  /// # Errors
-  ///
-  /// - Returns [`Error::ForgeNotFound`] if no weapon exists at `position`.
-  /// - Returns [`Error::HitOutOfBounds`] if `hit` is outside `[-50, 50]`.
-  pub fn set_hit(&mut self, position: usize, hit: i8) -> Result<(), Error> {
-    let w = self
-      .get_mut(position)
-      .ok_or(Error::ForgeNotFound { position })?;
-    let base = ItemType::from_raw(w.weapon_id);
-    let total_hit = i16::from(base.hit()) + i16::from(hit);
-    if !(0..=150).contains(&total_hit) {
-      return Err(Error::HitOutOfBounds {
-        value: total_hit,
-        min: 0,
-        max: 150,
-      });
-    }
-    w.hit = hit;
-    Ok(())
-  }
-
-  /// Sets the crit delta for the forged weapon at `position`.
-  ///
-  /// # Errors
-  ///
-  /// - Returns [`Error::ForgeNotFound`] if no weapon exists at `position`.
-  /// - Returns [`Error::CritOutOfBounds`] if `crit` is outside `[-50, 50]`.
-  pub fn set_crit(&mut self, position: usize, crit: i8) -> Result<(), Error> {
-    let w = self
-      .get_mut(position)
-      .ok_or(Error::ForgeNotFound { position })?;
-    let base = ItemType::from_raw(w.weapon_id);
-    let total_crit = i16::from(base.crit()) + i16::from(crit);
-    if !(0..=100).contains(&total_crit) {
-      return Err(Error::CritOutOfBounds {
-        value: total_crit,
-        min: 0,
-        max: 100,
-      });
-    }
-    w.crit = crit;
-    Ok(())
-  }
-
-  /// Sets the custom weapon name for the forged weapon at `position`.
-  ///
-  /// # Errors
-  ///
-  /// - Returns [`Error::ForgeNotFound`] if no weapon exists at `position`.
-  /// - Returns [`Error::NameTooLong`] if the name exceeds maximum characters.
-  pub fn set_name(&mut self, position: usize, name: &str) -> Result<(), Error> {
-    let max_len = if self.is_west {
-      MAX_NAME_LEN_WEST
-    } else {
-      MAX_NAME_LEN_JP
-    };
-    let char_count = name.chars().count();
-    if char_count > max_len {
-      return Err(Error::NameTooLong {
-        len: char_count,
-        max: max_len,
-      });
-    }
-    let w = self
-      .get_mut(position)
-      .ok_or(Error::ForgeNotFound { position })?;
-    w.name = name.to_string();
-    Ok(())
+  pub(crate) fn remove_forge(&mut self, position: usize) {
+    self.weapons.retain(|w| w.position != position);
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  fn forging(name: &str, might: i8, hit: i8, crit: i8) -> Forging {
+    Forging {
+      name: name.to_string(),
+      might,
+      hit,
+      crit,
+    }
+  }
 
   #[test]
   fn test_forge_table_roundtrip() {
@@ -607,9 +493,12 @@ mod tests {
     assert_eq!(weapon.hit, 10);
     assert_eq!(weapon.crit, 15);
 
-    // Mutate might and name
-    assert!(table.set_might(3, 8).is_ok());
-    assert!(table.set_name(3, "Holy Sword").is_ok());
+    let forging = Forging {
+      name: "Holy Sword".to_string(),
+      might: 8,
+      ..Forging::default()
+    };
+    assert!(table.change_weapon(3, &forging).is_ok());
 
     let repacked = table.to_bytes();
     let reloaded =
@@ -626,13 +515,13 @@ mod tests {
     let mut table = ForgeTable::from_bytes(&header, true).expect("empty table");
     assert!(table.is_empty());
 
-    let w = ForgedWeapon::new(0, "Thunder", 108, 3, 5, 0);
-    let pos = table.add_forge(w).expect("add forge");
+    let pos = table
+      .create_weapon(ItemType::IronSword, &forging("Thunder", 3, 5, 0))
+      .expect("add forge");
     assert_eq!(pos, 0);
     assert_eq!(table.len(), 1);
 
-    let removed = table.remove_forge(0);
-    assert!(removed.is_some());
+    table.remove_forge(0);
     assert!(table.is_empty());
   }
 
@@ -645,42 +534,42 @@ mod tests {
     // Unforgeable item rejected
     assert!(
       table
-        .create_weapon(ItemType::Vulnerary, "Bad", 0, 0, 0)
+        .create_weapon(ItemType::Vulnerary, &forging("Bad", 0, 0, 0))
         .is_err()
     );
     assert!(
       table
-        .create_weapon(ItemType::Falchion, "Bad", 0, 0, 0)
+        .create_weapon(ItemType::Falchion, &forging("Bad", 0, 0, 0))
         .is_err()
     );
 
     // Out of bounds might/hit/crit rejected (total might > 99, hit > 150, crit < 0)
     assert!(
       table
-        .create_weapon(ItemType::IronSword, "Good", 96, 0, 0)
+        .create_weapon(ItemType::IronSword, &forging("Good", 96, 0, 0))
         .is_err()
     );
     assert!(
       table
-        .create_weapon(ItemType::IronSword, "Good", 0, 70, 0)
+        .create_weapon(ItemType::IronSword, &forging("Good", 0, 70, 0))
         .is_err()
     );
     assert!(
       table
-        .create_weapon(ItemType::IronSword, "Good", 0, 0, -10)
+        .create_weapon(ItemType::IronSword, &forging("Good", 0, 0, -10))
         .is_err()
     );
 
     // Name too long rejected
     assert!(
       table
-        .create_weapon(ItemType::IronSword, "A".repeat(19), 0, 0, 0)
+        .create_weapon(ItemType::IronSword, &forging(&"A".repeat(19), 0, 0, 0))
         .is_err()
     );
 
     // Valid forge created
     let pos = table
-      .create_weapon(ItemType::IronSword, "Blade+", 5, 10, 5)
+      .create_weapon(ItemType::IronSword, &forging("Blade+", 5, 10, 5))
       .expect("created");
     assert_eq!(pos, 0);
     assert_eq!(table.len(), 1);

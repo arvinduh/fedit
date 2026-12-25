@@ -264,7 +264,7 @@ impl SaveSet {
     Ok(global)
   }
 
-  /// Writes a checked save slot to disk, after backing up the file it replaces.
+  /// Writes a save slot to disk, after backing up the file it replaces.
   ///
   /// # Errors
   ///
@@ -273,7 +273,7 @@ impl SaveSet {
   pub fn save_slot(
     &self,
     filename: &str,
-    slot: &awakening::CheckedSave,
+    slot: &awakening::Save,
   ) -> Result<(), error::Error> {
     write::write_save(slot, &self.slot_path(filename)?)?;
     Ok(())
@@ -414,7 +414,7 @@ mod tests {
     // Verify verified loading works
     let loaded_slot =
       set.load_slot("Chapter0").expect("failed to load Chapter0");
-    assert!(!loaded_slot.roster.is_empty());
+    assert!(!loaded_slot.roster().is_empty());
 
     let loaded_global = set.load_global().expect("failed to load Global");
     assert!(loaded_global.payload_len() > 0);
