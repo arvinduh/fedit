@@ -109,50 +109,124 @@ fn fill_codes(
 
 /// Builds the Nintendo 0x28 tree table byte stream.
 ///
+/// The table starts with its size and the root, then holds one pair of bytes
+/// for each internal node: its two children.
+///
 /// # Errors
 ///
-/// Fails if node offsets exceed the 6-bit limit.
+/// Fails if a node would be too far from its children for the format.
 pub fn build_tree_table(
   arena: &[Node],
   root: usize,
 ) -> Result<Vec<u8>, error::Error> {
-  let (mut table, mut next_c) = (vec![0u8, 0u8], 2usize);
-  let mut queue = collections::VecDeque::from([(root, 1usize)]);
-  while let Some((node_idx, p)) = queue.pop_front() {
-    let Node::Internal { left, right } = arena[node_idx] else {
-      continue;
-    };
-    let (c, off) = (next_c, (next_c - (p & !1) - 2) / 2);
-    next_c += 2;
-    table.resize(c + 2, 0);
-    if off > 0x3F {
+  let order = order_pairs(arena, root)?;
+  let mut table = vec![0; (order.len() + 1) * 2];
+  // Where each internal node's own byte is. The root's follows the size, and
+  // the others are in their parent's pair.
+  let mut bytes_at = vec![1; arena.len()];
+  for (pair, &node) in (1usize..).zip(&order) {
+    let Node::Internal { left, right } = arena[node] else {
       return Err(error::Error::CorruptHuffmanTree);
-    }
-    let mut flags =
-      u8::try_from(off).map_err(|_| error::Error::CorruptHuffmanTree)?;
-    match arena[left] {
-      Node::Leaf { symbol } => {
-        flags |= 0x80;
-        table[c] = symbol;
+    };
+    let at: usize = bytes_at[node];
+    let mut flags = match u8::try_from(pair - at / 2 - 1) {
+      Ok(distance) if usize::from(distance) < REACH => distance,
+      _ => return Err(error::Error::TreeTooWide),
+    };
+    for (child, leaf_flag, child_at) in
+      [(left, 0x80, pair * 2), (right, 0x40, pair * 2 + 1)]
+    {
+      if let Node::Leaf { symbol } = arena[child] {
+        flags |= leaf_flag;
+        table[child_at] = symbol;
+      } else {
+        bytes_at[child] = child_at;
       }
-      Node::Internal { .. } => queue.push_back((left, c)),
     }
-    match arena[right] {
-      Node::Leaf { symbol } => {
-        flags |= 0x40;
-        table[c + 1] = symbol;
-      }
-      Node::Internal { .. } => queue.push_back((right, c + 1)),
-    }
-    table[p] = flags;
+    table[at] = flags;
   }
-  while table.len() % 4 != 0 {
+  while !table.len().is_multiple_of(4) {
     table.push(0);
   }
   let half = (table.len() / 2) - 1;
   table[0] =
     u8::try_from(half).map_err(|_| error::Error::CorruptHuffmanTree)?;
   Ok(table)
+}
+
+/// Farthest a node's pair can be from the pair the node itself is in.
+///
+/// A node has six bits for the distance, which is stored less one.
+const REACH: usize = 0x40;
+
+/// An internal node whose pair hasn't been given a place yet.
+struct Waiting {
+  /// Arena index.
+  node: usize,
+  /// Last pair that is still in reach.
+  last_pair: usize,
+}
+
+/// Chooses the order in which the internal nodes' pairs go into the table.
+///
+/// Level by level is the obvious order, but a level can hold more nodes than a
+/// parent can reach across, and then the tree doesn't fit the format. Finishing
+/// small branches first keeps few nodes waiting. A node that is about to go out
+/// of reach takes its turn before that.
+fn order_pairs(
+  arena: &[Node],
+  root: usize,
+) -> Result<Vec<usize>, error::Error> {
+  let sizes = branch_sizes(arena);
+  let internal = |node: usize| sizes.get(node).is_some_and(|&size| size > 0);
+  let mut order = Vec::new();
+  // Always sorted by last pair, because each new one reaches farthest.
+  let mut waiting = Vec::new();
+  if internal(root) {
+    waiting.push(Waiting {
+      node: root,
+      last_pair: REACH,
+    });
+  }
+  while !waiting.is_empty() {
+    let pair = order.len() + 1;
+    // A node with no turn to spare has to go now, or one that is due sooner.
+    let due = (pair..)
+      .zip(&waiting)
+      .position(|(turn, node)| node.last_pair <= turn)
+      .unwrap_or(waiting.len() - 1);
+    let next = (0..=due)
+      .rev()
+      .min_by_key(|&at| sizes[waiting[at].node])
+      .unwrap_or(due);
+    let node = waiting.remove(next).node;
+    order.push(node);
+    if let Node::Internal { left, right } = arena[node] {
+      let children = [left, right].into_iter().filter(|&child| internal(child));
+      waiting.extend(children.map(|node| Waiting {
+        node,
+        last_pair: pair + REACH,
+      }));
+    }
+    if waiting.len() > REACH {
+      return Err(error::Error::TreeTooWide);
+    }
+  }
+  Ok(order)
+}
+
+/// Counts the internal nodes in the branch below each node, itself included.
+///
+/// Children always come before their parent in the arena.
+fn branch_sizes(arena: &[Node]) -> Vec<usize> {
+  let mut sizes = Vec::with_capacity(arena.len());
+  for node in arena {
+    sizes.push(match *node {
+      Node::Leaf { .. } => 0,
+      Node::Internal { left, right } => 1 + sizes[left] + sizes[right],
+    });
+  }
+  sizes
 }
 
 #[cfg(test)]

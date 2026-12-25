@@ -56,16 +56,17 @@ pub fn decompress(s: &[u8]) -> Result<Vec<u8>, error::Error> {
 ///
 /// Fails if payload length overflows 24 bits or tree building fails.
 pub fn compress(payload: &[u8]) -> Result<Vec<u8>, error::Error> {
+  let len = payload.len();
+  let Some([len_bytes @ .., 0]) = u32::try_from(len).ok().map(u32::to_le_bytes)
+  else {
+    return Err(error::Error::PayloadTooLong { len });
+  };
   let (arena, root) = tree::build_tree(payload);
   let tree_table = tree::build_tree_table(&arena, root)?;
   let codes = tree::build_codes(&arena, root);
-  let u_len = payload.len();
-  let len_bytes = u32::try_from(u_len)
-    .map_err(|_| error::Error::CorruptHuffmanTree)?
-    .to_le_bytes();
   let mut out = Vec::with_capacity(4 + tree_table.len() + payload.len());
   out.push(0x28);
-  out.extend_from_slice(&len_bytes[..3]);
+  out.extend_from_slice(&len_bytes);
   out.extend_from_slice(&tree_table);
   let (mut acc, mut bit_count) = (0u32, 0u8);
   for &b in payload {
