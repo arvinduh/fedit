@@ -154,6 +154,8 @@ clean vector initials badges and category glyphs.
 - `crates/fedit-fates`: Read-only FE14 chapter saves (`ChapterSave`, `Campaign`,
   `Unit`, `ConvoyItem`), with enums for `Character`, `Class`, `Item`, `Skill`
   and `Chapter`.
+- `crates/fedit-echoes`: Read-only FE15 chapter saves (`ChapterSave`, `Campaign`,
+  units, both convoys) with enums for named values.
 - `crates/fedit-cli`: Subcommand CLI host and atomic file persistence.
 - `crates/fedit-gui`: Desktop graphical interface built on Tauri v2 and Svelte 5
   with Material 3 Expressive motion and typography.
