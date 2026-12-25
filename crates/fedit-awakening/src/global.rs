@@ -130,11 +130,8 @@ impl GlobalSave {
     let Some(resu_pos) = self.resu_offset() else {
       return false;
     };
-    if resu_pos + 5 < self.payload.len() {
-      (self.payload[resu_pos + 5] & 0x02) != 0
-    } else {
-      false
-    }
+    resu_pos + 5 < self.payload.len()
+      && (self.payload[resu_pos + 5] & 0x02) != 0
   }
 
   /// Sets whether the game clear completion flag is unlocked.
@@ -169,11 +166,8 @@ impl GlobalSave {
     let Some(resu_pos) = self.resu_offset() else {
       return false;
     };
-    if resu_pos + 5 < self.payload.len() {
-      (self.payload[resu_pos + 5] & 0x0C) != 0
-    } else {
-      false
-    }
+    resu_pos + 5 < self.payload.len()
+      && (self.payload[resu_pos + 5] & 0x0C) != 0
   }
 
   /// Sets whether the Lunatic+ difficulty tier is unlocked.
@@ -211,11 +205,8 @@ impl GlobalSave {
     let Some(resu_pos) = self.resu_offset() else {
       return false;
     };
-    if resu_pos + 6 < self.payload.len() {
-      (self.payload[resu_pos + 6] & 0x08) != 0
-    } else {
-      false
-    }
+    resu_pos + 6 < self.payload.len()
+      && (self.payload[resu_pos + 6] & 0x08) != 0
   }
 
   /// Sets whether Japanese voice acting is enabled in system settings.

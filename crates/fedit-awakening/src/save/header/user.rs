@@ -129,11 +129,7 @@ impl<'a> UserRef<'a> {
     let Some(b2) = raw_block2_offset(self.raw) else {
       return false;
     };
-    if b2 + 0x64 < self.raw.len() {
-      (self.raw[b2 + 0x64] & 0x01) != 0
-    } else {
-      false
-    }
+    b2 + 0x64 < self.raw.len() && (self.raw[b2 + 0x64] & 0x01) != 0
   }
 
   /// Current campaign chapter index.
