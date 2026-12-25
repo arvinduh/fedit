@@ -1,5 +1,7 @@
 //! Units, sorted into groups by where they are: the `TINU` block.
 
+use std::fmt;
+
 use fedit_save;
 
 use crate::error;
@@ -27,6 +29,18 @@ pub enum GroupKind {
   Absent,
   /// Killed by the story.
   KilledByStory,
+}
+
+impl fmt::Display for GroupKind {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(match self {
+      Self::Deployed => "Deployed",
+      Self::Living => "In the army",
+      Self::Fallen => "Fallen",
+      Self::Absent => "Absent",
+      Self::KilledByStory => "Killed by the story",
+    })
+  }
 }
 
 impl GroupKind {

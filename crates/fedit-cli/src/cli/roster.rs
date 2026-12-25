@@ -1,14 +1,14 @@
 //! Character unit roster inspection command.
 
-use std::fs;
-use std::io;
 use std::path;
 
-use awakening;
 use clap;
+use fedit_core;
 use serde_json;
 
 use crate::cli::error;
+use crate::cli::open;
+use crate::cli::view;
 
 /// Arguments for the `roster` subcommand.
 #[derive(Debug, clap::Args)]
@@ -27,16 +27,15 @@ impl RosterArgs {
   ///
   /// Returns an error if the save file cannot be read or parsed.
   pub fn run(self) -> Result<(), error::Error> {
-    if self.file.is_dir() {
-      return Err(
-        io::Error::new(
-          io::ErrorKind::InvalidInput,
-          "directories not supported; pass a single save slot file",
-        )
-        .into(),
-      );
-    }
-    let slot = awakening::Save::from_bytes(&fs::read(&self.file)?)?;
+    let slot = match open::open(&self.file)? {
+      fedit_core::SaveFile::Fates(save) => {
+        return view::fates::print_roster(&save, self.json);
+      }
+      fedit_core::SaveFile::Echoes(save) => {
+        return view::echoes::print_roster(&save, self.json);
+      }
+      other => other.into_editable()?,
+    };
     if self.json {
       let rows: Vec<serde_json::Value> = slot
         .player_units()

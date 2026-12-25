@@ -3,13 +3,13 @@
 //! Applies in-place mutations (gold, avatar name, difficulty) to save slots.
 
 use std::fs;
-use std::io;
 use std::path;
 
 use awakening;
 use clap;
 
 use crate::cli::error;
+use crate::cli::open;
 use crate::cli::write;
 
 /// CLI difficulty setting argument.
@@ -71,15 +71,7 @@ impl EditArgs {
   ///
   /// Returns an error if the save file cannot be read or mutated.
   pub fn run(self) -> Result<(), error::Error> {
-    if self.file.is_dir() {
-      return Err(
-        io::Error::new(
-          io::ErrorKind::InvalidInput,
-          "directories not supported; pass a single save slot file",
-        )
-        .into(),
-      );
-    }
+    let slot = open::open(&self.file)?.into_editable()?;
     if self.backup
       && (self.output.is_none() || self.output.as_ref() == Some(&self.file))
     {
@@ -87,9 +79,6 @@ impl EditArgs {
       fs::copy(&self.file, &bak)?;
       println!("Backup created at {}", bak.display());
     }
-
-    let bytes = fs::read(&self.file)?;
-    let slot = awakening::Save::from_bytes(&bytes)?;
 
     let mut edits = Vec::new();
     if let Some(gold) = self.gold {

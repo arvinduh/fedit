@@ -2,6 +2,8 @@
 //!
 //! Both armies share the groups. A unit's own record says which army it is in.
 
+use std::fmt;
+
 use fedit_save;
 
 use crate::error;
@@ -28,6 +30,16 @@ pub enum GroupKind {
   /// Public saves only hold the two groups above, so it isn't known which number
   /// fallen units get.
   Other(u8),
+}
+
+impl fmt::Display for GroupKind {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Deployed => f.pad("Deployed"),
+      Self::Undeployed => f.pad("Not deployed"),
+      Self::Other(value) => write!(f, "Group {value}"),
+    }
+  }
 }
 
 impl GroupKind {

@@ -1,5 +1,7 @@
 //! The two armies the player leads.
 
+use std::fmt;
+
 /// One of the two armies the player leads.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Army {
@@ -9,7 +11,19 @@ pub enum Army {
   Celica,
 }
 
+impl fmt::Display for Army {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(match self {
+      Self::Alm => "Alm",
+      Self::Celica => "Celica",
+    })
+  }
+}
+
 impl Army {
+  /// Both armies, in the order the save keeps them.
+  pub const ALL: [Self; 2] = [Self::Alm, Self::Celica];
+
   /// Reads the number the save uses for an army.
   pub(crate) const fn from_number(number: u8) -> Option<Self> {
     match number {

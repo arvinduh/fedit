@@ -1,14 +1,16 @@
 //! Convoy storage inspection command.
 
 use std::fs;
-use std::io;
 use std::path;
 
 use awakening;
 use clap;
+use fedit_core;
 use serde_json;
 
 use crate::cli::error;
+use crate::cli::open;
+use crate::cli::view;
 use crate::cli::write;
 
 /// Arguments for the `convoy` subcommand.
@@ -40,22 +42,13 @@ impl ConvoyArgs {
   ///
   /// Returns an error if the save file cannot be read or parsed.
   pub fn run(self) -> Result<(), error::Error> {
-    if self.file.is_dir() {
-      return Err(
-        io::Error::new(
-          io::ErrorKind::InvalidInput,
-          "directories not supported; pass a single save slot file",
-        )
-        .into(),
-      );
-    }
     if let (Some(target), Some(uses)) = (self.item, self.uses) {
+      let slot = open::open(&self.file)?.into_editable()?;
       if self.backup {
         let bak = self.file.with_extension("bak");
         fs::copy(&self.file, &bak)?;
         println!("Backup created at {}", bak.display());
       }
-      let slot = awakening::Save::from_bytes(&fs::read(&self.file)?)?;
       let edit = awakening::Edit::Convoy {
         item: awakening::convoy::ItemType::from_id(target),
         uses,
@@ -64,7 +57,15 @@ impl ConvoyArgs {
       println!("Updated convoy item {target} uses to {uses}");
       return Ok(());
     }
-    let slot = awakening::Save::from_bytes(&fs::read(&self.file)?)?;
+    let slot = match open::open(&self.file)? {
+      fedit_core::SaveFile::Fates(save) => {
+        return view::fates::print_convoy(&save, self.json);
+      }
+      fedit_core::SaveFile::Echoes(save) => {
+        return view::echoes::print_convoy(&save, self.json);
+      }
+      other => other.into_editable()?,
+    };
     if self.json {
       let rows: Vec<serde_json::Value> = slot
         .convoy()

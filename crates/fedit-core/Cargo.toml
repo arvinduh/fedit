@@ -5,6 +5,10 @@ edition.workspace = true
 
 [dependencies]
 awakening.workspace = true
+fedit-compress.workspace = true
+fedit-echoes.workspace = true
+fedit-fates.workspace = true
+fedit-save.workspace = true
 sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true

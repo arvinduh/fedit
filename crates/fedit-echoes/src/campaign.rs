@@ -3,6 +3,7 @@
 //! Owns play time, act, turns, difficulty, money and the player's name. The
 //! block goes on with script variables, shops and map state, which aren't read.
 
+use std::fmt;
 use std::time;
 
 use fedit_save;
@@ -38,6 +39,15 @@ pub enum Difficulty {
   Hard,
 }
 
+impl fmt::Display for Difficulty {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(match self {
+      Self::Normal => "Normal",
+      Self::Hard => "Hard",
+    })
+  }
+}
+
 impl Difficulty {
   /// Reads a difficulty.
   const fn parse(value: u8) -> Result<Self, error::Error> {
@@ -69,6 +79,12 @@ impl Marks {
     let gold = cursor.u16()?;
     let silver = cursor.u16()?;
     Ok(Self { gold, silver })
+  }
+}
+
+impl fmt::Display for Marks {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    write!(f, "{} gold, {} silver", self.gold, self.silver)
   }
 }
 

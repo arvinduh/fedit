@@ -1,7 +1,16 @@
 # fedit
 
-A modular Rust toolchain for Nintendo 3DS _Fire Emblem: Awakening_ save
-archives.
+A modular Rust toolchain for Nintendo 3DS _Fire Emblem_ save files.
+
+| Game                          | View                  | Edit |
+| ----------------------------- | --------------------- | ---- |
+| _Awakening_                   | Chapter, battle saves | Yes  |
+| _Fates_ (all three routes)    | Chapter saves         | No   |
+| _Echoes: Shadows of Valentia_ | Chapter saves         | No   |
+
+`inspect`, `roster`, `unit` and `convoy` work out which game a save is from.
+_Fates_ and _Echoes_ keep only the stat points a unit gained, not its base stats,
+so `fedit` shows those points instead of the totals in the game.
 
 ## Usage
 

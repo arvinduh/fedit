@@ -1188,6 +1188,9 @@ dependencies = [
  "fedit-awakening",
  "fedit-compress",
  "fedit-core",
+ "fedit-echoes",
+ "fedit-fates",
+ "fedit-save",
  "log",
  "serde",
  "serde_json",
@@ -1207,6 +1210,10 @@ name = "fedit-core"
 version = "0.1.0"
 dependencies = [
  "fedit-awakening",
+ "fedit-compress",
+ "fedit-echoes",
+ "fedit-fates",
+ "fedit-save",
  "serde",
  "serde_json",
  "sha2",
