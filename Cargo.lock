@@ -1194,6 +1194,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fedit-fates"
+version = "0.1.0"
+dependencies = [
+ "fedit-compress",
+ "fedit-save",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "fedit-gui"
 version = "0.1.0"
 dependencies = [
@@ -1206,6 +1215,14 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+]
+
+[[package]]
+name = "fedit-save"
+version = "0.1.0"
+dependencies = [
+ "fedit-compress",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
