@@ -22,6 +22,21 @@ const RECORD_LEN: usize = 0x10;
 /// Length of the data after the cleared chapters.
 const TAIL_LEN: usize = 0x14E;
 
+/// Offset of the flags that hold the mode, after the cleared chapters.
+const FLAGS: usize = 0xE5;
+
+/// Offset of the difficulty, after the cleared chapters.
+const DIFFICULTY: usize = 0xEA;
+
+/// Offset of the route, after the cleared chapters.
+const ROUTE: usize = 0xEB;
+
+/// Offset of the gold, after the cleared chapters.
+const GOLD: usize = 0xEE;
+
+/// Most gold the game lets the player hold.
+pub const MAX_GOLD: u32 = 999_999;
+
 /// Which version of the story is being played.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Route {
@@ -85,6 +100,86 @@ impl fmt::Display for Mode {
   }
 }
 
+impl Difficulty {
+  /// Every difficulty, easiest first.
+  pub const ALL: [Self; 3] = [Self::Normal, Self::Hard, Self::Lunatic];
+
+  /// Reads a difficulty.
+  const fn parse(value: u8) -> Result<Self, error::Error> {
+    match value {
+      0 => Ok(Self::Normal),
+      1 => Ok(Self::Hard),
+      2 => Ok(Self::Lunatic),
+      _ => Err(error::Error::UnknownValue {
+        field: "difficulty",
+        value,
+      }),
+    }
+  }
+
+  /// Returns the number the save uses.
+  pub(crate) const fn number(self) -> u8 {
+    match self {
+      Self::Normal => 0,
+      Self::Hard => 1,
+      Self::Lunatic => 2,
+    }
+  }
+}
+
+impl Mode {
+  /// Every mode, hardest first.
+  pub const ALL: [Self; 3] = [Self::Classic, Self::Casual, Self::Phoenix];
+
+  /// Flags that hold the mode. The others in the byte change during play, so
+  /// they say nothing about it.
+  const FLAGS: u8 = 0x0C;
+
+  /// Reads the mode from its flags.
+  const fn from_flags(flags: u8) -> Self {
+    if flags & 0x08 != 0 {
+      Self::Phoenix
+    } else if flags & 0x04 != 0 {
+      Self::Casual
+    } else {
+      Self::Classic
+    }
+  }
+
+  /// Returns the flags that hold the mode.
+  pub(crate) const fn flags(self) -> u8 {
+    match self {
+      Self::Classic => 0,
+      Self::Casual => 0x04,
+      Self::Phoenix => 0x0C,
+    }
+  }
+}
+
+impl Route {
+  /// Reads a route.
+  const fn parse(value: u8) -> Result<Self, error::Error> {
+    match value {
+      0 => Ok(Self::Birthright),
+      1 => Ok(Self::Conquest),
+      2 => Ok(Self::Revelation),
+      _ => Err(error::Error::UnknownValue {
+        field: "route",
+        value,
+      }),
+    }
+  }
+
+  /// Returns the number the save uses.
+  pub(crate) const fn number(self) -> u8 {
+    match self {
+      Self::Birthright => 0,
+      Self::Conquest => 1,
+      Self::Revelation => 2,
+    }
+  }
+}
+
 /// A chapter the player has cleared.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ClearedChapter {
@@ -123,6 +218,10 @@ pub struct Campaign {
   mode: Mode,
   /// Gold held.
   gold: u32,
+  /// Offset in the block of the data after the cleared chapters.
+  tail_offset: usize,
+  /// Data after the cleared chapters, with the values above in it.
+  tail: [u8; TAIL_LEN],
 }
 
 impl Campaign {
@@ -142,18 +241,52 @@ impl Campaign {
       .map(|_| cursor.array().map(|bytes| ClearedChapter { bytes }))
       .collect::<Result<_, _>>()
       .map_err(damaged)?;
+    let tail_offset = cursor.offset();
     let tail: [u8; TAIL_LEN] = cursor.array().map_err(damaged)?;
     cursor.finish().map_err(damaged)?;
-    let gold = [tail[0xEE], tail[0xEF], tail[0xF0], tail[0xF1]];
+    let gold = std::array::from_fn(|byte| tail[GOLD + byte]);
     Ok(Self {
       frames,
       chapter,
       cleared,
-      route: parse_route(tail[0xEB])?,
-      difficulty: parse_difficulty(tail[0xEA])?,
-      mode: parse_mode(tail[0xE5]),
+      route: Route::parse(tail[ROUTE])?,
+      difficulty: Difficulty::parse(tail[DIFFICULTY])?,
+      mode: Mode::from_flags(tail[FLAGS]),
       gold: u32::from_le_bytes(gold),
+      tail_offset,
+      tail,
     })
+  }
+
+  /// Writes the values that can be changed back to the campaign block.
+  pub(crate) fn store(
+    &self,
+    index: &mut fedit_save::BlockIndex,
+  ) -> Result<(), fedit_save::Error> {
+    index.write(TAG, self.tail_offset, &self.tail)
+  }
+
+  /// Sets the gold held.
+  pub(crate) fn set_gold(&mut self, gold: u32) {
+    self.gold = gold;
+    self.tail[GOLD..GOLD + 4].copy_from_slice(&gold.to_le_bytes());
+  }
+
+  /// Sets the difficulty.
+  pub(crate) const fn set_difficulty(&mut self, difficulty: Difficulty) {
+    self.difficulty = difficulty;
+    self.tail[DIFFICULTY] = difficulty.number();
+  }
+
+  /// Sets what happens to units that fall in battle.
+  pub(crate) const fn set_mode(&mut self, mode: Mode) {
+    self.mode = mode;
+    self.tail[FLAGS] = self.tail[FLAGS] & !Mode::FLAGS | mode.flags();
+  }
+
+  /// Returns the play time in frames.
+  pub(crate) const fn frames(&self) -> u32 {
+    self.frames
   }
 
   /// Returns the play time.
@@ -198,43 +331,5 @@ impl Campaign {
   #[must_use]
   pub const fn gold(&self) -> u32 {
     self.gold
-  }
-}
-
-/// Reads a route.
-const fn parse_route(value: u8) -> Result<Route, error::Error> {
-  match value {
-    0 => Ok(Route::Birthright),
-    1 => Ok(Route::Conquest),
-    2 => Ok(Route::Revelation),
-    _ => Err(error::Error::UnknownValue {
-      field: "route",
-      value,
-    }),
-  }
-}
-
-/// Reads a difficulty.
-const fn parse_difficulty(value: u8) -> Result<Difficulty, error::Error> {
-  match value {
-    0 => Ok(Difficulty::Normal),
-    1 => Ok(Difficulty::Hard),
-    2 => Ok(Difficulty::Lunatic),
-    _ => Err(error::Error::UnknownValue {
-      field: "difficulty",
-      value,
-    }),
-  }
-}
-
-/// Reads the mode from its flags. The other flags in the byte change during
-/// play, so they say nothing about the mode.
-const fn parse_mode(flags: u8) -> Mode {
-  if flags & 0x08 != 0 {
-    Mode::Phoenix
-  } else if flags & 0x04 != 0 {
-    Mode::Casual
-  } else {
-    Mode::Classic
   }
 }

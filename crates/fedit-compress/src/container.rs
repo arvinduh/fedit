@@ -56,9 +56,13 @@ pub fn unpack(raw: &[u8]) -> Result<Container, error::Error> {
 
 /// Repacks preview bytes and payload bytes into a PMOC container archive.
 ///
+/// The archive is unpacked again before it is returned, so one that can't be
+/// read back is never handed out.
+///
 /// # Errors
 ///
-/// Fails if payload length overflows 24 bits or compression fails.
+/// Fails if payload length overflows 24 bits, compression fails, or the archive
+/// doesn't unpack to the same bytes.
 pub fn repack(preview: &[u8], payload: &[u8]) -> Result<Vec<u8>, error::Error> {
   let compressed = huffman::compress(payload)?;
   let d_len = u32::try_from(payload.len())
@@ -72,5 +76,9 @@ pub fn repack(preview: &[u8], payload: &[u8]) -> Result<Vec<u8>, error::Error> {
   out.extend_from_slice(preview);
   out.extend_from_slice(&hdr.to_bytes());
   out.extend_from_slice(&compressed);
+  let unpacked = unpack(&out)?;
+  if unpacked.preview != preview || unpacked.payload != payload {
+    return Err(error::Error::UnpacksDifferently);
+  }
   Ok(out)
 }

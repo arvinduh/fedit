@@ -9,6 +9,7 @@
 
 use std::slice;
 
+use fedit_save::edit;
 use fedit_save::problem;
 
 use crate::save::AvatarCustomization;
@@ -278,6 +279,26 @@ pub enum BattleEdit {
 /// What an accepted edit led to.
 pub type Applied = problem::Applied<Rule, Edit>;
 
+impl edit::Editable for Save {
+  type Edit = Edit;
+  type Rule = Rule;
+  type Error = Error;
+
+  const READS_BACK: Rule = Rule::ReadsBack;
+
+  fn change(&mut self, edit: &Edit, _: &edit::Permit) -> Result<(), Error> {
+    self.change_unchecked(edit)
+  }
+
+  fn find_problems(&self) -> Vec<Problem> {
+    self.problems()
+  }
+
+  fn read_back(&self) -> Result<(), String> {
+    self.stored_correctly()
+  }
+}
+
 impl Save {
   /// Makes one edit, or changes nothing if the edit isn't safe.
   ///
@@ -331,8 +352,7 @@ impl Save {
   ///
   /// Same as [`Self::apply`].
   pub fn apply_all(&mut self, edits: &[Edit]) -> Result<Applied, Error> {
-    let draft = self.edited(edits)?;
-    self.replace_with(draft)
+    edit::apply_all(self, edits)
   }
 
   /// Makes several edits as one step, together with the first fix offered for
@@ -345,48 +365,11 @@ impl Save {
     &mut self,
     edits: &[Edit],
   ) -> Result<Applied, Error> {
-    let mut draft = self.edited(edits)?;
-    let mut fixed = Vec::new();
-    for problem in self.problems_added_by(&draft) {
-      if let Some(fix) = problem.fixes.first() {
-        draft.change(&fix.edit)?;
-        fixed.push(problem);
-      }
-    }
-    let applied = self.replace_with(draft)?;
-    Ok(Applied { fixed, ..applied })
-  }
-
-  /// Returns an unchecked copy of the save with the edits made.
-  fn edited(&self, edits: &[Edit]) -> Result<Self, Error> {
-    let mut draft = self.clone();
-    for edit in edits {
-      draft.change(edit)?;
-    }
-    Ok(draft)
-  }
-
-  /// Replaces the save with an edited copy if nothing blocks the copy.
-  fn replace_with(&mut self, draft: Self) -> Result<Applied, Error> {
-    draft.checked_payload()?;
-    let warnings = self.problems_added_by(&draft);
-    *self = draft;
-    Ok(Applied {
-      fixed: Vec::new(),
-      warnings,
-    })
-  }
-
-  /// Lists the problems of an edited copy that this save doesn't have.
-  fn problems_added_by(&self, draft: &Self) -> Vec<Problem> {
-    let before = self.problems();
-    let mut problems = draft.problems();
-    problems.retain(|new| !before.iter().any(|old| old.is_same_fault(new)));
-    problems
+    edit::apply_all_with_fixes(self, edits)
   }
 
   /// Makes one change without checking the result.
-  fn change(&mut self, edit: &Edit) -> Result<(), Error> {
+  fn change_unchecked(&mut self, edit: &Edit) -> Result<(), Error> {
     match edit {
       Edit::Gold(gold) => self.set_gold(*gold),
       Edit::Renown(renown) => self.set_renown(*renown),

@@ -142,3 +142,29 @@ named::named! {
     Grandmaster = 127, "Grandmaster";
   }
 }
+
+impl Class {
+  /// Returns the highest level its units can reach without Eternal Seals.
+  ///
+  /// Special classes, which have nothing to promote to or from, go up to 40.
+  #[must_use]
+  pub const fn level_limit(self) -> u8 {
+    match self {
+      Self::Songstress
+      | Self::DreadFighterMale
+      | Self::DreadFighterFemale
+      | Self::DarkFalconMale
+      | Self::DarkFalconFemale
+      | Self::Ballistician
+      | Self::Witch
+      | Self::Lodestar
+      | Self::Vanguard
+      | Self::GreatLord
+      | Self::Grandmaster
+      | Self::BlightDragon
+      | Self::NohrianKing
+      | Self::EmptyVessel => 40,
+      _ => 20,
+    }
+  }
+}

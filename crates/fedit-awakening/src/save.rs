@@ -148,9 +148,6 @@ pub enum Error {
   /// Paralogue lifecycle error.
   #[error(transparent)]
   Paralogue(#[from] social::paralogue::Error),
-  /// Packed save didn't open as the same save.
-  #[error("the packed save doesn't match the edited save")]
-  PackedIncorrectly,
   /// Container decompression or packing error.
   #[error(transparent)]
   Compress(#[from] fedit_compress::Error),
@@ -228,22 +225,17 @@ impl Save {
   /// Packs the save into the contents of a save file.
   ///
   /// Every edit was already checked when it was made. The check runs once more
-  /// here, and the packed file is opened again, so that a mistake in fedit stops
-  /// the write instead of reaching the file.
+  /// here, so that a mistake in fedit stops the write instead of reaching the
+  /// file.
   ///
   /// # Errors
   ///
   /// Returns [`Error::Rejected`] if the check fails, or [`Error::Compress`] if
   /// the save can't be packed.
   pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
-    let payload = self.checked_payload()?;
-    let bytes = fedit_compress::repack(&self.preview, &payload)?;
-    let packed = fedit_compress::unpack(&bytes)?;
-    if packed.preview == self.preview && packed.payload == payload {
-      Ok(bytes)
-    } else {
-      Err(Error::PackedIncorrectly)
-    }
+    fedit_save::edit::check(self)?;
+    let payload = self.payload_bytes()?;
+    Ok(fedit_compress::repack(&self.preview, &payload)?)
   }
 
   /// Serializes the payload, without checking it.

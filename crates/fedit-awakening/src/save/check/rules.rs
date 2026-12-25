@@ -3,12 +3,9 @@
 //! Each function looks at a whole save on its own terms. Telling new problems
 //! from those the save was opened with is up to the caller.
 
-use fedit_save::problem;
-
 use crate::save::Edit;
 use crate::save::Save;
 use crate::save::UnitEdit;
-use crate::save::check::Fix;
 use crate::save::check::Problem;
 use crate::save::check::Rule;
 use crate::save::check::UnitId;
@@ -55,46 +52,14 @@ pub(super) fn find(save: &Save) -> Vec<Problem> {
   problems
 }
 
-/// Builds a problem that stops an edit.
-pub(super) fn blocked(
-  rule: Rule,
-  subject: impl Into<String>,
-  detail: impl Into<String>,
-) -> Problem {
-  Problem {
-    severity: problem::Severity::Block,
-    rule,
-    subject: subject.into(),
-    detail: detail.into(),
-    fixes: Vec::new(),
-    existing: false,
-  }
-}
-
-/// Builds a problem that the person should only be told about.
-pub(super) fn warning(
-  rule: Rule,
-  subject: impl Into<String>,
-  detail: impl Into<String>,
-) -> Problem {
-  Problem {
-    severity: problem::Severity::Warn,
-    ..blocked(rule, subject, detail)
-  }
-}
-
 /// Adds a change to a unit as a fix for a problem.
 fn with_fix(
-  mut problem: Problem,
+  problem: Problem,
   description: impl Into<String>,
   unit: UnitId,
   edit: UnitEdit,
 ) -> Problem {
-  problem.fixes.push(Fix {
-    description: description.into(),
-    edit: Edit::Unit(unit, edit),
-  });
-  problem
+  problem.with_fix(description, Edit::Unit(unit, edit))
 }
 
 /// Names a unit by character and place, since enemies share one name.
@@ -113,19 +78,23 @@ fn army(save: &Save) -> Vec<Problem> {
     save.groups().army().map(Unit::character).collect();
   let mut problems = Vec::new();
   if !army.contains(&Character::Chrom) {
-    problems.push(blocked(Rule::StoryUnits, "army", "Chrom is missing"));
+    problems.push(Problem::block(Rule::StoryUnits, "army", "Chrom is missing"));
   }
   let robins = army.iter().filter(|c| c.is_robin()).count();
   if robins != 1 {
     let detail = format!("there must be one Robin, not {robins}");
-    problems.push(blocked(Rule::StoryUnits, "army", detail));
+    problems.push(Problem::block(Rule::StoryUnits, "army", detail));
   }
   let max = roster::MAX_ROSTER_CAPACITY;
   for group in Group::ALL {
     let count = save.groups().group(group).len();
     if count > max {
       let detail = format!("{count} units is more than the limit of {max}");
-      problems.push(blocked(Rule::ArmySize, format!("{group} units"), detail));
+      problems.push(Problem::block(
+        Rule::ArmySize,
+        format!("{group} units"),
+        detail,
+      ));
     }
   }
 
@@ -135,7 +104,7 @@ fn army(save: &Save) -> Vec<Problem> {
     && robin.gender() == morgan.gender()
   {
     let detail = "must not have the same gender as Robin";
-    problems.push(blocked(Rule::MorganGender, "Morgan", detail));
+    problems.push(Problem::block(Rule::MorganGender, "Morgan", detail));
   }
 
   let mut seen = Vec::new();
@@ -145,7 +114,11 @@ fn army(save: &Save) -> Vec<Problem> {
     }
     if seen.contains(&character) {
       let detail = "appears more than once";
-      problems.push(blocked(Rule::UniqueCharacter, character.name(), detail));
+      problems.push(Problem::block(
+        Rule::UniqueCharacter,
+        character.name(),
+        detail,
+      ));
     }
     seen.push(character);
   }
@@ -156,7 +129,7 @@ fn army(save: &Save) -> Vec<Problem> {
 fn forge_table(save: &Save) -> Vec<Problem> {
   let mut problems = Vec::new();
   let mut report = |subject: String, detail: String| {
-    problems.push(blocked(Rule::ForgeTable, subject, detail));
+    problems.push(Problem::block(Rule::ForgeTable, subject, detail));
   };
   let max = convoy::MAX_FORGED_COUNT;
   if save.forges.len() > max {
@@ -228,12 +201,12 @@ fn item_id(save: &Save, item: convoy::Item, subject: &str) -> Option<Problem> {
     ItemRef::MissingForge(position) => {
       let detail =
         format!("holds forged weapon {position}, which doesn't exist");
-      Some(blocked(Rule::ForgeExists, subject, detail))
+      Some(Problem::block(Rule::ForgeExists, subject, detail))
     }
     ItemRef::Unknown => {
       let detail =
         format!("holds item {}, which fedit doesn't know", item.id());
-      Some(blocked(Rule::KnownId, subject, detail))
+      Some(Problem::block(Rule::KnownId, subject, detail))
     }
   }
 }
@@ -262,7 +235,7 @@ fn items(save: &Save, unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
   {
     let detail = format!("a {} can't use the equipped {base}", unit.class());
     problems.push(with_fix(
-      blocked(Rule::EquippedItem, name, detail),
+      Problem::block(Rule::EquippedItem, name, detail),
       "unequip it",
       id,
       UnitEdit::Equip(None),
@@ -276,12 +249,12 @@ fn unknown_ids(unit: &Unit, name: &str) -> Vec<Problem> {
   let mut problems = Vec::new();
   if let Class::Unknown(id) = unit.class() {
     let detail = format!("has class {id}, which fedit doesn't know");
-    problems.push(blocked(Rule::KnownId, name, detail));
+    problems.push(Problem::block(Rule::KnownId, name, detail));
   }
   for skill in unit.skills().iter().chain(unit.repertoire()) {
     if let Skill::Unknown(id) = skill {
       let detail = format!("has skill {id}, which fedit doesn't know");
-      problems.push(blocked(Rule::KnownId, name, detail));
+      problems.push(Problem::block(Rule::KnownId, name, detail));
     }
   }
   problems
@@ -297,7 +270,7 @@ fn weapon_ranks(unit: &Unit, name: &str) -> Vec<Problem> {
       let detail = format!(
         "{exp} weapon experience is above the limit of {MAX_WEAPON_EXP}"
       );
-      blocked(Rule::WeaponRank, name, detail)
+      Problem::block(Rule::WeaponRank, name, detail)
     })
     .collect()
 }
@@ -307,15 +280,15 @@ fn class(unit: &Unit, name: &str) -> Option<Problem> {
   let class = unit.class();
   if !class.is_eligible(unit.gender()) {
     let detail = format!("the {class} class doesn't match their gender");
-    return Some(blocked(Rule::ClassAllowed, name, detail));
+    return Some(Problem::block(Rule::ClassAllowed, name, detail));
   }
   if class.is_enemy_only() {
     let detail = format!("{class} is not a class for playable units");
-    return Some(blocked(Rule::ClassAllowed, name, detail));
+    return Some(Problem::block(Rule::ClassAllowed, name, detail));
   }
   (!is_usual(class, unit.character())).then(|| {
     let detail = format!("doesn't normally have the {class} class");
-    warning(Rule::ClassUsual, name, detail)
+    Problem::warn(Rule::ClassUsual, name, detail)
   })
 }
 
@@ -354,7 +327,7 @@ fn level(unit: &Unit, id: UnitId, name: &str) -> Option<Problem> {
       unit.class()
     );
     with_fix(
-      blocked(Rule::LevelLimit, name, detail),
+      Problem::block(Rule::LevelLimit, name, detail),
       format!("lower it to {max}"),
       id,
       UnitEdit::Level(max),
@@ -388,7 +361,7 @@ fn stats(unit: &Unit, name: &str) -> Vec<Problem> {
       (total > cap).then(|| {
         let detail =
           format!("{:?} {total} is above the cap of {cap}{note}", stat.kind());
-        warning(Rule::StatCap, name, detail)
+        Problem::warn(Rule::StatCap, name, detail)
       })
     })
     .collect()
@@ -412,10 +385,10 @@ fn current_hp(
   let tonic = if save.is_bookmark() { TONIC_HP } else { 0 };
   let problem = if current == 0 || current > max + tonic {
     let detail = format!("current HP {current} is outside 1 to {max}");
-    blocked(Rule::CurrentHp, name, detail)
+    Problem::block(Rule::CurrentHp, name, detail)
   } else if current < max && !save.is_bookmark() {
     let detail = format!("starts the next chapter at {current} of {max} HP");
-    warning(Rule::CurrentHp, name, detail)
+    Problem::warn(Rule::CurrentHp, name, detail)
   } else {
     return None;
   };
@@ -437,11 +410,11 @@ fn skills(unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
     };
     if equipped[..slot].contains(&skill) {
       let detail = format!("{} is equipped twice", skill.name());
-      let problem = blocked(Rule::SkillOnce, name, detail);
+      let problem = Problem::block(Rule::SkillOnce, name, detail);
       problems.push(with_fix(problem, "remove the copy", id, clear));
     } else if !unit.has_learned(skill) {
       let detail = format!("{} is equipped but not learned", skill.name());
-      let problem = blocked(Rule::SkillLearned, name, detail);
+      let problem = Problem::block(Rule::SkillLearned, name, detail);
       let learn = UnitEdit::Learn(skill);
       let problem = with_fix(problem, "learn it", id, learn);
       problems.push(with_fix(problem, "unequip it", id, clear));

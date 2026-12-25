@@ -4,11 +4,8 @@ use crate::save::Edit;
 use crate::save::ParalogueState;
 use crate::save::Save;
 use crate::save::campaign::PARALOGUE_COUNT;
-use crate::save::check::Fix;
 use crate::save::check::Problem;
 use crate::save::check::Rule;
-use crate::save::check::rules::blocked;
-use crate::save::check::rules::warning;
 use crate::save::roster::Character;
 use crate::save::roster::Unit;
 use crate::save::social::SupportRank;
@@ -50,7 +47,7 @@ fn matching(a: &Unit, b: &Unit) -> Option<Problem> {
   let (points_a, points_b) = (a.support_points(in_a), b.support_points(in_b));
   (points_a != points_b).then(|| {
     let detail = format!("have {points_a} and {points_b} support points");
-    blocked(Rule::SupportMatches, pair(a_id, b_id), detail)
+    Problem::block(Rule::SupportMatches, pair(a_id, b_id), detail)
   })
 }
 
@@ -60,7 +57,7 @@ fn spouses(save: &Save, character: Character) -> Option<Problem> {
   (spouses.len() > 1).then(|| {
     let names: Vec<&str> = spouses.iter().map(|s| s.name()).collect();
     let detail = format!("is married to {}", names.join(" and "));
-    blocked(Rule::OneSpouse, character.name(), detail)
+    Problem::block(Rule::OneSpouse, character.name(), detail)
   })
 }
 
@@ -77,18 +74,16 @@ fn have_support(save: &Save, a: Character, b: Character) -> bool {
 /// Builds the problem of a support between family members.
 fn family_problem(a: Character, b: Character, relation: &str) -> Problem {
   let detail = format!("are {relation}, who don't support each other this way");
-  let mut problem = blocked(Rule::SupportFamily, pair(a, b), detail);
-  if support::places(a, b).is_ok() {
-    problem.fixes.push(Fix {
-      description: "remove their support".to_string(),
-      edit: Edit::Support {
-        a,
-        b,
-        rank: SupportRank::None,
-      },
-    });
+  let problem = Problem::block(Rule::SupportFamily, pair(a, b), detail);
+  if support::places(a, b).is_err() {
+    return problem;
   }
-  problem
+  let edit = Edit::Support {
+    a,
+    b,
+    rank: SupportRank::None,
+  };
+  problem.with_fix("remove their support", edit)
 }
 
 /// Checks that a child has no usual support with its parents.
@@ -121,7 +116,7 @@ fn parents(save: &Save, child: &Unit) -> Option<Problem> {
   let rank = save.support(father, mother).ok()?;
   (rank != SupportRank::S).then(|| {
     let detail = format!("their parents {father} and {mother} aren't married");
-    blocked(Rule::ParentsMarried, child.character().name(), detail)
+    Problem::block(Rule::ParentsMarried, child.character().name(), detail)
   })
 }
 
@@ -134,27 +129,24 @@ fn paralogue(save: &Save, number: u8) -> Option<Problem> {
     || format!("paralogue {number}"),
     |child| format!("paralogue {number} ({child})"),
   );
-  let (mut problem, state, description) = match (
+  let (problem, state, description) = match (
     save.paralogue_state(number).ok()?,
     save.paralogue_need(number),
   ) {
     (ParalogueState::Unlocked, ParalogueNeed::Missing(reason)) => {
       let detail = format!("is unlocked, but {reason}");
-      let problem = blocked(Rule::ParalogueReached, subject, detail);
+      let problem = Problem::block(Rule::ParalogueReached, subject, detail);
       (problem, ParalogueState::Locked, "lock it")
     }
     (ParalogueState::Locked, ParalogueNeed::Nothing) => {
       let detail = "is locked, but the story has reached it";
-      let problem = warning(Rule::ParalogueOpen, subject, detail);
+      let problem = Problem::warn(Rule::ParalogueOpen, subject, detail);
       (problem, ParalogueState::Unlocked, "unlock it")
     }
     _ => return None,
   };
-  if !save.is_bookmark() {
-    problem.fixes.push(Fix {
-      description: description.to_string(),
-      edit: Edit::Paralogue { number, state },
-    });
+  if save.is_bookmark() {
+    return Some(problem);
   }
-  Some(problem)
+  Some(problem.with_fix(description, Edit::Paralogue { number, state }))
 }

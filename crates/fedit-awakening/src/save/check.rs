@@ -107,7 +107,7 @@ impl Save {
     let loaded = match self.as_loaded() {
       Ok(loaded) => loaded,
       Err(detail) => {
-        return vec![rules::blocked(Rule::ReadsBack, "save", detail)];
+        return vec![Problem::block(Rule::ReadsBack, "save", detail)];
       }
     };
     let existing = rules::find(&loaded);
@@ -116,21 +116,18 @@ impl Save {
       .into_iter()
       .map(|edit| {
         let detail = format!("{edit} is disabled until fedit can store it");
-        rules::blocked(Rule::DisabledEdit, "save", detail)
+        Problem::block(Rule::DisabledEdit, "save", detail)
       })
       .collect();
-    for mut problem in rules::find(self) {
-      if existing.iter().any(|old| old.is_same_fault(&problem)) {
-        if problem.rule == Rule::KnownId {
-          // Data fedit doesn't know is kept as it is, so it's only a problem
-          // when an edit adds it.
-          continue;
-        }
-        problem.existing = true;
-        problem.severity = problem::Severity::Warn;
-      }
-      problems.push(problem);
-    }
+    let mut found = rules::find(self);
+    // Data fedit doesn't know is kept as it is, so it's only a problem when an
+    // edit adds it.
+    found.retain(|problem| {
+      let is_old = existing.iter().any(|old| old.is_same_fault(problem));
+      problem.rule != Rule::KnownId || !is_old
+    });
+    problem::mark_existing(&mut found, &existing);
+    problems.extend(found);
     problems
   }
 
@@ -140,33 +137,16 @@ impl Save {
       .map_err(|err| format!("the opened save can't be read again: {err}"))
   }
 
-  /// Checks the whole save, and returns the payload that stores it.
-  ///
-  /// The payload is read again, so an edit that can't be stored is refused even
-  /// if it breaks no rule.
-  pub(crate) fn checked_payload(&self) -> Result<Vec<u8>, Rejected> {
-    let mut problems = self.problems();
-    if !problems.iter().any(Problem::is_blocking) {
-      match self.stored_payload() {
-        Ok(payload) => return Ok(payload),
-        Err(detail) => {
-          problems.push(rules::blocked(Rule::ReadsBack, "save", detail));
-        }
-      }
-    }
-    Err(Rejected::new(problems))
-  }
-
   /// Serializes the payload, and checks that it holds every value in the save.
-  fn stored_payload(&self) -> Result<Vec<u8>, String> {
+  pub(super) fn stored_correctly(&self) -> Result<(), String> {
     let payload = self
       .payload_bytes()
       .map_err(|err| format!("it can't be stored: {err}"))?;
-    let stored = Self::from_parts(self.preview, payload.clone())
+    let stored = Self::from_parts(self.preview, payload)
       .map_err(|err| format!("it can't be opened again: {err}"))?;
     match self.first_difference(&stored) {
       Some(part) => Err(format!("{part} would not be stored correctly")),
-      None => Ok(payload),
+      None => Ok(()),
     }
   }
 

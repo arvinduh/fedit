@@ -359,3 +359,53 @@ named::named! {
     RobinsPrimer = 346, "Robin's Primer";
   }
 }
+
+/// Highest level a weapon can be forged to.
+pub const MAX_FORGE_LEVEL: u8 = 7;
+
+impl Item {
+  /// Returns the highest forge level it can have, or `None` if it isn't a
+  /// weapon.
+  ///
+  /// The limit is 0 for weapons the smithy doesn't take, and for those that no
+  /// known save has forged.
+  #[must_use]
+  pub const fn forge_limit(self) -> Option<u8> {
+    match self {
+      Self::Siegfried
+      | Self::Yato
+      | Self::NobleYato
+      | Self::BlazingYato
+      | Self::GrimYato
+      | Self::ShadowYato
+      | Self::AlphaYato
+      | Self::OmegaYato
+      | Self::Raijinto
+      | Self::FujinYumi
+      | Self::FujinYumi2
+      | Self::Brynhildr
+      | Self::Falchion
+      | Self::Ragnell
+      | Self::ParallelFalchion
+      | Self::Thoron => Some(0),
+      Self::Ganglari2
+      | Self::MarthsSpatha
+      | Self::IkesBackup
+      | Self::LucinasEstoc
+      | Self::RobinsPrimer => Some(MAX_FORGE_LEVEL),
+      _ => {
+        let number = self.id().0;
+        if number <= Self::IzanasScroll.id().0 {
+          Some(MAX_FORGE_LEVEL)
+        } else if Self::Dragonstone.id().0 <= number
+          && number <= Self::AstralBreath.id().0
+        {
+          // Stones, and the weapons of monsters.
+          Some(0)
+        } else {
+          None
+        }
+      }
+    }
+  }
+}

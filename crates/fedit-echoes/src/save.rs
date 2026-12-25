@@ -2,32 +2,36 @@
 //!
 //! Owns checking that a file is an Echoes chapter save, then reading its blocks.
 //! A save is either read in full or refused, so a value never comes from a
-//! block that was misread.
+//! block that was misread. Changing one is up to [`crate::edit`].
 
 use fedit_compress;
 use fedit_save;
 
 use crate::army;
 use crate::campaign;
+use crate::check;
 use crate::convoy;
 use crate::error;
 use crate::held;
+use crate::preview;
 use crate::roster;
 use crate::unit;
 
 /// An Echoes chapter save.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChapterSave {
-  /// File select header. The campaign block repeats what is known in it.
-  preview: Vec<u8>,
+  /// File select header.
+  pub(crate) preview: preview::Preview,
   /// Campaign progress.
-  campaign: campaign::Campaign,
+  pub(crate) campaign: campaign::Campaign,
   /// Units by where they are.
-  groups: Vec<roster::Group>,
+  pub(crate) groups: Vec<roster::Group>,
   /// Items in storage.
   convoys: convoy::Convoys,
   /// Every block, including those not understood yet.
-  index: fedit_save::BlockIndex,
+  pub(crate) index: fedit_save::BlockIndex,
+  /// What was wrong with the save when it was opened.
+  pub(crate) opened_with: Vec<check::Problem>,
 }
 
 impl ChapterSave {
@@ -50,6 +54,15 @@ impl ChapterSave {
   pub fn from_container(
     container: fedit_compress::Container,
   ) -> Result<Self, error::Error> {
+    let mut save = Self::read(container)?;
+    save.opened_with = check::find(&save);
+    Ok(save)
+  }
+
+  /// Reads an unpacked save, without looking for problems in it.
+  pub(crate) fn read(
+    container: fedit_compress::Container,
+  ) -> Result<Self, error::Error> {
     let preview_len = container.preview.len();
     let index = fedit_save::BlockIndex::parse(container.payload, preview_len)?;
     match fedit_save::Game::detect(&index) {
@@ -61,17 +74,28 @@ impl ChapterSave {
       return Err(error::Error::NotChapterSave);
     }
     Ok(Self {
-      preview: container.preview,
+      preview: preview::Preview::parse(&container.preview)?,
       campaign: campaign::Campaign::parse(&index)?,
       groups: roster::parse(&index)?,
       convoys: convoy::Convoys::parse(&index)?,
       index,
+      opened_with: Vec::new(),
     })
+  }
+
+  /// Returns the unpacked file that stores the save as it is now.
+  #[must_use]
+  pub fn container(&self) -> fedit_compress::Container {
+    fedit_compress::Container {
+      kind: fedit_compress::ContainerKind::Slot,
+      preview: self.preview.bytes().to_vec(),
+      payload: self.index.payload().to_vec(),
+    }
   }
 
   /// Returns the header the game shows on its file select screen.
   #[must_use]
-  pub fn preview(&self) -> &[u8] {
+  pub const fn preview(&self) -> &preview::Preview {
     &self.preview
   }
 
@@ -88,6 +112,8 @@ impl ChapterSave {
   }
 
   /// Returns every unit, whichever group it is in.
+  ///
+  /// A unit's place in this list is its [`roster::UnitId`].
   pub fn units(&self) -> impl Iterator<Item = &unit::Unit> {
     self.groups.iter().flat_map(roster::Group::units)
   }

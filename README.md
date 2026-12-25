@@ -186,17 +186,18 @@ clean vector initials badges and category glyphs.
 - `crates/fedit-compress`: Zero-I/O Nintendo 0x28 Huffman codec, PMOC container,
   CRC-32.
 - `crates/fedit-save`: Block index shared by the 3DS games, game detection,
-  bounds-checked byte reading, and how a refused edit and its fixes are
-  described.
+  bounds-checked byte reading, and the steps every edit goes through: make it
+  on a copy, check the copy, then replace the save.
 - `crates/fedit-core`: Shared types, asset resolution, and save directory
   abstractions.
 - `crates/fedit-awakening`: FE13 domain models (`SaveSlot`, `GlobalSave`,
   `Preview`, `Unit`, `Convoy`, `Paralogue`, `AvatarCustomization`).
-- `crates/fedit-fates`: Read-only FE14 chapter saves (`ChapterSave`, `Campaign`,
-  `Unit`, `ConvoyItem`), with enums for `Character`, `Class`, `Item`, `Skill`
-  and `Chapter`.
-- `crates/fedit-echoes`: Read-only FE15 chapter saves (`ChapterSave`, `Campaign`,
-  units, both convoys) with enums for named values.
+- `crates/fedit-fates`: FE14 chapter saves (`ChapterSave`, `Campaign`, `Unit`,
+  `ConvoyItem`), with enums for `Character`, `Class`, `Item`, `Skill` and
+  `Chapter`, and the edits that are safe so far (`Edit`, `UnitEdit`).
+- `crates/fedit-echoes`: FE15 chapter saves (`ChapterSave`, `Campaign`, units,
+  both convoys) with enums for named values, and the edits that are safe so far
+  (`Edit`, `UnitEdit`).
 - `crates/fedit-cli`: Subcommand CLI host and atomic file persistence.
 - `crates/fedit-gui`: Desktop graphical interface built on Tauri v2 and Svelte 5
   with Material 3 Expressive motion and typography.

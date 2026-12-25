@@ -34,6 +34,9 @@ pub enum Error {
     /// Payload length.
     len: usize,
   },
+  /// Packed archive didn't unpack to what was put in it.
+  #[error("the packed save doesn't unpack to the same data")]
+  UnpacksDifferently,
   /// Uncompressed payload length did not match header.
   #[error("decompressed length mismatch: expected {expected}, got {actual}")]
   LengthMismatch {

@@ -16,11 +16,32 @@ use crate::roster;
 use crate::skill;
 use crate::weapon_name;
 
+/// Highest level of any unit.
+pub const MAX_LEVEL: u8 = 99;
+
+/// Levels that an Eternal Seal adds to a unit's limit.
+const LEVELS_PER_SEAL: u8 = 5;
+
 /// Number of items a unit can carry.
 pub const INVENTORY_LEN: usize = 5;
 
 /// Number of skills a unit can equip.
 pub const EQUIPPED_SKILLS_LEN: usize = 5;
+
+/// Offset of the level in the main section.
+const LEVEL: usize = 0x09;
+
+/// Offset of the experience in the main section.
+const EXP: usize = 0x0A;
+
+/// Offset of the equipped skills in the main section.
+const EQUIPPED_SKILLS: usize = 0x59;
+
+/// Offset of the forge level or uses, and the equipped flag, in an item slot.
+const ITEM_STATE: usize = 4;
+
+/// Flag of an item that is equipped.
+const EQUIPPED: u8 = 0x40;
 
 /// Value of the map position of a unit that isn't on the map.
 const NOT_ON_MAP: u8 = 0xFF;
@@ -90,13 +111,23 @@ impl CarriedItem {
   /// Returns the forge level of a weapon, or the uses left in anything else.
   #[must_use]
   pub const fn forge_or_uses(&self) -> u8 {
-    self.bytes[4] & !0x40
+    self.bytes[ITEM_STATE] & !EQUIPPED
+  }
+
+  /// Returns the highest forge level it can have, or `None` if it isn't known
+  /// to be a weapon.
+  #[must_use]
+  pub const fn forge_limit(&self) -> Option<u8> {
+    match self.item().known() {
+      Some(item) => item.forge_limit(),
+      None => None,
+    }
   }
 
   /// Returns whether the unit has it equipped.
   #[must_use]
   pub const fn is_equipped(&self) -> bool {
-    self.bytes[4] & 0x40 != 0
+    self.bytes[ITEM_STATE] & EQUIPPED != 0
   }
 }
 
@@ -214,6 +245,85 @@ impl Unit {
     })
   }
 
+  /// Writes the record, exactly as it was read apart from what was changed.
+  pub(crate) fn write(&self, bytes: &mut Vec<u8>) {
+    bytes.extend(self.main);
+    bytes.extend(self.inventory.as_flattened());
+    // The list can't grow, so its length still fits in the byte it came from.
+    let [support_len, ..] = self.supports.len().to_le_bytes();
+    bytes.push(support_len);
+    bytes.extend(&self.supports);
+    bytes.extend(self.extra);
+    bytes.extend(self.learned);
+    bytes.extend(self.deployed.iter().flatten());
+    bytes.extend(self.record);
+    match self.origin {
+      Origin::Standard => bytes.push(0),
+      Origin::Child(child) => {
+        bytes.push(1);
+        bytes.extend(child.bytes);
+      }
+      Origin::Avatar(avatar) => {
+        bytes.push(4);
+        bytes.extend(avatar.bytes);
+      }
+    }
+  }
+
+  /// Sets the level.
+  pub(crate) const fn set_level(&mut self, level: u8) {
+    self.main[LEVEL] = level;
+  }
+
+  /// Sets the experience towards the next level.
+  pub(crate) const fn set_exp(&mut self, exp: u8) {
+    self.main[EXP] = exp;
+  }
+
+  /// Equips skills in this order, and empties the slots after them.
+  ///
+  /// Returns `false` and changes nothing if there are more skills than slots.
+  pub(crate) fn set_equipped_skills(
+    &mut self,
+    skills: &[skill::SkillId],
+  ) -> bool {
+    if skills.len() > EQUIPPED_SKILLS_LEN {
+      return false;
+    }
+    for slot in 0..EQUIPPED_SKILLS_LEN {
+      let raw = skills.get(slot).unwrap_or(&skill::SkillId::EMPTY).0;
+      let at = EQUIPPED_SKILLS + slot * 2;
+      self.main[at..at + 2].copy_from_slice(&raw.to_le_bytes());
+    }
+    true
+  }
+
+  /// Sets the forge level of the weapon in a slot.
+  ///
+  /// Returns `false` and changes nothing if the slot doesn't hold a weapon.
+  pub(crate) fn set_forge_level(&mut self, slot: usize, level: u8) -> bool {
+    let item = self.inventory().get(slot).copied().flatten();
+    let is_weapon = item.is_some_and(|item| item.forge_limit().is_some());
+    let is_level = level & EQUIPPED == 0;
+    if is_weapon && is_level {
+      let state = &mut self.inventory[slot][ITEM_STATE];
+      *state = *state & EQUIPPED | level;
+    }
+    is_weapon && is_level
+  }
+
+  /// Returns the name the player knows it by.
+  ///
+  /// An avatar's is the one its player chose.
+  #[must_use]
+  pub fn name(&self) -> String {
+    if let Origin::Avatar(avatar) = self.origin {
+      avatar.name()
+    } else {
+      self.character().to_string()
+    }
+  }
+
   /// Returns which character it is.
   #[must_use]
   pub const fn character(&self) -> character::CharacterId {
@@ -238,13 +348,23 @@ impl Unit {
   /// Returns its level.
   #[must_use]
   pub const fn level(&self) -> u8 {
-    self.main[0x09]
+    self.main[LEVEL]
   }
 
   /// Returns its experience towards the next level.
   #[must_use]
   pub const fn exp(&self) -> u8 {
-    self.main[0x0A]
+    self.main[EXP]
+  }
+
+  /// Returns the highest level it can reach, or `None` if its class isn't known.
+  ///
+  /// Each Eternal Seal raises the limit of its class by 5, up to 99.
+  #[must_use]
+  pub fn level_limit(&self) -> Option<u8> {
+    let class = self.class().known()?.level_limit();
+    let seals = self.eternal_seals().saturating_mul(LEVELS_PER_SEAL);
+    Some(class.saturating_add(seals).min(MAX_LEVEL))
   }
 
   /// Returns how many times an Eternal Seal raised its level cap.
@@ -304,9 +424,10 @@ impl Unit {
     &self,
   ) -> [Option<skill::SkillId>; EQUIPPED_SKILLS_LEN] {
     std::array::from_fn(|slot| {
-      let at = 0x59 + slot * 2;
+      let at = EQUIPPED_SKILLS + slot * 2;
       let raw = u16::from_le_bytes([self.main[at], self.main[at + 1]]);
-      (raw != 0).then_some(skill::SkillId(raw))
+      let skill = skill::SkillId(raw);
+      (skill != skill::SkillId::EMPTY).then_some(skill)
     })
   }
 

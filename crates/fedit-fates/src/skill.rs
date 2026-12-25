@@ -241,3 +241,8 @@ named::named! {
     MakeAKilling = 228, "Make a Killing";
   }
 }
+
+impl SkillId {
+  /// Number that stands for an empty slot.
+  pub(crate) const EMPTY: Self = Self(0);
+}

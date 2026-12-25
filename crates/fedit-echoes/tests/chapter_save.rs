@@ -81,7 +81,7 @@ fn reads_a_packed_file() {
     .expect("pack the save");
   let save = fedit_echoes::ChapterSave::from_file(&file).expect("valid save");
   assert_eq!(save.units().count(), 3, "units in every group");
-  assert_eq!(save.preview(), built.preview, "preview");
+  assert_eq!(save.preview().bytes()[..], built.preview, "preview");
 }
 
 #[test]

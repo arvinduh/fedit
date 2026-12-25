@@ -1,0 +1,456 @@
+//! Tests for editing chapter saves.
+//!
+//! Each accepted edit is compared byte by byte with the save it started from, so
+//! a change to anything the edit doesn't name makes a test fail.
+
+use std::slice;
+
+use fedit_compress;
+use fedit_fates::ChapterSave;
+use fedit_fates::Class;
+use fedit_fates::Edit;
+use fedit_fates::Error;
+use fedit_fates::Item;
+use fedit_fates::UnitEdit;
+use fedit_fates::campaign::Difficulty;
+use fedit_fates::campaign::Mode;
+use fedit_fates::check::Rule;
+use fedit_fates::roster::UnitId;
+use fedit_fates::skill::SkillId;
+
+mod synthetic;
+
+/// Offset of the campaign block's data after one cleared chapter.
+const TAIL: usize = 5 + 4 + 4 + 1 + 4 + 1 + 0x10;
+
+/// Offset of the first unit's record in the unit block.
+const FIRST_UNIT: usize = 5 + 2;
+
+/// Builds a save with a unit in each kind of place and of each sort.
+///
+/// The first unit can learn five skills and carries a sword, a staff and Yato.
+fn sample() -> synthetic::Save {
+  let first = synthetic::Unit {
+    character: 5,
+    class: Class::CavalierMale.id().0,
+    level: 10,
+    exp: 50,
+    equipped: [2, 3, 0, 0, 0],
+    learned: vec![2, 3, 4, 5, 6],
+    items: vec![
+      (Item::SteelSword.id().0, 9, 0x43),
+      (Item::Heal.id().0, 0, 12),
+      (Item::Yato.id().0, 0, 0),
+    ],
+    supports: vec![7, 8, 9],
+    ..Default::default()
+  };
+  let avatar = synthetic::Unit {
+    class: Class::NohrPrincess.id().0,
+    level: 19,
+    ending: synthetic::Ending::Avatar { name: "Robin" },
+    ..Default::default()
+  };
+  let singer = synthetic::Unit {
+    class: Class::Songstress.id().0,
+    level: 39,
+    exp: 99,
+    ending: synthetic::Ending::Child { father: 3 },
+    ..Default::default()
+  };
+  let sealed = synthetic::Unit {
+    class: Class::PaladinFemale.id().0,
+    level: 21,
+    seals: 2,
+    ..Default::default()
+  };
+  synthetic::Save {
+    frames: 123_456,
+    chapter: 9,
+    cleared: vec![(8, 12)],
+    death_flags: 0x80 | 0x01,
+    difficulty: 1,
+    route: 2,
+    gold: 777,
+    groups: vec![
+      (0, vec![first]),
+      (3, vec![avatar, singer]),
+      (5, vec![sealed]),
+    ],
+    ..Default::default()
+  }
+}
+
+/// Opens a save.
+fn open(save: &synthetic::Save) -> ChapterSave {
+  ChapterSave::from_container(save.container()).expect("synthetic save opens")
+}
+
+/// Returns an edit to a unit.
+fn unit(place: usize, edit: UnitEdit) -> Edit {
+  Edit::Unit(UnitId(place), edit)
+}
+
+/// Returns an edit to the first unit's skills.
+fn skills(raws: &[u16]) -> Edit {
+  unit(
+    0,
+    UnitEdit::Skills(raws.iter().map(|&raw| SkillId(raw)).collect()),
+  )
+}
+
+/// Returns the rules that a refused edit breaks, and checks that it changed
+/// nothing.
+fn broken_rules(save: &mut ChapterSave, edits: &[Edit]) -> Vec<Rule> {
+  let before = save.clone();
+  let result = save.apply_all(edits);
+  assert!(*save == before, "a refused edit changes nothing: {edits:?}");
+  match result {
+    Err(Error::Rejected(rejected)) => {
+      rejected.blocking().map(|problem| problem.rule).collect()
+    }
+    other => panic!("{edits:?} should break a rule: {other:?}"),
+  }
+}
+
+/// Lists where two files differ: the header, or a block's tag, and the offset.
+fn differences(
+  old: &fedit_compress::Container,
+  new: &fedit_compress::Container,
+) -> Vec<(String, usize)> {
+  assert_eq!(old.payload.len(), new.payload.len(), "nothing was resized");
+  let differ = |(a, b): (&u8, &u8)| a != b;
+  let header = old.preview.iter().zip(&new.preview);
+  let header = header.enumerate().filter(|&(_, pair)| differ(pair));
+  let mut found: Vec<_> =
+    header.map(|(at, _)| ("header".to_string(), at)).collect();
+  let parse = |container: &fedit_compress::Container| {
+    let payload = container.payload.clone();
+    fedit_save::BlockIndex::parse(payload, container.preview.len())
+      .expect("index is intact")
+  };
+  let (old, new) = (parse(old), parse(new));
+  assert_eq!(old.index_bytes(), new.index_bytes(), "nothing was moved");
+  for (old, new) in old.blocks().zip(new.blocks()) {
+    let bytes = old.bytes().iter().zip(new.bytes());
+    let bytes = bytes.enumerate().filter(|&(_, pair)| differ(pair));
+    let tag = String::from_utf8_lossy(&old.tag().0).into_owned();
+    found.extend(bytes.map(|(at, _)| (tag.clone(), at)));
+  }
+  found
+}
+
+#[test]
+fn a_save_without_edits_is_written_as_it_was() {
+  let built = sample().container();
+  let save = open(&sample());
+  assert_eq!(save.problems(), [], "the sample follows every rule");
+  assert_eq!(save.container(), built, "same bytes");
+  let packed = save.to_file().expect("save packs");
+  let unpacked = fedit_compress::unpack(&packed).expect("file unpacks");
+  assert_eq!(unpacked, built, "same bytes after packing");
+}
+
+#[test]
+fn each_edit_changes_only_what_it_names() {
+  let main = FIRST_UNIT;
+  let (inventory, second) = (main + 0x63, main + 0x59 + 2);
+  let resu = |offset: usize| ("RESU".to_string(), TAIL + offset);
+  let tinu = |offset: usize| ("TINU".to_string(), offset);
+  let header = |offset: usize| ("header".to_string(), offset);
+  for (edit, expected) in [
+    (Edit::Gold(778), vec![resu(0xEE)]),
+    (
+      Edit::Gold(999_999),
+      vec![resu(0xEE), resu(0xEF), resu(0xF0)],
+    ),
+    (
+      Edit::Difficulty(Difficulty::Lunatic),
+      vec![header(0x0C), resu(0xEA)],
+    ),
+    (Edit::Mode(Mode::Casual), vec![header(0x06), resu(0xE5)]),
+    (unit(0, UnitEdit::Level(20)), vec![tinu(main + 0x09)]),
+    (unit(0, UnitEdit::Exp(99)), vec![tinu(main + 0x0A)]),
+    (skills(&[2, 6]), vec![tinu(second)]),
+    (skills(&[2]), vec![tinu(second)]),
+    (
+      unit(0, UnitEdit::Forge { slot: 0, level: 7 }),
+      vec![tinu(inventory + 4)],
+    ),
+  ] {
+    let mut save = open(&sample());
+    let edits: Vec<Edit> = match edit {
+      // A unit at its highest level has no EXP.
+      Edit::Unit(_, UnitEdit::Level(_)) => {
+        vec![edit.clone(), unit(0, UnitEdit::Exp(0))]
+      }
+      _ => vec![edit.clone()],
+    };
+    let applied = save.apply_all(&edits).expect("edit is allowed");
+    assert_eq!(applied.warnings, [], "{edit:?}");
+    let mut found = differences(&sample().container(), &save.container());
+    found.retain(|place| edits.len() == 1 || *place != tinu(main + 0x0A));
+    assert_eq!(found, expected, "{edit:?}");
+    let reopened = ChapterSave::from_file(&save.to_file().expect("save packs"));
+    let reopened = reopened.expect("edited save opens");
+    assert_eq!(reopened.container(), save.container(), "{edit:?} is kept");
+  }
+}
+
+#[test]
+fn edited_values_read_back() {
+  let mut save = open(&sample());
+  let edits = [
+    Edit::Gold(5000),
+    Edit::Difficulty(Difficulty::Normal),
+    Edit::Mode(Mode::Phoenix),
+    unit(0, UnitEdit::Level(12)),
+    unit(0, UnitEdit::Exp(34)),
+    skills(&[6, 5, 4, 3, 2]),
+    unit(0, UnitEdit::Forge { slot: 0, level: 1 }),
+    unit(3, UnitEdit::Level(30)),
+  ];
+  save.apply_all(&edits).expect("edits are allowed");
+  let campaign = save.campaign();
+  assert_eq!(campaign.gold(), 5000, "gold");
+  assert_eq!(campaign.difficulty(), Difficulty::Normal, "difficulty");
+  assert_eq!(campaign.mode(), Mode::Phoenix, "mode");
+  let units: Vec<_> = save.units().collect();
+  assert_eq!(
+    (units[0].level(), units[0].exp()),
+    (12, 34),
+    "level and EXP"
+  );
+  let equipped = units[0].equipped_skills().map(|skill| skill.map(|s| s.0));
+  assert_eq!(equipped, [6, 5, 4, 3, 2].map(Some), "skills");
+  let sword = units[0].inventory()[0].expect("still carried");
+  assert_eq!(sword.forge_or_uses(), 1, "forge level");
+  assert!(sword.is_equipped(), "still equipped");
+  assert_eq!(units[3].level(), 30, "20, and 5 for each Eternal Seal");
+}
+
+#[test]
+fn values_past_a_limit_are_refused() {
+  let forge = |slot, level| unit(0, UnitEdit::Forge { slot, level });
+  for (edit, rule) in [
+    (Edit::Gold(1_000_000), Rule::GoldLimit),
+    (Edit::Gold(u32::MAX), Rule::GoldLimit),
+    (Edit::Mode(Mode::Phoenix), Rule::PhoenixOnNormal),
+    (unit(0, UnitEdit::Level(0)), Rule::LevelLimit),
+    (unit(0, UnitEdit::Level(21)), Rule::LevelLimit),
+    (unit(2, UnitEdit::Level(41)), Rule::LevelLimit),
+    (unit(3, UnitEdit::Level(31)), Rule::LevelLimit),
+    (unit(0, UnitEdit::Exp(100)), Rule::ExpLimit),
+    // 40 is the highest level of a Songstress, who still has 99 EXP here.
+    (unit(2, UnitEdit::Level(40)), Rule::ExpLimit),
+    (skills(&[2, 7]), Rule::SkillLearned),
+    (skills(&[2, 3, 2]), Rule::SkillOnce),
+    (forge(0, 8), Rule::ForgeLimit),
+    (forge(2, 1), Rule::ForgeLimit),
+  ] {
+    let broken = broken_rules(&mut open(&sample()), slice::from_ref(&edit));
+    assert_eq!(broken, [rule], "{edit:?}");
+  }
+}
+
+#[test]
+fn edits_without_a_place_are_refused() {
+  let mut save = open(&sample());
+  let before = save.clone();
+  let missing = save.apply(&unit(4, UnitEdit::Level(5)));
+  assert!(
+    matches!(missing, Err(Error::NoSuchUnit { id: UnitId(4) })),
+    "there are four units: {missing:?}"
+  );
+  let too_many = save.apply(&skills(&[2, 3, 4, 5, 6, 2]));
+  assert!(
+    matches!(too_many, Err(Error::TooManySkills { count: 6 })),
+    "there are five slots: {too_many:?}"
+  );
+  let nothing = save.apply(&skills(&[2, 0, 3]));
+  assert!(matches!(nothing, Err(Error::NotASkill)), "0: {nothing:?}");
+  // A staff, an empty slot, no slot, and a level that means "equipped".
+  for (slot, level) in [(1, 1), (3, 1), (5, 1), (usize::MAX, 1), (0, 0x40)] {
+    let refused = save.apply(&unit(0, UnitEdit::Forge { slot, level }));
+    assert!(
+      matches!(refused, Err(Error::CannotForge { .. })),
+      "slot {slot} to +{level}: {refused:?}"
+    );
+  }
+  assert!(save == before, "nothing changed");
+}
+
+#[test]
+fn edits_that_need_each_other_are_made_together() {
+  let normal = Edit::Difficulty(Difficulty::Normal);
+  let phoenix = Edit::Mode(Mode::Phoenix);
+  for edits in [[normal.clone(), phoenix.clone()], [phoenix, normal]] {
+    let mut save = open(&sample());
+    save
+      .apply_all(&edits)
+      .expect("Phoenix with Normal difficulty");
+    let harder = [Edit::Difficulty(Difficulty::Hard)];
+    let broken = broken_rules(&mut save, &harder);
+    assert_eq!(broken, [Rule::PhoenixOnNormal], "Phoenix is on now");
+  }
+}
+
+#[test]
+fn only_classic_keeps_fallen_units() {
+  let mut built = sample();
+  built.groups.push((4, vec![synthetic::Unit::default()]));
+  let mut save = open(&built);
+  let broken = broken_rules(&mut save, &[Edit::Mode(Mode::Casual)]);
+  assert_eq!(broken, [Rule::FallenInClassic], "a unit has fallen");
+  save.apply(&Edit::Gold(1)).expect("other edits are fine");
+}
+
+#[test]
+fn fixes_are_only_made_when_asked_for() {
+  let edits = [
+    Edit::Gold(2_000_000),
+    unit(0, UnitEdit::Level(50)),
+    unit(0, UnitEdit::Forge { slot: 0, level: 9 }),
+    skills(&[9, 2, 8, 2, 3]),
+  ];
+  let mut save = open(&sample());
+  let broken = broken_rules(&mut save, &edits);
+  assert_eq!(broken.len(), 6, "gold, level, forge and three skills");
+
+  let applied = save.apply_all_with_fixes(&edits).expect("all can be fixed");
+  assert_eq!(applied.warnings, [], "nothing is left");
+  let last = applied.fixed.last().expect("fixes were made");
+  assert_eq!(last.rule, Rule::ExpLimit, "caused by the fix for the level");
+  assert_eq!(save.problems(), [], "no problems");
+  assert_eq!(save.campaign().gold(), 999_999, "gold is at the limit");
+  let first = save.units().next().expect("first unit");
+  assert_eq!((first.level(), first.exp()), (20, 0), "highest level");
+  let sword = first.inventory()[0].expect("still carried");
+  assert_eq!(sword.forge_or_uses(), 7, "highest forge level");
+  let equipped = first.equipped_skills().map(|skill| skill.map(|s| s.0));
+  assert_eq!(equipped, [Some(2), Some(3), None, None, None], "skills");
+}
+
+#[test]
+fn problems_from_before_do_not_stop_edits() {
+  let mut built = sample();
+  built.gold = 5_000_000;
+  built.groups[0].1[0].level = 235;
+  built.groups[0].1[0].equipped = [0, 9, 2, 2, 0];
+  let mut save = open(&built);
+  let rules: Vec<Rule> = save.problems().iter().map(|p| p.rule).collect();
+  let expected = [
+    Rule::GoldLimit,
+    Rule::LevelLimit,
+    Rule::SkillLearned,
+    Rule::SkillOnce,
+    Rule::SkillGap,
+  ];
+  assert_eq!(rules, expected, "everything is listed");
+  let problems = save.problems();
+  assert!(
+    problems.iter().all(|p| p.existing && !p.is_blocking()),
+    "as warnings: {problems:?}"
+  );
+  let applied = save.apply(&unit(1, UnitEdit::Level(20)));
+  let applied = applied.expect("another unit can be edited");
+  assert_eq!(applied.warnings, [], "nothing new");
+  let broken = broken_rules(&mut save, &[unit(0, UnitEdit::Level(234))]);
+  assert_eq!(broken, [Rule::LevelLimit], "still too high");
+  save
+    .apply(&unit(0, UnitEdit::Level(9)))
+    .expect("a fair level");
+  assert_eq!(save.problems().len(), 4, "one problem fewer");
+}
+
+#[test]
+fn a_header_that_differs_is_reported() {
+  let mut built = sample().container();
+  built.preview[0x05] += 1;
+  let save = ChapterSave::from_container(built).expect("save opens");
+  let rules: Vec<Rule> = save.problems().iter().map(|p| p.rule).collect();
+  assert_eq!(rules, [Rule::HeaderMatches], "the chapter differs");
+}
+
+#[test]
+fn only_known_weapons_can_be_forged() {
+  for (item, limit) in [
+    (Item::BronzeSword, Some(7)),
+    (Item::IzanasScroll, Some(7)),
+    (Item::RobinsPrimer, Some(7)),
+    (Item::OmegaYato, Some(0)),
+    (Item::Beaststone, Some(0)),
+    (Item::Heal, None),
+    (Item::PurificationRod, None),
+    (Item::Vulnerary, None),
+    (Item::EternalSeal, None),
+  ] {
+    assert_eq!(item.forge_limit(), limit, "{item}");
+  }
+}
+
+/// Picks numbers that look random, the same ones in every run.
+struct Dice(u64);
+
+impl Dice {
+  /// Returns a number below `sides`.
+  fn roll(&mut self, sides: u16) -> u16 {
+    self.0 ^= self.0 << 13;
+    self.0 ^= self.0 >> 7;
+    self.0 ^= self.0 << 17;
+    u16::try_from(self.0 % u64::from(sides)).expect("below a u16")
+  }
+
+  /// Returns any edit, valid or not.
+  fn edit(&mut self) -> Edit {
+    let byte = |dice: &mut Self, sides| {
+      u8::try_from(dice.roll(sides)).expect("at most 256 sides")
+    };
+    let place = usize::from(self.roll(5));
+    match self.roll(7) {
+      0 => Edit::Gold(u32::from(self.roll(1100)) * 1000),
+      1 => Edit::Difficulty(Difficulty::ALL[usize::from(self.roll(3))]),
+      2 => Edit::Mode(Mode::ALL[usize::from(self.roll(3))]),
+      3 => unit(place, UnitEdit::Level(byte(self, 50))),
+      4 => unit(place, UnitEdit::Exp(byte(self, 110))),
+      5 => {
+        let count = self.roll(7);
+        let skills = (0..count).map(|_| SkillId(self.roll(9)));
+        unit(place, UnitEdit::Skills(skills.collect()))
+      }
+      _ => {
+        let slot = usize::from(self.roll(6));
+        let level = byte(self, 10);
+        unit(place, UnitEdit::Forge { slot, level })
+      }
+    }
+  }
+}
+
+#[test]
+fn no_run_of_edits_leads_to_an_invalid_save() {
+  let mut dice = Dice(0x5EED);
+  let (mut accepted, mut refused) = (0, 0);
+  for _ in 0..40 {
+    let mut save = open(&sample());
+    for _ in 0..40 {
+      let edits: Vec<Edit> = (0..=dice.roll(2)).map(|_| dice.edit()).collect();
+      let before = save.clone();
+      let result = if dice.roll(2) == 0 {
+        save.apply_all(&edits)
+      } else {
+        save.apply_all_with_fixes(&edits)
+      };
+      if result.is_err() {
+        assert!(save == before, "a refused edit changes nothing: {edits:?}");
+        refused += 1;
+        continue;
+      }
+      accepted += 1;
+      let reopened = ChapterSave::from_container(save.container());
+      let reopened = reopened.expect("an edited save opens");
+      assert_eq!(reopened.problems(), [], "after {edits:?}");
+    }
+  }
+  assert!(accepted > 300 && refused > 300, "{accepted} and {refused}");
+}

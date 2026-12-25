@@ -37,6 +37,12 @@ impl HeldItem {
     }
   }
 
+  /// Writes a slot, which can be empty.
+  pub(crate) fn write(slot: Option<Self>, bytes: &mut Vec<u8>) {
+    bytes.extend([LAYOUT, u8::from(slot.is_some())]);
+    bytes.extend(slot.iter().flat_map(|held| held.bytes));
+  }
+
   /// Returns which item it is.
   #[must_use]
   pub fn item(&self) -> item::ItemId {
