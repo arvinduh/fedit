@@ -1,0 +1,13 @@
+[package]
+name = "fedit-save"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+fedit-compress.workspace = true
+
+[lints]
+workspace = true

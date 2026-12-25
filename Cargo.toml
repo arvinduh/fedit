@@ -2,7 +2,9 @@
 resolver = "2"
 members = [
   "crates/fedit-compress",
+  "crates/fedit-save",
   "crates/fedit-awakening",
+  "crates/fedit-fates",
   "crates/fedit-core",
   "crates/fedit-cli",
   "crates/fedit-gui",
@@ -13,6 +15,7 @@ edition = "2024"
 
 [workspace.dependencies]
 fedit-compress = { path = "crates/fedit-compress" }
+fedit-save = { path = "crates/fedit-save" }
 awakening = { path = "crates/fedit-awakening", package = "fedit-awakening" }
 fedit-awakening = { path = "crates/fedit-awakening" }
 fedit-core = { path = "crates/fedit-core" }
