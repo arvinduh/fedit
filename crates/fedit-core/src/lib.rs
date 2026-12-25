@@ -14,6 +14,7 @@ pub mod hash;
 pub mod manifest;
 pub mod paths;
 pub mod saveset;
+pub mod write;
 
 pub use assets::ensure_asset_dirs;
 pub use assets::initials;
@@ -37,3 +38,5 @@ pub use paths::portraits_dir;
 pub use saveset::SaveSet;
 pub use saveset::SlotKind;
 pub use saveset::SlotSummary;
+pub use write::write_global;
+pub use write::write_save;

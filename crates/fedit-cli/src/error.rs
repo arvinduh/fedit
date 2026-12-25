@@ -11,6 +11,9 @@ use fedit_core;
 use serde_json;
 use thiserror;
 
+/// Added to a refusal that `--fix` can resolve.
+const FIX_HINT: &str = "\nAdd --fix to apply the suggested fixes.";
+
 /// Top-level error type for `fedit` CLI operations.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -26,6 +29,22 @@ pub enum Error {
   /// Fire Emblem save campaign error occurred.
   #[error(transparent)]
   AwakeningSave(#[from] awakening::save::Error),
+  /// Save has problems that stop it from being written.
+  #[error("{rejected}{}", if *.can_fix { FIX_HINT } else { "" })]
+  Rejected {
+    /// The save and its problems.
+    rejected: awakening::Rejected,
+    /// Whether `--fix` would help.
+    can_fix: bool,
+  },
+  /// Play time argument was not a duration.
+  #[error(
+    "invalid play time '{input}': use hh:mm:ss or seconds, up to 999:59:59"
+  )]
+  InvalidPlayTime {
+    /// Argument as typed.
+    input: String,
+  },
   /// Fire Emblem global save error occurred.
   #[error(transparent)]
   AwakeningGlobal(#[from] awakening::global::Error),

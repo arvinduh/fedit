@@ -5,6 +5,12 @@ use fedit_awakening as awakening;
 const CHAPTER0: &[u8] = include_bytes!("fixtures/20200831-225628/Chapter0");
 const MAP0: &[u8] = include_bytes!("fixtures/20200831-225628/Map0");
 
+/// Checks a save and returns its file contents.
+fn write(save: &awakening::Save) -> Vec<u8> {
+  let checked = save.clone().check().expect("save passes the check");
+  checked.as_bytes().to_vec()
+}
+
 #[test]
 fn test_chapter0_save_roundtrip() {
   let mut slot = awakening::Save::from_bytes(CHAPTER0).expect("parse slot");
@@ -66,7 +72,7 @@ fn test_chapter0_save_roundtrip() {
   assert_eq!(slot.gold(), 999_999);
   assert_eq!(slot.user().gold(), 999_999);
 
-  let repacked = slot.to_bytes().expect("repack slot");
+  let repacked = write(&slot);
   let reloaded = awakening::Save::from_bytes(&repacked).expect("reload slot");
   assert_eq!(reloaded.preview().avatar_name(), "Robin");
   assert_eq!(
@@ -93,7 +99,7 @@ fn test_map0_save_roundtrip() {
   assert_eq!(slot.deployed_units().len(), 2);
   assert_eq!(slot.enemy_units().len(), 4);
   assert_eq!(slot.convoy.len(), 5);
-  let repacked = slot.to_bytes().expect("repack map0");
+  let repacked = write(&slot);
   let reloaded = awakening::Save::from_bytes(&repacked).expect("reload map0");
   assert_eq!(reloaded.roster.len(), 9);
   assert_eq!(reloaded.deployed_units().len(), 2);
@@ -384,7 +390,7 @@ fn test_growths_and_weapon_ranks() {
   }
   assert_eq!(*slot.roster[chrom_idx].weapon_ranks(), [90; 6]);
 
-  let repacked = slot.to_bytes().expect("repack slot");
+  let repacked = write(&slot);
   let reloaded = awakening::Save::from_bytes(&repacked).expect("reload slot");
   let reloaded_chrom = reloaded
     .find_unit_by_name("chrom")
@@ -418,7 +424,7 @@ fn test_save_combat_stats_99_roundtrip() {
   assert_eq!(slot.roster[chrom_idx].strength.total(), 99);
   assert_eq!(slot.roster[chrom_idx].defense.total(), 99);
 
-  let repacked = slot.to_bytes().expect("repack slot");
+  let repacked = write(&slot);
   let reloaded = awakening::Save::from_bytes(&repacked).expect("reload slot");
   let reloaded_chrom = reloaded
     .find_unit_by_name("chrom")
@@ -448,7 +454,7 @@ fn test_save_forge_creation_and_map_group_mutations() {
     .expect("forge and store");
   assert_eq!(forge_pos, 0);
   assert_eq!(slot.forges().len(), 1);
-  assert_eq!(slot.forges()[0].name, "SuperBlade");
+  assert_eq!(slot.forges()[0].name(), "SuperBlade");
 
   // Test equipping forged weapon to unit
   slot
@@ -476,10 +482,7 @@ fn test_save_forge_creation_and_map_group_mutations() {
   assert_eq!(map_slot.enemy_units().len(), initial_red + 1);
 
   // New unit records are not understood yet, so writing one is refused.
-  assert!(matches!(
-    map_slot.to_bytes(),
-    Err(awakening::save::Error::UnsupportedEdit { .. })
-  ));
+  assert!(map_slot.check().is_err());
 }
 
 #[test]

@@ -67,25 +67,54 @@ pub enum Error {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Stat {
   /// Combat stat kind.
-  pub kind: StatKind,
+  kind: StatKind,
   /// Fixed base attribute from character additions and class base.
-  pub base: u8,
+  base: u8,
   /// Vanilla stat cap from character modifiers and class max.
-  pub cap: u8,
+  cap: u8,
   /// Accumulated level-up effort value stored in the save file.
-  pub growth: u8,
+  growth: u8,
 }
 
 impl Stat {
   /// Constructs a new stat with the given kind, base, cap, and growth EV.
   #[must_use]
-  pub const fn new(kind: StatKind, base: u8, cap: u8, growth: u8) -> Self {
+  pub(crate) const fn new(
+    kind: StatKind,
+    base: u8,
+    cap: u8,
+    growth: u8,
+  ) -> Self {
     Self {
       kind,
       base,
       cap,
       growth,
     }
+  }
+
+  /// Returns the combat stat kind.
+  #[must_use]
+  pub const fn kind(&self) -> StatKind {
+    self.kind
+  }
+
+  /// Returns the base value from the class and character.
+  #[must_use]
+  pub const fn base(&self) -> u8 {
+    self.base
+  }
+
+  /// Returns the highest value from the class and character.
+  #[must_use]
+  pub const fn cap(&self) -> u8 {
+    self.cap
+  }
+
+  /// Returns the points gained from leveling, as stored in the save.
+  #[must_use]
+  pub const fn growth(&self) -> u8 {
+    self.growth
   }
 
   /// Calculates the total active stat: `min(base + growth, 99)`.
@@ -147,14 +176,10 @@ impl Stat {
     Ok(())
   }
 
-  /// Preserves growth EV on reclassing by clamping against the new base.
-  pub fn clamp_on_reclass(&mut self, new_base: u8, new_cap: u8) {
-    self.base = new_base;
-    self.cap = new_cap;
-    let max_growth = UNIVERSAL_STAT_CEILING.saturating_sub(new_base);
-    if self.growth > max_growth {
-      self.growth = max_growth;
-    }
+  /// Moves the stat to a new class, keeping the points gained from leveling.
+  pub(crate) const fn rebase(&mut self, base: u8, cap: u8) {
+    self.base = base;
+    self.cap = cap;
   }
 }
 
@@ -180,13 +205,14 @@ mod tests {
   }
 
   #[test]
-  fn test_stat_reclass_clamping() {
+  fn test_stat_reclass_keeps_growth() {
     let mut stat = Stat::new(StatKind::Strength, 20, 40, 75);
-    assert_eq!(stat.total(), 95);
-
-    // Reclass to class with base 30: max growth is 99 - 30 = 69
-    stat.clamp_on_reclass(30, 45);
-    assert_eq!(stat.growth, 69);
+    stat.rebase(30, 45);
     assert_eq!(stat.total(), 99);
+
+    // Returning to the first class restores the first total.
+    stat.rebase(20, 40);
+    assert_eq!(stat.growth, 75);
+    assert_eq!(stat.total(), 95);
   }
 }

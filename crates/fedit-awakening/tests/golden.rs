@@ -263,29 +263,32 @@ fn assert_save_matches_golden(save: &awakening::Save, expected: &GoldenSave) {
   for (i, exp_forge) in expected.forged_weapons.iter().enumerate() {
     let actual_forge = &save.forges()[i];
     assert_eq!(
-      actual_forge.position, exp_forge.position,
+      actual_forge.position(),
+      exp_forge.position,
       "forge #{i} position mismatch"
     );
     assert_eq!(
-      actual_forge.name, exp_forge.name,
+      actual_forge.name(),
+      exp_forge.name,
       "forge #{i} name mismatch"
     );
     assert_eq!(
-      actual_forge.weapon_id, exp_forge.weapon_id,
+      actual_forge.weapon_id(),
+      exp_forge.weapon_id,
       "forge #{i} weapon ID mismatch"
     );
     assert_eq!(
-      actual_forge.might,
+      actual_forge.might(),
       exp_forge.might.cast_signed(),
       "forge #{i} might mismatch"
     );
     assert_eq!(
-      actual_forge.hit,
+      actual_forge.hit(),
       exp_forge.hit.cast_signed(),
       "forge #{i} hit mismatch"
     );
     assert_eq!(
-      actual_forge.crit,
+      actual_forge.crit(),
       exp_forge.crit.cast_signed(),
       "forge #{i} crit mismatch"
     );

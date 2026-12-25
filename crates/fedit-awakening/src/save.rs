@@ -9,6 +9,7 @@ use thiserror;
 pub mod avatar;
 mod bookmark;
 mod campaign;
+pub mod check;
 pub mod convoy;
 mod forge;
 mod guard;
@@ -18,6 +19,8 @@ pub mod social;
 pub(crate) mod utils;
 
 pub use avatar::AvatarCustomization;
+pub use check::CheckedSave;
+pub use check::Rejected;
 pub use header::Difficulty;
 pub use header::GameMode;
 pub use roster::Roster;
@@ -117,15 +120,25 @@ pub enum Error {
 }
 
 /// An uncompressed, editable Fire Emblem Awakening save.
-#[derive(Debug)]
+///
+/// A `Save` is a draft: it can hold a state the game never produces, and it has
+/// no public way to become bytes. [`Save::check`] turns it into a
+/// [`CheckedSave`], which does.
+///
+/// ```compile_fail,E0624
+/// fn write(draft: &fedit_awakening::Save) {
+///   draft.to_bytes();
+/// }
+/// ```
+#[derive(Clone, Debug)]
 pub struct Save {
   /// Raw 192-byte preview header buffer.
   preview: [u8; header::preview::PREVIEW_LEN],
   /// Decompressed EDNI save payload buffer.
   payload: Vec<u8>,
-  /// Preview header as loaded, which the write guard compares against.
+  /// Preview header as loaded, which the check compares against.
   loaded_preview: [u8; header::preview::PREVIEW_LEN],
-  /// Payload as loaded, which the write guard compares against.
+  /// Payload as loaded, which the check compares against.
   loaded_payload: Vec<u8>,
   /// Resolved subsystem block index table.
   index: header::edni::EdniIndex,
@@ -196,13 +209,13 @@ impl Save {
   /// Dynamically resizes subsystem blocks and recalculates EDNI offset tables
   /// when units or forged weapons are added or removed.
   ///
+  /// Only [`Save::check`] may call this, because nothing here looks at whether
+  /// the save is valid.
+  ///
   /// # Errors
   ///
-  /// - Returns [`Error::UnsupportedEdit`] if the save holds a change that fedit
-  ///   cannot yet write correctly.
-  /// - Fails on compression error.
-  pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
-    self.check_writable()?;
+  /// Fails on compression error.
+  fn to_bytes(&self) -> Result<Vec<u8>, Error> {
     let mut head = self.payload[..self.index.unit_offset].to_vec();
     let tinu_bytes = self.roster.to_bytes();
     let ifer_bytes = self.forges.to_bytes();
@@ -271,7 +284,7 @@ impl Save {
   }
 
   /// Returns a mutable view over the preview header.
-  pub fn preview_mut(&mut self) -> header::preview::PreviewMut<'_> {
+  pub(crate) fn preview_mut(&mut self) -> header::preview::PreviewMut<'_> {
     header::preview::PreviewMut::from_bytes(&mut self.preview)
   }
 

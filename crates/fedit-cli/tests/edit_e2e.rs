@@ -2,7 +2,10 @@
 
 use std::env;
 use std::fs;
-use std::process;
+
+mod common;
+
+use common::fedit;
 
 const FIXTURE: &str =
   "../fedit-awakening/tests/fixtures/20200831-225628/Chapter0";
@@ -15,9 +18,7 @@ fn test_edit_save_slot() {
 
   let save = tmp.join("Chapter0");
   fs::copy(FIXTURE, &save).expect("copy save");
-  let bin = env!("CARGO_BIN_EXE_fedit");
-
-  let e = process::Command::new(bin)
+  let e = fedit(&tmp)
     .args(["edit"])
     .arg(&save)
     .args([
@@ -36,7 +37,7 @@ fn test_edit_save_slot() {
   assert!(e.success(), "edit ok");
   assert!(tmp.join("Chapter0.bak").is_file(), "backup created");
 
-  let out = process::Command::new(bin)
+  let out = fedit(&tmp)
     .args(["inspect"])
     .arg(&save)
     .output()
@@ -59,7 +60,8 @@ fn test_refused_edits_leave_file_untouched() {
   fs::copy(FIXTURE, &save).expect("copy save");
   let original = fs::read(&save).expect("read save");
 
-  let cases: [(&[&str], &str); 2] = [
+  let cases: [(&[&str], &str); 3] = [
+    (&["--gold", "5", "--play-time", "soon"], "invalid play time"),
     (
       &["--gold", "5", "--difficulty", "lunatic-plus"],
       "is disabled",
@@ -70,7 +72,7 @@ fn test_refused_edits_leave_file_untouched() {
     ),
   ];
   for (flags, reason) in cases {
-    let out = process::Command::new(env!("CARGO_BIN_EXE_fedit"))
+    let out = fedit(&tmp)
       .arg("edit")
       .arg(&save)
       .args(flags)
@@ -91,8 +93,7 @@ fn test_edit_archive_directory_rejected() {
   let _ = fs::remove_dir_all(&tmp);
   fs::create_dir_all(&tmp).expect("create temp dir");
 
-  let bin = env!("CARGO_BIN_EXE_fedit");
-  let edit_status = process::Command::new(bin)
+  let edit_status = fedit(&tmp)
     .args(["edit"])
     .arg(&tmp)
     .args(["--gold", "888888"])
