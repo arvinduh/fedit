@@ -25,7 +25,6 @@ pub struct Unit {
   pub class: u8,
   pub level: u8,
   pub exp: u8,
-  pub female: bool,
   pub einherjar: bool,
   pub gained: [i8; 8],
   pub weapon_exp: [u8; 8],
@@ -47,7 +46,6 @@ impl Default for Unit {
       class: 1,
       level: 1,
       exp: 0,
-      female: false,
       einherjar: false,
       gained: [0; 8],
       weapon_exp: [0; 8],
@@ -68,7 +66,6 @@ impl Unit {
   fn bytes(&self, is_deployed: bool) -> Vec<u8> {
     let mut main = [0; 0x63];
     main[0x00] = 0x07;
-    main[0x01] = u8::from(self.female);
     main[0x09] = self.level;
     main[0x0A] = self.exp;
     main[0x0D..0x0F].copy_from_slice(&self.character.to_le_bytes());

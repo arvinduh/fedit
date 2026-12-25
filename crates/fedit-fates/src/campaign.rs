@@ -6,8 +6,8 @@ use std::time;
 
 use fedit_save;
 
+use crate::chapter;
 use crate::error;
-use crate::id;
 
 /// Tag of the campaign block.
 pub(crate) const TAG: fedit_save::Tag = fedit_save::Tag(*b"RESU");
@@ -64,8 +64,8 @@ pub struct ClearedChapter {
 impl ClearedChapter {
   /// Returns which chapter it was.
   #[must_use]
-  pub const fn chapter(&self) -> id::ChapterId {
-    id::ChapterId(self.bytes[1])
+  pub const fn chapter(&self) -> chapter::ChapterId {
+    chapter::ChapterId(self.bytes[1])
   }
 
   /// Returns how many turns it took.
@@ -81,7 +81,7 @@ pub struct Campaign {
   /// Play time in frames.
   frames: u32,
   /// Chapter the save is at.
-  chapter: id::ChapterId,
+  chapter: chapter::ChapterId,
   /// Cleared chapters, oldest first.
   cleared: Vec<ClearedChapter>,
   /// Which version of the story is being played.
@@ -104,7 +104,7 @@ impl Campaign {
     let mut cursor = crate::save::open_block(index, TAG, LAYOUT)?;
     let frames = cursor.u32().map_err(damaged)?;
     cursor.take(4).map_err(damaged)?;
-    let chapter = id::ChapterId(cursor.u8().map_err(damaged)?);
+    let chapter = chapter::ChapterId(cursor.u8().map_err(damaged)?);
     cursor.take(4).map_err(damaged)?;
     let count = cursor.u8().map_err(damaged)?;
     let cleared = (0..count)
@@ -135,7 +135,7 @@ impl Campaign {
 
   /// Returns the chapter the save is at.
   #[must_use]
-  pub const fn chapter(&self) -> id::ChapterId {
+  pub const fn chapter(&self) -> chapter::ChapterId {
     self.chapter
   }
 

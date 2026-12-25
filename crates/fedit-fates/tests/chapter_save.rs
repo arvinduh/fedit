@@ -7,7 +7,10 @@ use std::time;
 use fedit_compress;
 use fedit_fates;
 use fedit_fates::campaign;
-use fedit_fates::id;
+use fedit_fates::chapter;
+use fedit_fates::character;
+use fedit_fates::class;
+use fedit_fates::item;
 use fedit_fates::roster;
 use fedit_fates::unit;
 use fedit_save;
@@ -103,7 +106,7 @@ fn reads_campaign_progress() {
     time::Duration::from_secs(3_725),
     "play time"
   );
-  assert_eq!(campaign.chapter(), id::ChapterId(24), "chapter");
+  assert_eq!(campaign.chapter(), chapter::ChapterId(24), "chapter");
   assert_eq!(
     campaign.difficulty(),
     campaign::Difficulty::Hard,
@@ -164,7 +167,6 @@ fn reads_a_unit() {
     class: 45,
     level: 12,
     exp: 67,
-    female: true,
     einherjar: true,
     gained: [9, 8, 7, 6, 5, 4, 3, -2],
     weapon_exp: [10, 20, 30, 40, 50, 60, 70, 80],
@@ -173,10 +175,13 @@ fn reads_a_unit() {
     victories: 299,
     ..Default::default()
   });
-  assert_eq!(unit.character(), id::CharacterId(0x0123), "character");
-  assert_eq!(unit.class(), id::ClassId(45), "class");
+  assert_eq!(
+    unit.character(),
+    character::CharacterId(0x0123),
+    "character"
+  );
+  assert_eq!(unit.class(), class::ClassId(45), "class");
   assert_eq!((unit.level(), unit.exp()), (12, 67), "level");
-  assert!(unit.is_female(), "female");
   assert!(unit.is_einherjar(), "einherjar");
   let gained = unit::Stats {
     hp: 9,
@@ -239,7 +244,7 @@ fn reads_items_and_their_names() {
   else {
     panic!("three slots are filled: {:?}", unit.inventory());
   };
-  assert_eq!(named.item(), id::ItemId(300), "item");
+  assert_eq!(named.item(), item::ItemId(300), "item");
   assert_eq!(named.forge_or_uses(), 3, "forge level");
   assert!(named.is_equipped(), "equipped");
   let name = named.name_id().and_then(|id| save.weapon_name(id));
@@ -251,7 +256,7 @@ fn reads_items_and_their_names() {
   let [stored] = save.convoy() else {
     panic!("one stack is stored: {:?}", save.convoy());
   };
-  assert_eq!(stored.item(), id::ItemId(301), "stored item");
+  assert_eq!(stored.item(), item::ItemId(301), "stored item");
   assert_eq!(stored.forge_or_uses(), 200, "stored uses");
   assert_eq!(stored.quantity(), 40, "stored quantity");
   let name = stored.name_id().and_then(|id| save.weapon_name(id));
@@ -270,7 +275,7 @@ fn units_of_different_lengths_line_up() {
   let unit::Origin::Child(child) = units[1].origin() else {
     panic!("second unit is a child: {:?}", units[1].origin());
   };
-  assert_eq!(child.father(), id::CharacterId(0x0102), "father");
+  assert_eq!(child.father(), character::CharacterId(0x0102), "father");
   assert_eq!(units[2].origin(), &unit::Origin::Standard, "after a child");
 }
 
@@ -299,6 +304,28 @@ fn refuses_other_saves() {
       })
     ),
     "an Awakening save: {awakening:?}"
+  );
+
+  let echoes = [b"2RSU".to_vec(), b"TINU".to_vec(), b"ILER".to_vec()];
+  let echoes = synthetic::container(vec![0; 0xC0], &echoes);
+  let echoes = fedit_fates::ChapterSave::from_container(echoes);
+  assert!(
+    matches!(
+      echoes,
+      Err(fedit_fates::Error::WrongGame {
+        found: fedit_save::Game::Echoes
+      })
+    ),
+    "an Echoes save: {echoes:?}"
+  );
+
+  let global = [b"1ULG".to_vec(), b"41GL".to_vec()];
+  let mut global = synthetic::container(vec![], &global);
+  global.kind = fedit_compress::ContainerKind::Global;
+  let global = fedit_fates::ChapterSave::from_container(global);
+  assert!(
+    matches!(global, Err(fedit_fates::Error::NotChapterSave)),
+    "the Global file: {global:?}"
   );
 
   let mut blocks = synthetic::Save::default().blocks();

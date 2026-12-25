@@ -8,9 +8,13 @@
 use fedit_save;
 use fedit_save::text;
 
+use crate::character;
+use crate::class;
 use crate::error;
-use crate::id;
+use crate::item;
 use crate::roster;
+use crate::skill;
+use crate::weapon_name;
 
 /// Number of items a unit can carry.
 pub const INVENTORY_LEN: usize = 5;
@@ -73,14 +77,14 @@ pub struct CarriedItem {
 impl CarriedItem {
   /// Returns which item it is.
   #[must_use]
-  pub const fn item(&self) -> id::ItemId {
-    id::ItemId(u16::from_le_bytes([self.bytes[1], self.bytes[2]]))
+  pub const fn item(&self) -> item::ItemId {
+    item::ItemId(u16::from_le_bytes([self.bytes[1], self.bytes[2]]))
   }
 
   /// Returns the name the player gave it, if any.
   #[must_use]
-  pub const fn name_id(&self) -> Option<id::WeaponNameId> {
-    id::WeaponNameId::from_reference(self.bytes[3])
+  pub const fn name_id(&self) -> Option<weapon_name::WeaponNameId> {
+    weapon_name::WeaponNameId::from_reference(self.bytes[3])
   }
 
   /// Returns the forge level of a weapon, or the uses left in anything else.
@@ -121,8 +125,8 @@ pub struct Child {
 impl Child {
   /// Returns the child's father.
   #[must_use]
-  pub const fn father(&self) -> id::CharacterId {
-    id::CharacterId(u16::from_le_bytes([self.bytes[3], self.bytes[4]]))
+  pub const fn father(&self) -> character::CharacterId {
+    character::CharacterId(u16::from_le_bytes([self.bytes[3], self.bytes[4]]))
   }
 }
 
@@ -212,26 +216,23 @@ impl Unit {
 
   /// Returns which character it is.
   #[must_use]
-  pub const fn character(&self) -> id::CharacterId {
-    id::CharacterId(u16::from_le_bytes([self.main[0x0D], self.main[0x0E]]))
+  pub const fn character(&self) -> character::CharacterId {
+    character::CharacterId(u16::from_le_bytes([
+      self.main[0x0D],
+      self.main[0x0E],
+    ]))
   }
 
   /// Returns its class.
   #[must_use]
-  pub const fn class(&self) -> id::ClassId {
-    id::ClassId(self.main[0x0F])
+  pub const fn class(&self) -> class::ClassId {
+    class::ClassId(self.main[0x0F])
   }
 
   /// Returns what sort of unit it is.
   #[must_use]
   pub const fn origin(&self) -> &Origin {
     &self.origin
-  }
-
-  /// Returns whether it is female.
-  #[must_use]
-  pub const fn is_female(&self) -> bool {
-    self.main[0x01] & 0x01 != 0
   }
 
   /// Returns its level.
@@ -299,20 +300,22 @@ impl Unit {
 
   /// Returns its equipped skills, with `None` for an empty slot.
   #[must_use]
-  pub fn equipped_skills(&self) -> [Option<id::SkillId>; EQUIPPED_SKILLS_LEN] {
+  pub fn equipped_skills(
+    &self,
+  ) -> [Option<skill::SkillId>; EQUIPPED_SKILLS_LEN] {
     std::array::from_fn(|slot| {
       let at = 0x59 + slot * 2;
       let raw = u16::from_le_bytes([self.main[at], self.main[at + 1]]);
-      (raw != 0).then_some(id::SkillId(raw))
+      (raw != 0).then_some(skill::SkillId(raw))
     })
   }
 
   /// Returns every skill it has learned, lowest number first.
-  pub fn learned_skills(&self) -> impl Iterator<Item = id::SkillId> {
+  pub fn learned_skills(&self) -> impl Iterator<Item = skill::SkillId> {
     // Skill 0 stands for an empty slot, so its bit isn't a skill.
     (1..160).filter_map(|raw| {
       let byte = self.learned[usize::from(raw / 8)];
-      (byte >> (raw % 8) & 1 != 0).then_some(id::SkillId(raw))
+      (byte >> (raw % 8) & 1 != 0).then_some(skill::SkillId(raw))
     })
   }
 
@@ -321,7 +324,7 @@ impl Unit {
   pub fn inventory(&self) -> [Option<CarriedItem>; INVENTORY_LEN] {
     self.inventory.map(|bytes| {
       let carried = CarriedItem { bytes };
-      (carried.item() != id::ItemId(0)).then_some(carried)
+      (carried.item() != item::ItemId(0)).then_some(carried)
     })
   }
 

@@ -23,8 +23,11 @@ pub enum Error {
     found: fedit_save::Game,
   },
   /// The save doesn't belong to any game that can be recognized.
-  #[error("this is not a Fire Emblem Fates chapter save")]
+  #[error("this is not a save from a known game")]
   UnknownGame,
+  /// The file is `Global` or another one that isn't a playthrough.
+  #[error("this file is not a chapter save")]
+  NotChapterSave,
   /// The save was made in the middle of a battle.
   #[error("saves made during a battle are not supported yet")]
   BattleSave,

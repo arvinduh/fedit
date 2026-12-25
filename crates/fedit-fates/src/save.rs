@@ -10,7 +10,6 @@ use fedit_save;
 use crate::campaign;
 use crate::convoy;
 use crate::error;
-use crate::id;
 use crate::preview;
 use crate::roster;
 use crate::unit;
@@ -63,6 +62,9 @@ impl ChapterSave {
       Some(found) => return Err(error::Error::WrongGame { found }),
       None => return Err(error::Error::UnknownGame),
     }
+    if container.kind != fedit_compress::ContainerKind::Slot {
+      return Err(error::Error::NotChapterSave);
+    }
     if index.get(BATTLE).is_some() {
       return Err(error::Error::BattleSave);
     }
@@ -113,7 +115,7 @@ impl ChapterSave {
 
   /// Finds the name an item refers to.
   #[must_use]
-  pub fn weapon_name(&self, id: id::WeaponNameId) -> Option<&str> {
+  pub fn weapon_name(&self, id: weapon_name::WeaponNameId) -> Option<&str> {
     let found = self.weapon_names.iter().find(|name| name.id() == id);
     found.map(weapon_name::WeaponName::name)
   }

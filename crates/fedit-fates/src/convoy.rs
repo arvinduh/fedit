@@ -3,7 +3,8 @@
 use fedit_save;
 
 use crate::error;
-use crate::id;
+use crate::item;
+use crate::weapon_name;
 
 /// Tag of the convoy block.
 pub(crate) const TAG: fedit_save::Tag = fedit_save::Tag(*b"NART");
@@ -21,14 +22,14 @@ pub struct ConvoyItem {
 impl ConvoyItem {
   /// Returns which item it is.
   #[must_use]
-  pub const fn item(&self) -> id::ItemId {
-    id::ItemId(u16::from_le_bytes([self.bytes[1], self.bytes[2]]))
+  pub const fn item(&self) -> item::ItemId {
+    item::ItemId(u16::from_le_bytes([self.bytes[1], self.bytes[2]]))
   }
 
   /// Returns the name the player gave it, if any.
   #[must_use]
-  pub const fn name_id(&self) -> Option<id::WeaponNameId> {
-    id::WeaponNameId::from_reference(self.bytes[3])
+  pub const fn name_id(&self) -> Option<weapon_name::WeaponNameId> {
+    weapon_name::WeaponNameId::from_reference(self.bytes[3])
   }
 
   /// Returns the forge level of a weapon, or the uses left in anything else.

@@ -149,7 +149,8 @@ clean vector initials badges and category glyphs.
 - `crates/fedit-awakening`: FE13 domain models (`SaveSlot`, `GlobalSave`,
   `Preview`, `EDNI`, `Unit`, `Convoy`, `Paralogue`, `AvatarCustomization`).
 - `crates/fedit-fates`: Read-only FE14 chapter saves (`ChapterSave`, `Campaign`,
-  `Unit`, `ConvoyItem`), with characters, classes and items as plain numbers.
+  `Unit`, `ConvoyItem`), with enums for `Character`, `Class`, `Item`, `Skill`
+  and `Chapter`.
 - `crates/fedit-cli`: Subcommand CLI host and atomic file persistence.
 - `crates/fedit-gui`: Desktop graphical interface built on Tauri v2 and Svelte 5
   with Material 3 Expressive motion and typography.
