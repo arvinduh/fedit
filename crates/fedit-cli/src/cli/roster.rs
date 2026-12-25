@@ -34,7 +34,7 @@ impl RosterArgs {
       fedit_core::SaveFile::Echoes(save) => {
         return view::echoes::print_roster(&save, self.json);
       }
-      other => other.into_editable()?,
+      other => other.into_awakening()?,
     };
     if self.json {
       let rows: Vec<serde_json::Value> = slot

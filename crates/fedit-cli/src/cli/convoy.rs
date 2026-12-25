@@ -1,6 +1,5 @@
 //! Convoy storage inspection command.
 
-use std::fs;
 use std::path;
 
 use awakening;
@@ -24,15 +23,12 @@ pub struct ConvoyArgs {
   /// New uses count for the target convoy item.
   #[arg(long)]
   pub uses: Option<u16>,
-  /// Create a backup before mutating.
-  #[arg(long)]
-  pub backup: bool,
   /// Output convoy storage as JSON.
   #[arg(long)]
   pub json: bool,
-  /// Apply the suggested fix for every problem the edit causes.
-  #[arg(long)]
-  pub fix: bool,
+  /// Where and how to write the save.
+  #[command(flatten)]
+  pub write: write::WriteArgs,
 }
 
 impl ConvoyArgs {
@@ -43,17 +39,12 @@ impl ConvoyArgs {
   /// Returns an error if the save file cannot be read or parsed.
   pub fn run(self) -> Result<(), error::Error> {
     if let (Some(target), Some(uses)) = (self.item, self.uses) {
-      let slot = open::open(&self.file)?.into_editable()?;
-      if self.backup {
-        let bak = self.file.with_extension("bak");
-        fs::copy(&self.file, &bak)?;
-        println!("Backup created at {}", bak.display());
-      }
+      let slot = open::open(&self.file)?.into_awakening()?;
       let edit = awakening::Edit::Convoy {
         item: awakening::convoy::ItemType::from_id(target),
         uses,
       };
-      write::edit_and_write(slot, &[edit], &self.file, self.fix)?;
+      self.write.write(&self.file, slot, &[edit])?;
       println!("Updated convoy item {target} uses to {uses}");
       return Ok(());
     }
@@ -64,7 +55,7 @@ impl ConvoyArgs {
       fedit_core::SaveFile::Echoes(save) => {
         return view::echoes::print_convoy(&save, self.json);
       }
-      other => other.into_editable()?,
+      other => other.into_awakening()?,
     };
     if self.json {
       let rows: Vec<serde_json::Value> = slot

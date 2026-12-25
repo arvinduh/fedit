@@ -1,4 +1,4 @@
-//! Printing saves of the games that can only be viewed so far.
+//! Printing Fates and Echoes saves.
 //!
 //! Owns the layout of lists and tables. Each game's module picks what goes in
 //! them.

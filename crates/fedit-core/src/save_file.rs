@@ -70,18 +70,17 @@ impl SaveFile {
     }
   }
 
-  /// Returns the save for editing.
+  /// Returns the Awakening save, for what works on no other game's saves yet.
   ///
   /// # Errors
   ///
-  /// Fails if the game's saves can only be viewed so far, or if this is a
-  /// `Global` file.
-  pub fn into_editable(self) -> Result<awakening::Save, error::Error> {
+  /// Fails if the save is from another game, or if this is a `Global` file.
+  pub fn into_awakening(self) -> Result<awakening::Save, error::Error> {
     match self {
       Self::Awakening(save) => Ok(*save),
       Self::AwakeningGlobal(_) => Err(error::Error::NotSlotSave),
       Self::Fates(_) | Self::Echoes(_) => {
-        Err(error::Error::ViewOnly { game: self.game() })
+        Err(error::Error::OnlyAwakening { game: self.game() })
       }
     }
   }
@@ -106,10 +105,10 @@ mod tests {
     for file in [CHAPTER, BATTLE] {
       let save = SaveFile::from_bytes(file).expect("Awakening save");
       assert_eq!(save.game(), fedit_save::Game::Awakening, "game");
-      assert!(save.into_editable().is_ok(), "can be edited");
+      assert!(save.into_awakening().is_ok(), "can be edited");
     }
     let global = SaveFile::from_bytes(GLOBAL).expect("Global file");
-    let refused = global.into_editable();
+    let refused = global.into_awakening();
     assert!(
       matches!(refused, Err(error::Error::NotSlotSave)),
       "a Global file has no units to edit"

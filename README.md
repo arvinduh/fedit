@@ -2,13 +2,13 @@
 
 A modular Rust toolchain for Nintendo 3DS _Fire Emblem_ save files.
 
-| Game                          | View                  | Edit |
-| ----------------------------- | --------------------- | ---- |
-| _Awakening_                   | Chapter, battle saves | Yes  |
-| _Fates_ (all three routes)    | Chapter saves         | No   |
-| _Echoes: Shadows of Valentia_ | Chapter saves         | No   |
+| Game                          | View                  | Edit                                         |
+| ----------------------------- | --------------------- | -------------------------------------------- |
+| _Awakening_                   | Chapter, battle saves | Yes                                          |
+| _Fates_ (all three routes)    | Chapter saves         | [First values](#edit-fates-and-echoes-saves) |
+| _Echoes: Shadows of Valentia_ | Chapter saves         | [First values](#edit-fates-and-echoes-saves) |
 
-`inspect`, `roster`, `unit` and `convoy` work out which game a save is from.
+Every command works out which game a save is from.
 _Fates_ and _Echoes_ keep only the stat points a unit gained, not its base stats,
 so `fedit` shows those points instead of the totals in the game.
 
@@ -48,13 +48,14 @@ Units that the save still lists as deployed come after those in the camp:
 cargo run -p fedit-cli -- unit Chapter0 --name frederick
 cargo run -p fedit-cli -- unit Chapter0 --index 0
 
-# Mutate stats with bounds validation and upfront backup
+# Mutate level, EXP and stats with bounds validation and a backup
+cargo run -p fedit-cli -- unit Chapter0 --name frederick --level 5 --exp 0
 cargo run -p fedit-cli -- unit Chapter0 --name frederick --hp 80 --strength 40 --backup
 ```
 
 ### Inspect & Modify Convoy Storage
 
-View or update convoy inventory durability:
+View the convoy, or update inventory durability in _Awakening_:
 
 ```bash
 # Inspect convoy
@@ -67,7 +68,7 @@ cargo run -p fedit-cli -- convoy Chapter0 --slot 0 --uses 25 --backup
 
 ### Edit Save Slot Parameters
 
-Modify gold, avatar name, difficulty, game mode, or play time:
+Modify gold, avatar name, difficulty, game mode, or play time in _Awakening_:
 
 ```bash
 cargo run -p fedit-cli -- edit Chapter0 \
@@ -89,7 +90,7 @@ cargo run -p fedit-cli -- edit Chapter0 --lock-paralogue 5
 
 ### Inspect & Change Supports
 
-List support ranks, or change one. Rank S marries two characters:
+List support ranks in _Awakening_, or change one. Rank S marries two characters:
 
 ```bash
 # List every support, or those of one character
@@ -104,11 +105,41 @@ cargo run -p fedit-cli -- supports Chapter0 \
 Where a save keeps some supports is not known yet, mostly those of a female
 Robin. They are left out of the list and can't be changed.
 
+### Edit _Fates_ and _Echoes_ Saves
+
+These edits work so far. Other options are refused, and so are changes to the
+convoy:
+
+| Option                | _Fates_                  | _Echoes_                               |
+| --------------------- | ------------------------ | -------------------------------------- |
+| `edit --gold`         | Up to 999,999            | Up to 999, once the armies share money |
+| `edit --silver`       | No                       | Up to 9,999, as above                  |
+| `edit --difficulty`   | Normal, Hard, Lunatic    | Normal, Hard                           |
+| `edit --mode`         | Classic, Casual, Phoenix | No                                     |
+| `unit --level`        | Up to the class limit    | Up to 20                               |
+| `unit --exp`          | Up to 99                 | Up to 99                               |
+| `unit --equip-skills` | Skills the unit learned  | No                                     |
+| `unit --slot --forge` | Up to +7                 | No                                     |
+
+```bash
+cargo run -p fedit-cli -- edit Chapter0 --difficulty normal --mode phoenix
+cargo run -p fedit-cli -- unit Chapter0 --name felicia --level 12 --exp 50
+cargo run -p fedit-cli -- unit Chapter0 --index 3 --equip-skills "HP +5, Luna"
+
+# Forge the weapon in the first slot, which `unit` lists as 0
+cargo run -p fedit-cli -- unit Chapter0 --index 3 --slot 0 --forge 2
+```
+
+If several units share a name, `fedit` asks for `--index` before it edits one.
+None of these edits has been tried in a game yet.
+
 ### Edit Safety
 
 Every edit is checked before it is made, so a save in `fedit` is never worse than
 the file it was opened from. An edit that breaks a rule is refused and changes
 nothing.
+
+In _Awakening_:
 
 - **Refused:** equipping an item the class can't use, equipping a skill that
   isn't learned or is already equipped, levels above the class limit, HP above
@@ -120,17 +151,22 @@ nothing.
   normally have, units that would start a chapter below full HP, and paralogues
   left locked although the story has reached them.
 
+In _Fates_ and _Echoes_, any value over a limit is refused, and so is Phoenix mode
+above Normal difficulty, leaving Classic mode after units have fallen, and
+equipping a skill twice or one that isn't learned.
+
 The options of one command count as one edit: either all of them are made or none
 is. Add `--fix` to `edit`, `unit`, `supports` or `convoy` to make and print the
-suggested fixes along with the edit. Nothing is fixed without it, and no option skips the
-rules. Problems the save already had when it was opened don't stop other edits.
+suggested fixes along with the edit. Nothing is fixed without it, and no option
+skips the rules. Problems the save already had when it was opened don't stop
+other edits.
 
 The whole save is checked once more before it is written, and the original is
 backed up. `fedit restore` brings it back.
 
 ### Disabled Edits
 
-`fedit` refuses edits that it cannot store correctly yet:
+`fedit` refuses edits to _Awakening_ saves that it cannot store correctly yet:
 
 - Chapter and Lunatic+
 - Completing a paralogue, and those that open with SpotPass data

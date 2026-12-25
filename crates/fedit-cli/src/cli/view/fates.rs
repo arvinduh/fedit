@@ -34,15 +34,6 @@ pub fn summary(save: &fedit_fates::ChapterSave) -> Vec<view::Field> {
   ]
 }
 
-/// Returns the name the player knows a unit by.
-pub fn unit_name(unit: &unit::Unit) -> String {
-  if let unit::Origin::Avatar(avatar) = unit.origin() {
-    avatar.name()
-  } else {
-    unit.character().to_string()
-  }
-}
-
 /// Pairs each unit with where it is.
 fn units(
   save: &fedit_fates::ChapterSave,
@@ -63,10 +54,10 @@ pub fn print_roster(
   if json {
     let rows = units(save).enumerate().map(|(index, (group, unit))| {
       let gained = unit.gained_stats();
-      let items = unit.inventory().into_iter().flatten();
+      let items = unit.inventory().into_iter().enumerate();
       serde_json::json!({
         "index": index,
-        "name": unit_name(unit),
+        "name": unit.name(),
         "character": unit.character().to_string(),
         "class": unit.class().to_string(),
         "group": group.to_string(),
@@ -93,7 +84,9 @@ pub fn print_roster(
           .map(|skill| skill.to_string())
           .collect::<Vec<_>>(),
         "items": items
-          .map(|item| serde_json::json!({
+          .filter_map(|(slot, item)| Some((slot, item?)))
+          .map(|(slot, item)| serde_json::json!({
+            "slot": slot,
             "name": item.item().to_string(),
             "custom_name": custom_name(save, item.name_id()),
             "forge_or_uses": item.forge_or_uses(),
@@ -110,7 +103,7 @@ pub fn print_roster(
     let gained = unit.gained_stats();
     [
       index.to_string(),
-      unit_name(unit),
+      unit.name(),
       unit.class().to_string(),
       group.to_string(),
       unit.level().to_string(),
@@ -162,18 +155,20 @@ pub fn unit(
     ("stone", exp.stone),
   ];
   let weapons = weapons.iter().filter(|(_, points)| *points > 0);
-  let items = unit.inventory().into_iter().flatten().map(|item| {
+  let items = unit.inventory().into_iter().enumerate();
+  let items = items.filter_map(|(slot, item)| Some((slot, item?)));
+  let items = items.map(|(slot, item)| {
     let name = custom_name(save, item.name_id())
       .map_or_else(String::new, |name| format!(" \"{name}\""));
     let equipped = if item.is_equipped() { ", equipped" } else { "" };
     format!(
-      "{}{name} (forge/uses {}{equipped})",
+      "{slot}: {}{name} (forge/uses {}{equipped})",
       item.item(),
       item.forge_or_uses()
     )
   });
   let mut fields = vec![
-    ("Unit", unit_name(unit)),
+    ("Unit", unit.name()),
     ("Character", unit.character().to_string()),
     ("Class", unit.class().to_string()),
     ("Level", format!("{}, {} EXP", unit.level(), unit.exp())),

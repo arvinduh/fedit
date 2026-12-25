@@ -1,6 +1,5 @@
 //! Support rank and marriage command.
 
-use std::fs;
 use std::io;
 use std::path;
 
@@ -59,15 +58,9 @@ pub struct SupportsArgs {
   /// Output the supports as JSON.
   #[arg(long, conflicts_with = "rank")]
   pub json: bool,
-  /// Destination output path.
-  #[arg(short, long)]
-  pub output: Option<path::PathBuf>,
-  /// Create a backup before mutating.
-  #[arg(long)]
-  pub backup: bool,
-  /// Apply the suggested fix for every problem the edit causes.
-  #[arg(long)]
-  pub fix: bool,
+  /// Where and how to write the save.
+  #[command(flatten)]
+  pub write: write::WriteArgs,
 }
 
 impl SupportsArgs {
@@ -77,7 +70,7 @@ impl SupportsArgs {
   ///
   /// Returns an error if the save file cannot be read or changed.
   pub fn run(self) -> Result<(), error::Error> {
-    let save = open::open(&self.file)?.into_editable()?;
+    let save = open::open(&self.file)?.into_awakening()?;
     let name = self.name.as_deref();
     let character = name.map(|n| find_character(&save, n)).transpose()?;
     if let (Some(a), Some(with), Some(rank)) =
@@ -98,16 +91,8 @@ impl SupportsArgs {
     b: Character,
     rank: SupportRank,
   ) -> Result<(), error::Error> {
-    if self.backup
-      && (self.output.is_none() || self.output.as_ref() == Some(&self.file))
-    {
-      let bak = self.file.with_extension("bak");
-      fs::copy(&self.file, &bak)?;
-      println!("Backup created at {}", bak.display());
-    }
     let edit = awakening::Edit::Support { a, b, rank };
-    let target = self.output.as_ref().unwrap_or(&self.file);
-    write::edit_and_write(save, &[edit], target, self.fix)?;
+    self.write.write(&self.file, save, &[edit])?;
     println!("Set the support of {a} and {b} to {rank}");
     Ok(())
   }

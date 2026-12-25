@@ -8,6 +8,7 @@ use std::io;
 use awakening;
 use fedit_compress;
 use fedit_core;
+use fedit_save;
 use serde_json;
 use thiserror;
 
@@ -29,13 +30,39 @@ pub enum Error {
   /// Fire Emblem save campaign error occurred.
   #[error(transparent)]
   AwakeningSave(#[from] awakening::save::Error),
-  /// Edit was refused because it breaks a rule.
-  #[error("{rejected}{}", if *.can_fix { FIX_HINT } else { "" })]
-  Rejected {
-    /// The problems it would cause.
-    rejected: awakening::Rejected,
+  /// Edit was refused.
+  #[error("{reason}{}", if *.can_fix { FIX_HINT } else { "" })]
+  Refused {
+    /// The problems it would cause, or why there is no place for it.
+    reason: Box<fedit_core::Error>,
     /// Whether `--fix` would help.
     can_fix: bool,
+  },
+  /// Option was used on a save of a game that it doesn't work for.
+  #[error("'{option}' doesn't work for {game} saves")]
+  NotAvailable {
+    /// The option as typed.
+    option: String,
+    /// Game the save belongs to.
+    game: fedit_save::Game,
+  },
+  /// Edit named a unit, but several go by that name.
+  #[error(
+    "{} units are called '{name}'. Pick one with --index: {}",
+    .indexes.len(),
+    list(.indexes)
+  )]
+  SeveralUnits {
+    /// Name as typed.
+    name: String,
+    /// Their places in the roster.
+    indexes: Vec<usize>,
+  },
+  /// Skill isn't one that the game has.
+  #[error("there is no skill called '{name}'")]
+  NoSuchSkill {
+    /// Name as typed.
+    name: String,
   },
   /// Play time argument was not a duration.
   #[error("invalid play time '{input}': use hh:mm:ss or seconds")]
@@ -61,4 +88,10 @@ pub enum Error {
   /// JSON serialization or deserialization error.
   #[error(transparent)]
   Json(#[from] serde_json::Error),
+}
+
+/// Joins numbers with commas.
+fn list(numbers: &[usize]) -> String {
+  let numbers: Vec<String> = numbers.iter().map(ToString::to_string).collect();
+  numbers.join(", ")
 }

@@ -1,16 +1,20 @@
 //! Save slot modification command.
 //!
-//! Applies in-place mutations (gold, avatar name, difficulty, mode, paralogues)
-//! to save slots.
+//! Applies changes to a whole playthrough: money, difficulty, mode, and what
+//! else the game's saves support.
 
-use std::fs;
 use std::path;
 
 use awakening;
 use clap;
+use fedit_core;
+use fedit_echoes;
+use fedit_fates;
+use fedit_save;
 
 use crate::cli::error;
 use crate::cli::open;
+use crate::cli::options;
 use crate::cli::write;
 
 /// CLI difficulty setting argument.
@@ -20,19 +24,39 @@ pub enum DifficultyArg {
   Normal,
   /// Hard difficulty.
   Hard,
-  /// Lunatic difficulty.
+  /// Lunatic difficulty (Awakening and Fates).
   Lunatic,
-  /// Lunatic+ difficulty.
+  /// Lunatic+ difficulty (Awakening).
   LunaticPlus,
 }
 
-impl From<DifficultyArg> for awakening::Difficulty {
-  fn from(arg: DifficultyArg) -> Self {
-    match arg {
-      DifficultyArg::Normal => Self::Normal,
-      DifficultyArg::Hard => Self::Hard,
-      DifficultyArg::Lunatic => Self::Lunatic,
-      DifficultyArg::LunaticPlus => Self::LunaticPlus,
+impl DifficultyArg {
+  /// Returns the Awakening difficulty.
+  const fn awakening(self) -> awakening::Difficulty {
+    match self {
+      Self::Normal => awakening::Difficulty::Normal,
+      Self::Hard => awakening::Difficulty::Hard,
+      Self::Lunatic => awakening::Difficulty::Lunatic,
+      Self::LunaticPlus => awakening::Difficulty::LunaticPlus,
+    }
+  }
+
+  /// Returns the Fates difficulty, if the game has it.
+  const fn fates(self) -> Option<fedit_fates::campaign::Difficulty> {
+    match self {
+      Self::Normal => Some(fedit_fates::campaign::Difficulty::Normal),
+      Self::Hard => Some(fedit_fates::campaign::Difficulty::Hard),
+      Self::Lunatic => Some(fedit_fates::campaign::Difficulty::Lunatic),
+      Self::LunaticPlus => None,
+    }
+  }
+
+  /// Returns the Echoes difficulty, if the game has it.
+  const fn echoes(self) -> Option<fedit_echoes::campaign::Difficulty> {
+    match self {
+      Self::Normal => Some(fedit_echoes::campaign::Difficulty::Normal),
+      Self::Hard => Some(fedit_echoes::campaign::Difficulty::Hard),
+      Self::Lunatic | Self::LunaticPlus => None,
     }
   }
 }
@@ -44,13 +68,26 @@ pub enum ModeArg {
   Classic,
   /// Fallen units return after the battle.
   Casual,
+  /// Fallen units return the next turn (Fates).
+  Phoenix,
 }
 
-impl From<ModeArg> for awakening::GameMode {
-  fn from(arg: ModeArg) -> Self {
-    match arg {
-      ModeArg::Classic => Self::Classic,
-      ModeArg::Casual => Self::Casual,
+impl ModeArg {
+  /// Returns the Awakening mode, if the game has it.
+  const fn awakening(self) -> Option<awakening::GameMode> {
+    match self {
+      Self::Classic => Some(awakening::GameMode::Classic),
+      Self::Casual => Some(awakening::GameMode::Casual),
+      Self::Phoenix => None,
+    }
+  }
+
+  /// Returns the Fates mode.
+  const fn fates(self) -> fedit_fates::campaign::Mode {
+    match self {
+      Self::Classic => fedit_fates::campaign::Mode::Classic,
+      Self::Casual => fedit_fates::campaign::Mode::Casual,
+      Self::Phoenix => fedit_fates::campaign::Mode::Phoenix,
     }
   }
 }
@@ -60,36 +97,36 @@ impl From<ModeArg> for awakening::GameMode {
 pub struct EditArgs {
   /// Path to the save slot file to edit.
   pub file: path::PathBuf,
-  /// New gold amount to set, up to 999,999.
+  /// New gold amount to set, up to 999,999. In Echoes, the gold marks that both
+  /// armies share, up to 999.
   #[arg(long)]
   pub gold: Option<u32>,
-  /// New avatar name to set.
+  /// New amount of silver marks that both armies share, up to 9,999 (Echoes).
+  #[arg(long)]
+  pub silver: Option<u32>,
+  /// New avatar name to set (Awakening).
   #[arg(long)]
   pub avatar_name: Option<String>,
   /// New difficulty setting to set.
   #[arg(long)]
   pub difficulty: Option<DifficultyArg>,
-  /// New game mode to set.
+  /// New game mode to set (Awakening and Fates).
   #[arg(long)]
   pub mode: Option<ModeArg>,
-  /// Unlock a paralogue that the story has reached (can be repeated).
+  /// Unlock a paralogue that the story has reached (Awakening, can be
+  /// repeated).
   #[arg(long, value_name = "NUMBER")]
   pub unlock_paralogue: Vec<u8>,
-  /// Lock an unlocked paralogue (can be repeated).
+  /// Lock an unlocked paralogue (Awakening, can be repeated).
   #[arg(long, value_name = "NUMBER")]
   pub lock_paralogue: Vec<u8>,
-  /// New play time, up to 999:59:59 ("hh:mm:ss" or total seconds).
+  /// New play time, up to 999:59:59, as "hh:mm:ss" or total seconds
+  /// (Awakening).
   #[arg(long)]
   pub play_time: Option<String>,
-  /// Destination output path (defaults to in-place overwrite).
-  #[arg(short, long)]
-  pub output: Option<path::PathBuf>,
-  /// Create a backup before mutating.
-  #[arg(long)]
-  pub backup: bool,
-  /// Apply the suggested fix for every problem the edit causes.
-  #[arg(long)]
-  pub fix: bool,
+  /// Where and how to write the save.
+  #[command(flatten)]
+  pub write: write::WriteArgs,
 }
 
 impl EditArgs {
@@ -99,29 +136,45 @@ impl EditArgs {
   ///
   /// Returns an error if the save file cannot be read or mutated.
   pub fn run(self) -> Result<(), error::Error> {
-    let slot = open::open(&self.file)?.into_editable()?;
-    if self.backup
-      && (self.output.is_none() || self.output.as_ref() == Some(&self.file))
-    {
-      let bak = self.file.with_extension("bak");
-      fs::copy(&self.file, &bak)?;
-      println!("Backup created at {}", bak.display());
+    match open::open(&self.file)? {
+      fedit_core::SaveFile::Fates(save) => {
+        let edits = self.fates_edits()?;
+        self.write.write(&self.file, *save, &edits)
+      }
+      fedit_core::SaveFile::Echoes(save) => {
+        let edits = self.echoes_edits(&save)?;
+        self.write.write(&self.file, *save, &edits)
+      }
+      other => {
+        let save = other.into_awakening()?;
+        let edits = self.awakening_edits(&save)?;
+        self.write.write(&self.file, save, &edits)
+      }
     }
+  }
 
+  /// Lists the edits to an Awakening save.
+  fn awakening_edits(
+    &self,
+    save: &awakening::Save,
+  ) -> Result<Vec<awakening::Edit>, error::Error> {
+    let game = fedit_save::Game::Awakening;
+    options::refuse(game, &[("--silver", self.silver.is_some())])?;
     let mut edits = Vec::new();
     if let Some(gold) = self.gold {
       edits.push(awakening::Edit::Gold(gold));
     }
     if let Some(ref name) = self.avatar_name {
-      let mut avatar = slot.avatar_customization()?;
+      let mut avatar = save.avatar_customization()?;
       avatar.name.clone_from(name);
       edits.push(awakening::Edit::Avatar(avatar));
     }
-    if let Some(diff) = self.difficulty {
-      edits.push(awakening::Edit::Difficulty(diff.into()));
+    if let Some(arg) = self.difficulty {
+      edits.push(awakening::Edit::Difficulty(arg.awakening()));
     }
-    if let Some(mode) = self.mode {
-      edits.push(awakening::Edit::Mode(mode.into()));
+    if let Some(arg) = self.mode {
+      let mode = options::require(game, "--mode", &arg, arg.awakening())?;
+      edits.push(awakening::Edit::Mode(mode));
     }
     for (numbers, state) in [
       (&self.unlock_paralogue, awakening::ParalogueState::Unlocked),
@@ -141,9 +194,64 @@ impl EditArgs {
       })?;
       edits.push(awakening::Edit::PlayTime(time));
     }
+    Ok(edits)
+  }
 
-    let target = self.output.as_ref().unwrap_or(&self.file);
-    write::edit_and_write(slot, &edits, target, self.fix)
+  /// Lists the edits to a Fates save.
+  fn fates_edits(&self) -> Result<Vec<fedit_fates::Edit>, error::Error> {
+    let game = fedit_save::Game::Fates;
+    options::refuse(game, &[("--silver", self.silver.is_some())])?;
+    options::refuse(game, &self.only_awakening())?;
+    let mut edits = Vec::new();
+    if let Some(gold) = self.gold {
+      edits.push(fedit_fates::Edit::Gold(gold));
+    }
+    if let Some(arg) = self.difficulty {
+      let difficulty =
+        options::require(game, "--difficulty", &arg, arg.fates())?;
+      edits.push(fedit_fates::Edit::Difficulty(difficulty));
+    }
+    if let Some(arg) = self.mode {
+      edits.push(fedit_fates::Edit::Mode(arg.fates()));
+    }
+    Ok(edits)
+  }
+
+  /// Lists the edits to an Echoes save.
+  fn echoes_edits(
+    &self,
+    save: &fedit_echoes::ChapterSave,
+  ) -> Result<Vec<fedit_echoes::Edit>, error::Error> {
+    let game = fedit_save::Game::Echoes;
+    options::refuse(game, &[("--mode", self.mode.is_some())])?;
+    options::refuse(game, &self.only_awakening())?;
+    let mut edits = Vec::new();
+    if self.gold.is_some() || self.silver.is_some() {
+      // What isn't named stays. An amount too large to store is over the limit
+      // too, so the rule for that refuses it.
+      let mut marks = save.campaign().joint_marks();
+      let amount = |new: u32| u16::try_from(new).unwrap_or(u16::MAX);
+      marks.gold = self.gold.map_or(marks.gold, amount);
+      marks.silver = self.silver.map_or(marks.silver, amount);
+      edits.push(fedit_echoes::Edit::JointMarks(marks));
+    }
+    if let Some(arg) = self.difficulty {
+      let difficulty =
+        options::require(game, "--difficulty", &arg, arg.echoes())?;
+      edits.push(fedit_echoes::Edit::Difficulty(difficulty));
+    }
+    Ok(edits)
+  }
+
+  /// Lists the options that only work on Awakening saves so far, with whether
+  /// each was used.
+  const fn only_awakening(&self) -> [(&'static str, bool); 4] {
+    [
+      ("--avatar-name", self.avatar_name.is_some()),
+      ("--unlock-paralogue", !self.unlock_paralogue.is_empty()),
+      ("--lock-paralogue", !self.lock_paralogue.is_empty()),
+      ("--play-time", self.play_time.is_some()),
+    ]
   }
 }
 

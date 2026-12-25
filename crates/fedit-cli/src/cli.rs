@@ -1,13 +1,14 @@
 //! Command-line interface definitions and routing for `fedit`.
 //!
-//! Subcommands and arguments for viewing Nintendo 3DS Fire Emblem save files,
-//! unpacking and repacking them, and editing those of Awakening.
+//! Subcommands and arguments for viewing and editing Nintendo 3DS Fire Emblem
+//! save files, and for unpacking and repacking them.
 
 pub mod backup;
 pub mod convoy;
 pub mod edit;
 pub mod inspect;
 mod open;
+mod options;
 pub mod repack;
 pub mod restore;
 pub mod roster;
