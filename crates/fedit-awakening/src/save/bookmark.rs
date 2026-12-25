@@ -178,7 +178,7 @@ impl Save {
     if !self.is_bookmark() {
       return Err(Error::NotABookmarkSave);
     }
-    let is_casual = self.preview().mode() == Some(GameMode::Casual);
+    let is_casual = self.preview().mode() == GameMode::Casual;
     self
       .roster
       .groups_mut()

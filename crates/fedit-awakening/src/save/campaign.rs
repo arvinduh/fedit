@@ -13,6 +13,12 @@ use crate::save::social::paralogue::ParalogueState;
 use crate::save::social::support::SupportRank;
 use crate::save::utils::time::PlayTime;
 
+/// Distance from a story chapter number to the ID the save stores for it.
+const CHAPTER_ID_BASE: u16 = 2;
+
+/// Name of the refused Lunatic+ edit.
+const LUNATIC_PLUS_EDIT: &str = "changing to or from Lunatic+";
+
 impl Save {
   /// Returns campaign gold.
   #[must_use]
@@ -75,7 +81,7 @@ impl Save {
     if index >= self.roster.len() {
       return Err(roster::unit::Error::SlotOutOfBounds { slot: index }.into());
     }
-    if self.preview().mode() == Some(GameMode::Casual)
+    if self.preview().mode() == GameMode::Casual
       && status == roster::UnitStatus::Dead
     {
       return Err(Error::CasualModePermadeathForbidden);
@@ -127,7 +133,7 @@ impl Save {
     if index >= self.roster.len() {
       return Err(roster::unit::Error::SlotOutOfBounds { slot: index }.into());
     }
-    let is_casual = self.preview().mode() == Some(GameMode::Casual);
+    let is_casual = self.preview().mode() == GameMode::Casual;
     let unit = &mut self.roster[index];
     if active {
       unit.revive();
@@ -148,6 +154,44 @@ impl Save {
       }
       Ok(())
     }
+  }
+
+  /// Returns the current story chapter number, where 0 is the Prologue.
+  #[must_use]
+  pub fn chapter(&self) -> u16 {
+    u16::from(self.user().current_chapter()).saturating_sub(CHAPTER_ID_BASE)
+  }
+
+  /// Sets the difficulty in both places the save stores it.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Error::UnsupportedEdit`] if `difficulty` is Lunatic+ or the save
+  /// is already Lunatic+, because its unlock flags are not decoded.
+  pub fn set_difficulty(
+    &mut self,
+    difficulty: header::Difficulty,
+  ) -> Result<(), Error> {
+    let raw = match difficulty {
+      header::Difficulty::Normal => 0,
+      header::Difficulty::Hard => 1,
+      header::Difficulty::Lunatic => 2,
+      header::Difficulty::LunaticPlus => {
+        return Err(Error::UnsupportedEdit {
+          edit: LUNATIC_PLUS_EDIT,
+        });
+      }
+    };
+    if self.preview().difficulty() == Some(header::Difficulty::LunaticPlus)
+      || self.user().is_lunatic_plus()
+    {
+      return Err(Error::UnsupportedEdit {
+        edit: LUNATIC_PLUS_EDIT,
+      });
+    }
+    self.preview_mut().set_difficulty(raw);
+    self.user_mut().set_difficulty(raw);
+    Ok(())
   }
 
   /// Updates current story chapter with hard-block dead recruitment conflict checks.
@@ -175,8 +219,7 @@ impl Save {
         });
       }
     }
-    self.preview_mut().set_chapter_id(target_chapter);
-    let ch_byte = u8::try_from(target_chapter).unwrap_or(26);
+    let ch_byte = u8::try_from(target_chapter + CHAPTER_ID_BASE).unwrap_or(0);
     self.user_mut().set_current_chapter(ch_byte);
     Ok(())
   }
@@ -238,7 +281,7 @@ impl Save {
 
     if let Some(child) = roster::Character::from_paralogue(paralogue) {
       if state == ParalogueState::Unlocked {
-        if self.preview().chapter_id() < 13 {
+        if self.chapter() < 13 {
           return Err(
             social::paralogue::Error::ChildParalogueGatedByChapter13 {
               paralogue,

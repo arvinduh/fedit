@@ -89,7 +89,18 @@ impl Convoy {
   }
 
   /// Serializes active convoy items into the provided raw NART block buffer.
+  ///
+  /// Slots of removed items are emptied. Counts too large to load as an
+  /// [`Item`] are left as they were.
   pub(crate) fn write_back(&self, buf: &mut [u8]) {
+    for id in 1..self.total_count {
+      let off = NART_HEADER_LEN + id * 2;
+      if off + 2 <= buf.len()
+        && u16::from_le_bytes([buf[off], buf[off + 1]]) <= item::MAX_USES
+      {
+        buf[off..off + 2].fill(0);
+      }
+    }
     for item in &self.items {
       let slot = usize::from(item.item_type().raw_id());
       let off = NART_HEADER_LEN + slot * 2;

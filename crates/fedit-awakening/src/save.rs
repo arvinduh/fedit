@@ -11,6 +11,7 @@ mod bookmark;
 mod campaign;
 pub mod convoy;
 mod forge;
+mod guard;
 pub mod header;
 pub mod roster;
 pub mod social;
@@ -77,6 +78,12 @@ pub enum Error {
     /// Forged weapon slot index in IFER table.
     position: usize,
   },
+  /// The save holds a change that fedit cannot yet write without damaging it.
+  #[error("{edit} is disabled: fedit cannot write it correctly yet")]
+  UnsupportedEdit {
+    /// Which change was refused.
+    edit: &'static str,
+  },
   /// Unit group / battle map operation error.
   #[error(transparent)]
   Group(#[from] roster::groups::Error),
@@ -116,6 +123,10 @@ pub struct Save {
   preview: [u8; header::preview::PREVIEW_LEN],
   /// Decompressed EDNI save payload buffer.
   payload: Vec<u8>,
+  /// Preview header as loaded, which the write guard compares against.
+  loaded_preview: [u8; header::preview::PREVIEW_LEN],
+  /// Payload as loaded, which the write guard compares against.
+  loaded_payload: Vec<u8>,
   /// Resolved subsystem block index table.
   index: header::edni::EdniIndex,
   /// Encapsulated unit roster.
@@ -143,26 +154,35 @@ impl Save {
           actual: container.preview.len(),
         }
       })?;
-    let index = header::edni::EdniIndex::from_bytes(&container.payload)?;
+    Self::from_parts(preview, container.payload)
+  }
+
+  /// Parses a save slot from its preview header and decompressed payload.
+  fn from_parts(
+    preview: [u8; header::preview::PREVIEW_LEN],
+    payload: Vec<u8>,
+  ) -> Result<Self, Error> {
+    let index = header::edni::EdniIndex::from_bytes(&payload)?;
     let mode = header::preview::PreviewRef::from_bytes(&preview).mode();
     let is_west = preview.len() >= 0xC0;
     let roster = Roster::from_bytes(
-      &container.payload[index.unit_offset..index.ifer_offset],
+      &payload[index.unit_offset..index.ifer_offset],
       is_west,
       mode,
     )?;
     let forges = convoy::ForgeTable::from_bytes(
-      &container.payload[index.ifer_offset..index.convoy_offset],
+      &payload[index.ifer_offset..index.convoy_offset],
       is_west,
     )?;
     let convoy = convoy::Convoy::from_bytes(
-      &container.payload[index.convoy_offset..index.convoy_end_offset],
+      &payload[index.convoy_offset..index.convoy_end_offset],
     );
-    let supports =
-      SupportTable::from_bytes(&container.payload[index.d62_offset..]);
+    let supports = SupportTable::from_bytes(&payload[index.d62_offset..]);
     Ok(Self {
       preview,
-      payload: container.payload,
+      loaded_preview: preview,
+      loaded_payload: payload.clone(),
+      payload,
       index,
       roster,
       forges,
@@ -178,8 +198,11 @@ impl Save {
   ///
   /// # Errors
   ///
-  /// Fails on compression error.
+  /// - Returns [`Error::UnsupportedEdit`] if the save holds a change that fedit
+  ///   cannot yet write correctly.
+  /// - Fails on compression error.
   pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
+    self.check_writable()?;
     let mut head = self.payload[..self.index.unit_offset].to_vec();
     let tinu_bytes = self.roster.to_bytes();
     let ifer_bytes = self.forges.to_bytes();
@@ -194,13 +217,13 @@ impl Save {
 
     let tsve_bytes = &self.payload[self.index.tsve_offset..];
 
-    let new_unit_offset = self.index.unit_offset;
-    let new_ifer_offset = new_unit_offset + tinu_bytes.len();
+    // Only the unit and forge blocks change size, so every later block moves
+    // by the same distance. That includes blocks fedit does not parse, such as
+    // the battle map.
+    let new_ifer_offset = self.index.unit_offset + tinu_bytes.len();
     let new_convoy_offset = new_ifer_offset + ifer_bytes.len();
-    let new_d62_offset = new_convoy_offset + nart_bytes.len();
-    let new_tsve_offset = new_d62_offset + d62_bytes.len();
     let delta =
-      new_tsve_offset.cast_signed() - self.index.tsve_offset.cast_signed();
+      new_convoy_offset.cast_signed() - self.index.convoy_offset.cast_signed();
 
     let mut idx = 1;
     while idx * 4 + 4 <= head.len() {
@@ -210,24 +233,12 @@ impl Save {
         break;
       }
       let old_off = raw.saturating_sub(header::edni::PREVIEW_OFFSET);
-      let new_off = if old_off == self.index.user_offset {
-        self.index.user_offset
-      } else if old_off == self.index.pamg_offset {
-        self.index.pamg_offset
-      } else if old_off == self.index.unit_offset {
-        new_unit_offset
+      let new_off = if old_off <= self.index.unit_offset {
+        old_off
       } else if old_off == self.index.ifer_offset {
         new_ifer_offset
-      } else if old_off == self.index.convoy_offset {
-        new_convoy_offset
-      } else if old_off == self.index.d62_offset {
-        new_d62_offset
-      } else if old_off == self.index.tsve_offset {
-        new_tsve_offset
-      } else if old_off > self.index.tsve_offset {
-        old_off.checked_add_signed(delta).unwrap_or(old_off)
       } else {
-        old_off
+        old_off.checked_add_signed(delta).unwrap_or(old_off)
       };
       let new_raw =
         u32::try_from(new_off + header::edni::PREVIEW_OFFSET).unwrap_or(0);

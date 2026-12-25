@@ -41,7 +41,7 @@ impl UnitGroups {
   pub fn from_bytes(
     raw: &[u8],
     is_west: bool,
-    mode: Option<config::GameMode>,
+    mode: config::GameMode,
   ) -> Result<Self, unit::Error> {
     if raw.len() < 5 || &raw[0..4] != b"TINU" {
       return Err(unit::Error::InvalidByteLength {
@@ -204,6 +204,16 @@ impl UnitGroups {
       || check(&self.red)
       || check(&self.green)
       || check(&self.other)
+  }
+
+  /// Iterates over the player's own units, deployed first.
+  pub(crate) fn army(&self) -> impl Iterator<Item = &unit::Unit> {
+    self.blue.iter().chain(&self.main)
+  }
+
+  /// Iterates mutably over the player's own units, deployed first.
+  pub(crate) fn army_mut(&mut self) -> impl Iterator<Item = &mut unit::Unit> {
+    self.blue.iter_mut().chain(&mut self.main)
   }
 
   /// Returns a slice of deployed player combatants on battle maps.

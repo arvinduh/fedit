@@ -24,10 +24,28 @@ pub enum Error {
     /// Slice length.
     len: usize,
   },
+  /// Avatar name was empty, too long or contained a null character.
+  #[error("avatar name must be 1 to {max} characters long")]
+  InvalidName {
+    /// Maximum length in UTF-16 units.
+    max: usize,
+  },
+  /// Appearance or birthday value was outside its range.
+  #[error("avatar {field} {value} is out of bounds [{min}..={max}]")]
+  ValueOutOfBounds {
+    /// Name of the changed attribute.
+    field: &'static str,
+    /// Provided value.
+    value: u8,
+    /// Minimum allowed.
+    min: u8,
+    /// Maximum allowed.
+    max: u8,
+  },
 }
 
 /// Asset or flaw stat focus for Robin's avatar customization.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StatFocus {
   /// Hit Points focus.
   Hp,
@@ -110,6 +128,56 @@ impl AvatarCustomization {
   /// Minimum byte length for an avatar `LogBlock` slice.
   pub const LOG_BLOCK_LEN: usize = 392;
 
+  /// Maximum avatar name length in UTF-16 units.
+  pub const MAX_NAME_LEN: usize = 12;
+
+  /// Checks every attribute that differs from `current`.
+  ///
+  /// Values already in the save are accepted, so an unusual save can still be
+  /// edited.
+  fn validate_changes(&self, current: &Self) -> Result<(), Error> {
+    let len = self.name.encode_utf16().count();
+    if self.name != current.name
+      && (len == 0 || len > Self::MAX_NAME_LEN || self.name.contains('\0'))
+    {
+      return Err(Error::InvalidName {
+        max: Self::MAX_NAME_LEN,
+      });
+    }
+    let days = match self.birthday_month {
+      2 => 29,
+      4 | 6 | 9 | 11 => 30,
+      _ => 31,
+    };
+    let birthday_changed = (self.birthday_month, self.birthday_day)
+      != (current.birthday_month, current.birthday_day);
+    let checks = [
+      ("build", self.build, self.build != current.build, 0, 2),
+      ("face", self.face, self.face != current.face, 0, 4),
+      ("hair", self.hair, self.hair != current.hair, 0, 4),
+      ("voice", self.voice, self.voice != current.voice, 0, 2),
+      (
+        "birthday month",
+        self.birthday_month,
+        birthday_changed,
+        1,
+        12,
+      ),
+      ("birthday day", self.birthday_day, birthday_changed, 1, days),
+    ];
+    for (field, value, changed, min, max) in checks {
+      if changed && !(min..=max).contains(&value) {
+        return Err(Error::ValueOutOfBounds {
+          field,
+          value,
+          min,
+          max,
+        });
+      }
+    }
+    Ok(())
+  }
+
   /// Parses an [`AvatarCustomization`] from a 392-byte `LogBlock` slice.
   ///
   /// # Errors
@@ -156,86 +224,59 @@ impl AvatarCustomization {
     })
   }
 
-  /// Writes modified avatar customization attributes back into a `LogBlock` slice.
+  /// Writes the attributes that differ from the record back into it.
   ///
   /// # Side Effects
   ///
-  /// Modifies the name, asset, flaw, gender, visual appearance, and birthday
-  /// bytes in the given slice.
+  /// Modifies the changed attributes in the given slice and nothing else.
   ///
   /// # Errors
   ///
   /// Returns [`Error::OffsetOutOfBounds`] if `slice.len() < Self::LOG_BLOCK_LEN`.
   pub(crate) fn write_back(&self, slice: &mut [u8]) -> Result<(), Error> {
-    if slice.len() < Self::LOG_BLOCK_LEN {
-      return Err(Error::OffsetOutOfBounds {
-        offset: Self::LOG_BLOCK_LEN,
-        len: slice.len(),
-      });
+    let current = Self::parse(slice)?;
+    if self.name != current.name {
+      text::write_utf16le(&mut slice[0..26], &self.name);
     }
-
-    text::write_utf16le(&mut slice[0..26], &self.name);
     let main = &mut slice[26..127];
-
-    main[0] = self.asset.raw_id();
-    main[1] = self.flaw.raw_id();
-    main[2] = match self.gender {
-      character::Gender::Female => 1,
-      character::Gender::Male => 0,
+    let mut set = |offset: usize, new: u8, old: u8| {
+      if new != old {
+        main[offset] = new;
+      }
     };
-    main[3] = self.build;
-    main[4] = self.face;
-    main[5] = self.hair;
+    set(0, self.asset.raw_id(), current.asset.raw_id());
+    set(1, self.flaw.raw_id(), current.flaw.raw_id());
+    set(
+      2,
+      u8::from(self.gender == character::Gender::Female),
+      u8::from(current.gender == character::Gender::Female),
+    );
+    set(3, self.build, current.build);
+    set(4, self.face, current.face);
+    set(5, self.hair, current.hair);
+    set(10, self.voice, current.voice);
+    set(11, self.birthday_month, current.birthday_month);
+    set(12, self.birthday_day, current.birthday_day);
     main[6..9].copy_from_slice(&self.hair_color.to_raw());
-    main[10] = self.voice;
-    main[11] = self.birthday_month;
-    main[12] = self.birthday_day;
-
     Ok(())
   }
 }
 
 impl Save {
-  /// Resolves the decompressed payload byte offset of Robin's `LogBlock`.
-  fn find_avatar_log_offset(&self) -> Result<usize, SaveError> {
-    let robin_name = self.preview().avatar_name();
-    let mut name_bytes = [0u8; 26];
-    text::write_utf16le(&mut name_bytes, &robin_name);
-    let search_prefix = if robin_name.is_empty() {
-      &b"R\x00o\x00"[..]
-    } else {
-      let len = (robin_name.chars().count() * 2).min(26);
-      &name_bytes[..len]
-    };
-
-    let start = self.index.unit_offset;
-    let end = self.index.ifer_offset.min(self.payload.len());
-    let min_len = AvatarCustomization::LOG_BLOCK_LEN;
-    if start >= end || end.saturating_sub(start) < min_len {
-      return Err(SaveError::AvatarNotFound);
-    }
-
-    for i in start..=end - min_len {
-      if self.payload[i..].starts_with(search_prefix) {
-        let asset = self.payload[i + 26];
-        let flaw = self.payload[i + 27];
-        let gender = self.payload[i + 28];
-        if asset <= 7 && flaw <= 7 && gender <= 1 {
-          return Ok(i);
-        }
-      }
-    }
-    Err(SaveError::AvatarNotFound)
-  }
-
   /// Returns Robin's avatar customization attributes.
   ///
   /// # Errors
   ///
-  /// Returns [`SaveError::AvatarNotFound`] if the `LogBlock` is not found.
+  /// Returns [`SaveError::AvatarNotFound`] if Robin has no avatar record.
   pub fn avatar_customization(&self) -> Result<AvatarCustomization, SaveError> {
-    let offset = self.find_avatar_log_offset()?;
-    AvatarCustomization::parse(&self.payload[offset..]).map_err(SaveError::from)
+    let record = self
+      .roster
+      .groups()
+      .army()
+      .filter(|u| u.character().is_robin())
+      .find_map(roster::Unit::avatar_record)
+      .ok_or(SaveError::AvatarNotFound)?;
+    AvatarCustomization::parse(record).map_err(SaveError::from)
   }
 
   /// Sets Robin's avatar customization attributes with strict invariant checks.
@@ -243,7 +284,7 @@ impl Save {
   /// # Side Effects
   ///
   /// - Synchronizes the avatar display name in the preview header.
-  /// - Modifies the 392-byte `LogBlock` attributes in the save payload.
+  /// - Modifies the avatar record stored with Robin's unit.
   /// - If the avatar gender changes, synchronizes Robin's PID ($0 \leftrightarrow 1$)
   ///   and Morgan's PID ($39 \leftrightarrow 40$) and verifies class compatibility.
   ///
@@ -251,15 +292,14 @@ impl Save {
   ///
   /// - Returns [`SaveError::Unit`] if Robin's or Morgan's current class is
   ///   ineligible for the new gender.
-  /// - Returns [`SaveError::AvatarNotFound`] if the `LogBlock` is not found.
+  /// - Returns [`SaveError::Avatar`] if a changed attribute is out of range.
+  /// - Returns [`SaveError::AvatarNotFound`] if Robin has no avatar record.
   pub fn set_avatar_customization(
     &mut self,
     custom: &AvatarCustomization,
   ) -> Result<(), SaveError> {
-    let log_offset = self.find_avatar_log_offset()?;
-    let current_custom =
-      AvatarCustomization::parse(&self.payload[log_offset..])
-        .map_err(SaveError::from)?;
+    let current_custom = self.avatar_customization()?;
+    custom.validate_changes(&current_custom)?;
 
     if custom.gender != current_custom.gender {
       if let Some(robin) = self.roster.iter().find(|u| u.character().is_robin())
@@ -297,10 +337,17 @@ impl Save {
       }
     }
 
-    self.preview_mut().set_avatar_name(&custom.name);
-    custom
-      .write_back(&mut self.payload[log_offset..])
-      .map_err(SaveError::from)?;
+    let record = self
+      .roster
+      .groups_mut()
+      .army_mut()
+      .filter(|u| u.character().is_robin())
+      .find_map(roster::Unit::avatar_record_mut)
+      .ok_or(SaveError::AvatarNotFound)?;
+    custom.write_back(record)?;
+    if custom.name != current_custom.name {
+      self.preview_mut().set_avatar_name(&custom.name);
+    }
     Ok(())
   }
 }

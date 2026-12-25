@@ -68,6 +68,17 @@ cargo run -p fedit-cli -- edit Chapter0 \
   --backup
 ```
 
+### Disabled Edits
+
+`fedit` refuses to write a save containing a change it cannot store correctly
+yet, and leaves the file untouched. This currently covers:
+
+- Game mode, chapter and Lunatic+
+- Avatar gender
+- Supports and marriages
+- Killing, retreating or reviving a unit
+- Adding, removing or replacing units
+
 ### Decompress & Repack Containers
 
 Extract raw payload and preview sidecars, or repack modified payloads:

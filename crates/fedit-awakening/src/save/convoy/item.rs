@@ -12,6 +12,9 @@ pub use catalog::ItemInfo;
 pub use catalog::ItemType;
 pub use kind::ItemKind;
 
+/// Largest uses count that fits the 12-bit field.
+pub const MAX_USES: u16 = 4095;
+
 /// Errors that can occur when manipulating items.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
@@ -54,10 +57,10 @@ impl Item {
     item_type: ItemType,
     durability: u16,
   ) -> Result<Self, Error> {
-    if durability > 4095 {
+    if durability > MAX_USES {
       return Err(Error::DurabilityOverflow {
         uses: durability,
-        max: 4095,
+        max: MAX_USES,
       });
     }
     Ok(Self {
@@ -95,10 +98,10 @@ impl Item {
   ///
   /// Returns [`Error::DurabilityOverflow`] if `durability > 4095`.
   pub fn set_durability(&mut self, durability: u16) -> Result<(), Error> {
-    if durability > 4095 {
+    if durability > MAX_USES {
       return Err(Error::DurabilityOverflow {
         uses: durability,
-        max: 4095,
+        max: MAX_USES,
       });
     }
     self.durability = durability;

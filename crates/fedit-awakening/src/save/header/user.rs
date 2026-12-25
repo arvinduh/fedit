@@ -129,11 +129,7 @@ impl<'a> UserRef<'a> {
     let Some(b2) = raw_block2_offset(self.raw) else {
       return false;
     };
-    if b2 + 0x64 < self.raw.len() {
-      (self.raw[b2 + 0x64] & 0x01) != 0
-    } else {
-      false
-    }
+    b2 + 0x64 < self.raw.len() && (self.raw[b2 + 0x64] & 0x01) != 0
   }
 
   /// Current campaign chapter index.
@@ -166,6 +162,16 @@ impl<'a> UserMut<'a> {
   /// Wraps a mutable RESU block byte slice.
   pub fn new(raw: &'a mut [u8]) -> Self {
     Self { raw }
+  }
+
+  /// Sets the difficulty byte to 0 (Normal), 1 (Hard) or 2 (Lunatic).
+  pub fn set_difficulty(&mut self, raw: u8) {
+    let Some(b2) = raw_block2_offset(self.raw) else {
+      return;
+    };
+    if b2 + 0x68 < self.raw.len() {
+      self.raw[b2 + 0x68] = raw;
+    }
   }
 
   /// Sets current chapter index.
