@@ -1,8 +1,7 @@
 //! World map paralogue progression and child parentage associations.
 //!
-//! Tracks paralogue completion states and maps child units to their canonical
-//! paralogue chapters and fixed mothers. Caller validates roster state before
-//! altering stage progression.
+//! Tracks paralogue completion states and which chapter each paralogue waits for.
+//! Whether a state suits the rest of the save is up to [`crate::check`].
 
 use thiserror;
 
@@ -11,30 +10,6 @@ use crate::save::roster::unit::character;
 /// Errors that can occur when updating paralogue progression.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
-  /// Child paralogues cannot be unlocked before Chapter 13 is cleared.
-  #[error("child paralogue {paralogue} requires chapter 13 to be cleared")]
-  ChildParalogueGatedByChapter13 {
-    /// Target paralogue index.
-    paralogue: u8,
-  },
-  /// Child unit parents are not married (support rank S not achieved).
-  #[error(
-    "cannot unlock child paralogue: parents of '{child}' are not married"
-  )]
-  ParentsNotMarried {
-    /// Child character.
-    child: character::Character,
-  },
-  /// Cannot relock or reset completed paralogue while child is in roster.
-  #[error(
-    "cannot rollback paralogue {paralogue}: child unit '{child}' is already in roster"
-  )]
-  ChildInRosterParalogueConflict {
-    /// Recruited child character.
-    child: character::Character,
-    /// Target paralogue index.
-    paralogue: u8,
-  },
   /// Character is not a canonical child unit with variable parentage.
   #[error("character '{child}' does not have variable parentage")]
   NotAChildCharacter {
@@ -73,5 +48,32 @@ impl ParalogueState {
       Self::Completed => 1,
       Self::Unlocked => 2,
     }
+  }
+}
+
+/// What a paralogue is waiting for.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ParalogueNeed {
+  /// Nothing: the story has reached it.
+  Nothing,
+  /// The reason why it can't be open yet.
+  Missing(String),
+  /// It opens with something that the save doesn't tell.
+  Unknown,
+}
+
+/// Returns the story chapter that has to be won before a paralogue opens.
+///
+/// Those with a child also need the child's parents to be married. The ones
+/// after 17 open with `SpotPass` data instead, so they have no chapter.
+pub(crate) const fn chapter_before(paralogue: u8) -> Option<u8> {
+  match paralogue {
+    1 => Some(3),
+    2 => Some(5),
+    3 => Some(7),
+    4 => Some(9),
+    5..=16 => Some(13),
+    17 => Some(18),
+    _ => None,
   }
 }

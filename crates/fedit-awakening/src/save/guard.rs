@@ -6,16 +6,28 @@
 
 use crate::save::ParalogueState;
 use crate::save::Save;
-use crate::save::campaign::PARALOGUE_COUNT;
 use crate::save::roster;
+
+/// Chapter in which Chrom marries if he hasn't yet.
+///
+/// What the save keeps about his wife besides their support is not decoded.
+const CHROM_MARRIES: u8 = 11;
+
+/// First of the paralogues that open with `SpotPass` data.
+const FIRST_SPOTPASS_PARALOGUE: u8 = 18;
 
 impl Save {
   /// Names every change since `loaded` that would damage the save.
   pub(crate) fn disabled_edits(&self, loaded: &Self) -> Vec<&'static str> {
     [
       (
-        self.preview().mode() != loaded.preview().mode(),
-        "changing the game mode",
+        self.preview().mode() != loaded.preview().mode() && self.is_bookmark(),
+        "changing the game mode during a battle",
+      ),
+      (
+        self.preview().mode() != loaded.preview().mode()
+          && !self.dead_units().is_empty(),
+        "changing the game mode while units have fallen",
       ),
       (self.chapter() != loaded.chapter(), "changing the chapter"),
       (
@@ -36,12 +48,27 @@ impl Save {
         "moving units on the battle map",
       ),
       (
-        self.supports != loaded.supports,
-        "changing supports or marriages",
+        self.is_chapter_done(CHROM_MARRIES)
+          && self.spouses_of(roster::Character::Chrom)
+            != loaded.spouses_of(roster::Character::Chrom),
+        "changing Chrom's marriage after chapter 11",
       ),
       (
-        self.paralogues() != loaded.paralogues(),
-        "changing paralogues",
+        self.paralogue_changed(loaded, |number, old, new| {
+          number < FIRST_SPOTPASS_PARALOGUE
+            && [old, new].contains(&ParalogueState::Completed)
+        }),
+        "completing a paralogue, or reopening a completed one",
+      ),
+      (
+        self.paralogue_changed(loaded, |number, _, _| {
+          number >= FIRST_SPOTPASS_PARALOGUE
+        }),
+        "changing SpotPass paralogues",
+      ),
+      (
+        self.is_bookmark() && self.paralogue_changed(loaded, |_, _, _| true),
+        "changing paralogues during a battle",
       ),
     ]
     .into_iter()
@@ -91,12 +118,18 @@ impl Save {
       .collect()
   }
 
-  /// What each state means is not confirmed: no sample save has a completed
-  /// paralogue, however far the story is.
-  fn paralogues(&self) -> Vec<Option<ParalogueState>> {
-    (1..=PARALOGUE_COUNT)
-      .map(|number| self.paralogue_state(number).ok())
-      .collect()
+  /// Returns whether `test` holds for a paralogue whose state changed, given its
+  /// number and the old and new state.
+  ///
+  /// A completed paralogue also has a record of its battle, which fedit can't
+  /// create. `SpotPass` data is stored outside the save.
+  fn paralogue_changed(
+    &self,
+    loaded: &Self,
+    test: impl Fn(u8, ParalogueState, ParalogueState) -> bool,
+  ) -> bool {
+    let mut pairs = loaded.paralogues().zip(self.paralogues());
+    pairs.any(|((number, old), (_, new))| old != new && test(number, old, new))
   }
 
   /// Returns the units of all six groups, in file order.

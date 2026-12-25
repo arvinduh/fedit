@@ -119,13 +119,31 @@ fn test_supported_edits_are_written() {
 #[test]
 fn test_campaign_edits_refused() {
   let mode = Edit::Mode(awakening::GameMode::Classic);
-  assert_refused(CHAPTER0, "changing the game mode", &mode);
+  assert_refused(MAP1, "changing the game mode during a battle", &mode);
   assert_refused(CHAPTER0, "changing the chapter", &Edit::Chapter(12));
-  let paralogue = Edit::Paralogue {
-    number: 1,
-    state: awakening::ParalogueState::Completed,
-  };
-  assert_refused(CHAPTER0, "changing paralogues", &paralogue);
+  for (raw, number, state, expected) in [
+    (
+      CHAPTER0,
+      1,
+      awakening::ParalogueState::Completed,
+      "completing a paralogue",
+    ),
+    (
+      CHAPTER0,
+      18,
+      awakening::ParalogueState::Unlocked,
+      "changing SpotPass paralogues",
+    ),
+    (
+      MAP1,
+      1,
+      awakening::ParalogueState::Locked,
+      "changing paralogues during a battle",
+    ),
+  ] {
+    let paralogue = Edit::Paralogue { number, state };
+    assert_refused(raw, expected, &paralogue);
+  }
   let difficulty = Edit::Difficulty(awakening::Difficulty::LunaticPlus);
   assert!(load(CHAPTER0).apply(&difficulty).is_err());
 }
@@ -151,19 +169,27 @@ fn test_status_edits_refused() {
 }
 
 #[test]
-fn test_support_edits_refused() {
-  let expected = "changing supports or marriages";
-  let support = Edit::Support {
+fn test_chroms_marriage_is_settled_after_chapter_11() {
+  let support = |b, rank| Edit::Support {
     a: Character::Chrom,
-    b: Character::Sumia,
-    rank: awakening::SupportRank::S,
+    b,
+    rank,
   };
-  let father = Edit::Father {
-    child: Character::Owain,
-    father: Character::Frederick,
-  };
-  assert_refused(CHAPTER0, expected, &support);
-  assert_refused(CHAPTER0, expected, &father);
+  let (none, s) = (awakening::SupportRank::None, awakening::SupportRank::S);
+  let expected = "changing Chrom's marriage after chapter 11";
+  assert_refused(CHAPTER0, expected, &support(Character::RobinF, none));
+  assert_refused(CHAPTER0, expected, &support(Character::Sumia, s));
+
+  // This save is from before chapter 11.
+  let edits = [
+    support(Character::RobinF, none),
+    support(Character::Sumia, s),
+  ];
+  let mut save = load(CHAPTER1);
+  save.apply_all(&edits).expect("marry someone else");
+  let reloaded = load(&write(&save));
+  assert_eq!(reloaded.spouse_of(Character::Chrom), Some(Character::Sumia));
+  assert_eq!(reloaded.spouse_of(Character::RobinF), None);
 }
 
 #[test]
@@ -284,6 +310,32 @@ fn test_difficulty_changes_only_its_two_bytes() {
 }
 
 #[test]
+fn test_mode_changes_only_its_two_bytes() {
+  let classic = Edit::Mode(awakening::GameMode::Classic);
+  let bytes = unpacked(CHAPTER0);
+  let user = block(&bytes, *b"RESU");
+  let changed = changed_bytes(CHAPTER0, &classic);
+  assert_eq!(changed.len(), 2, "{changed:?}");
+  assert_eq!(changed[0], 8, "in the preview header");
+  assert!(changed[1] > user, "in the campaign block");
+
+  let mut save = load(CHAPTER0);
+  save.apply(&classic).expect("set mode");
+  let casual = Edit::Mode(awakening::GameMode::Casual);
+  save.apply(&casual).expect("set mode back");
+  assert_eq!(unpacked(&write(&save)), bytes);
+}
+
+#[test]
+fn test_paralogue_changes_only_its_state() {
+  let lock = Edit::Paralogue {
+    number: 1,
+    state: awakening::ParalogueState::Locked,
+  };
+  assert_eq!(changed_bytes(CHAPTER0, &lock).len(), 1);
+}
+
+#[test]
 fn test_removing_convoy_item_empties_only_its_slot() {
   let remove = Edit::Convoy {
     item: ItemType::from_id(1),
@@ -375,6 +427,12 @@ fn test_asset_and_flaw_change_two_bytes_and_the_stats() {
   assert_eq!(unit.luck.base().cast_signed(), luck + 4);
   assert_eq!(unit.current_hp(), unit.max_hp());
   assert_eq!(unit.growths(), original.roster()[robin].growths());
+  // Lucina is Robin's child here, and her record repeats both.
+  let reloaded = load(&write(&save));
+  let lucina = &reloaded.roster()[index_of(&reloaded, Character::Lucina)];
+  let mother = lucina.parents().expect("Lucina's parents").mother;
+  assert_eq!(mother.character, Character::RobinF);
+  assert_eq!((mother.asset, mother.flaw), (custom.asset, custom.flaw));
 
   custom.asset = StatFocus::Unknown(0);
   assert!(save.apply(&Edit::Avatar(custom)).is_err());

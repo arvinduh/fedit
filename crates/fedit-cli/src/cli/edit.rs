@@ -1,6 +1,7 @@
 //! Save slot modification command.
 //!
-//! Applies in-place mutations (gold, avatar name, difficulty) to save slots.
+//! Applies in-place mutations (gold, avatar name, difficulty, mode, paralogues)
+//! to save slots.
 
 use std::fs;
 use std::path;
@@ -36,6 +37,24 @@ impl From<DifficultyArg> for awakening::Difficulty {
   }
 }
 
+/// CLI game mode argument.
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+pub enum ModeArg {
+  /// Fallen units are gone for good.
+  Classic,
+  /// Fallen units return after the battle.
+  Casual,
+}
+
+impl From<ModeArg> for awakening::GameMode {
+  fn from(arg: ModeArg) -> Self {
+    match arg {
+      ModeArg::Classic => Self::Classic,
+      ModeArg::Casual => Self::Casual,
+    }
+  }
+}
+
 /// Arguments for the `edit` subcommand.
 #[derive(Debug, clap::Args)]
 pub struct EditArgs {
@@ -50,6 +69,15 @@ pub struct EditArgs {
   /// New difficulty setting to set.
   #[arg(long)]
   pub difficulty: Option<DifficultyArg>,
+  /// New game mode to set.
+  #[arg(long)]
+  pub mode: Option<ModeArg>,
+  /// Unlock a paralogue that the story has reached (can be repeated).
+  #[arg(long, value_name = "NUMBER")]
+  pub unlock_paralogue: Vec<u8>,
+  /// Lock an unlocked paralogue (can be repeated).
+  #[arg(long, value_name = "NUMBER")]
+  pub lock_paralogue: Vec<u8>,
   /// New play time, up to 999:59:59 ("hh:mm:ss" or total seconds).
   #[arg(long)]
   pub play_time: Option<String>,
@@ -91,6 +119,19 @@ impl EditArgs {
     }
     if let Some(diff) = self.difficulty {
       edits.push(awakening::Edit::Difficulty(diff.into()));
+    }
+    if let Some(mode) = self.mode {
+      edits.push(awakening::Edit::Mode(mode.into()));
+    }
+    for (numbers, state) in [
+      (&self.unlock_paralogue, awakening::ParalogueState::Unlocked),
+      (&self.lock_paralogue, awakening::ParalogueState::Locked),
+    ] {
+      edits.extend(
+        numbers
+          .iter()
+          .map(|&number| awakening::Edit::Paralogue { number, state }),
+      );
     }
     if let Some(ref input) = self.play_time {
       let time = parse_play_time(input).ok_or_else(|| {

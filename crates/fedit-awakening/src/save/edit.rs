@@ -36,11 +36,13 @@ pub enum Edit {
   PlayTime(PlayTime),
   /// Sets the difficulty. Lunatic+ is disabled.
   Difficulty(Difficulty),
-  /// Sets the game mode. Disabled.
+  /// Sets the game mode. Disabled during a battle, and while units have fallen.
   Mode(GameMode),
   /// Sets the current story chapter, where 0 is the Prologue. Disabled.
   Chapter(u16),
-  /// Sets how far a paralogue has progressed. Disabled.
+  /// Unlocks a paralogue that the story has reached, or locks it again.
+  ///
+  /// Completing one, and those that open with `SpotPass` data, are disabled.
   Paralogue {
     /// The paralogue's number, from 1.
     number: u8,
@@ -49,7 +51,9 @@ pub enum Edit {
   },
   /// Replaces Robin's customization. Changing the gender is disabled.
   Avatar(AvatarCustomization),
-  /// Sets the support rank between two characters. Disabled.
+  /// Sets the support rank between two characters in the army.
+  ///
+  /// Changing Chrom's marriage after chapter 11 is disabled.
   Support {
     /// One of the characters.
     a: roster::Character,
@@ -58,7 +62,8 @@ pub enum Edit {
     /// The new rank.
     rank: SupportRank,
   },
-  /// Marries a child's fixed parent to another character. Disabled.
+  /// Marries a child's fixed parent to another character, as
+  /// [`Self::Support`] does.
   Father {
     /// The child.
     child: roster::Character,
@@ -399,9 +404,7 @@ impl Save {
         self.set_paralogue_state(*number, *state)
       }
       Edit::Avatar(custom) => self.set_avatar_customization(custom),
-      Edit::Support { a, b, rank } => {
-        Ok(self.supports.set_rank(*a, *b, *rank)?)
-      }
+      Edit::Support { a, b, rank } => self.set_support(*a, *b, *rank),
       Edit::Father { child, father } => self.set_child_father(*child, *father),
       Edit::Unit(id, edit) => self.change_unit(*id, *edit),
       Edit::AddUnit { character, class } => {

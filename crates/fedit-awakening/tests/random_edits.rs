@@ -113,11 +113,15 @@ impl Random {
 }
 
 /// Edits that fedit makes, by the name that [`name`] gives them.
-const SUPPORTED: [&str; 28] = [
+const SUPPORTED: [&str; 32] = [
   "gold",
   "renown",
   "play time",
   "difficulty",
+  "mode",
+  "paralogue",
+  "support",
+  "father",
   "avatar",
   "convoy",
   "class",
@@ -145,12 +149,8 @@ const SUPPORTED: [&str; 28] = [
 ];
 
 /// Edits that are always refused, unless they change nothing.
-const DISABLED: [&str; 10] = [
-  "mode",
+const DISABLED: [&str; 6] = [
   "chapter",
-  "paralogue",
-  "support",
-  "father",
   "add unit",
   "remove unit",
   "status",
@@ -211,10 +211,11 @@ fn name(edit: &Edit) -> &'static str {
 
 /// Returns any edit, valid or not.
 fn random_edit(save: &Save, random: &mut Random) -> Edit {
-  match random.below(16) {
+  match random.below(18) {
     0 => campaign_edit(save, random),
     1 => disabled_edit(save, random),
-    2..=5 => Edit::Forge(forge_edit(save, random)),
+    2 | 3 => social_edit(save, random),
+    4..=7 => Edit::Forge(forge_edit(save, random)),
     _ => Edit::Unit(unit_id(save, random), unit_edit(save, random)),
   }
 }
@@ -231,7 +232,7 @@ fn unit_id(save: &Save, random: &mut Random) -> UnitId {
 
 fn campaign_edit(save: &Save, random: &mut Random) -> Edit {
   let (byte, word) = (random.byte(), random.word());
-  match random.below(6) {
+  match random.below(7) {
     0 => Edit::Gold(u32::from(word) * 40),
     1 => Edit::Renown(u32::from(word) * 40),
     2 => {
@@ -248,6 +249,9 @@ fn campaign_edit(save: &Save, random: &mut Random) -> Edit {
       item: ItemType::from_id(random.word() % 400),
       uses: word,
     },
+    5 => Edit::Mode(
+      random.pick(&[awakening::GameMode::Classic, awakening::GameMode::Casual]),
+    ),
     _ => {
       let mut custom = save.avatar_customization().expect("read avatar");
       match random.below(5) {
@@ -262,16 +266,16 @@ fn campaign_edit(save: &Save, random: &mut Random) -> Edit {
   }
 }
 
-fn disabled_edit(save: &Save, random: &mut Random) -> Edit {
-  let index = random.below(save.roster().len());
-  let id = UnitId::camp(index);
-  let (a, b) = (random.character(), random.character());
-  let class = Class::from_id(random.byte() % 90);
-  let status = [UnitStatus::Dead, UnitStatus::Retreated];
-  match random.below(10) {
-    0 => Edit::Mode(awakening::GameMode::Classic),
-    1 => Edit::Chapter(random.word() % 30),
-    2 => Edit::Paralogue {
+/// Returns an edit of supports, marriages or paralogues, mostly between
+/// characters who are in the save.
+fn social_edit(save: &Save, random: &mut Random) -> Edit {
+  let mut character = || match random.below(8) {
+    0 => random.character(),
+    _ => save.roster()[random.below(save.roster().len())].character(),
+  };
+  let (a, b) = (character(), character());
+  match random.below(4) {
+    0 => Edit::Paralogue {
       number: random.byte() % 25,
       state: random.pick(&[
         awakening::ParalogueState::Locked,
@@ -279,22 +283,35 @@ fn disabled_edit(save: &Save, random: &mut Random) -> Edit {
         awakening::ParalogueState::Completed,
       ]),
     },
-    3 => Edit::Support {
+    1 => Edit::Father {
+      child: random.pick(&[
+        Character::Owain,
+        Character::Severa,
+        Character::Gerome,
+        Character::Nah,
+      ]),
+      father: b,
+    },
+    _ => Edit::Support {
       a,
       b,
-      rank: awakening::SupportRank::S,
+      rank: random.pick(&awakening::SupportRank::ALL),
     },
-    4 => Edit::Father {
-      child: Character::Owain,
-      father: a,
-    },
-    5 => Edit::AddUnit {
-      character: a,
-      class,
-    },
-    6 => Edit::RemoveUnit(id),
-    7 => Edit::Unit(id, UnitEdit::Status(random.pick(&status))),
-    8 => Edit::Unit(id, UnitEdit::Available(false)),
+  }
+}
+
+fn disabled_edit(save: &Save, random: &mut Random) -> Edit {
+  let index = random.below(save.roster().len());
+  let id = UnitId::camp(index);
+  let character = random.character();
+  let class = Class::from_id(random.byte() % 90);
+  let status = [UnitStatus::Dead, UnitStatus::Retreated];
+  match random.below(6) {
+    0 => Edit::Chapter(random.word() % 30),
+    1 => Edit::AddUnit { character, class },
+    2 => Edit::RemoveUnit(id),
+    3 => Edit::Unit(id, UnitEdit::Status(random.pick(&status))),
+    4 => Edit::Unit(id, UnitEdit::Available(false)),
     _ => Edit::Battle(battle_edit(random)),
   }
 }
@@ -426,6 +443,14 @@ fn assert_same_structure(original: &[u8], written: &[u8], context: &str) {
         assert_eq!(new.len(), 7 + usize::from(new[5]) * 0x2C, "{context}");
       }
       b"TINU" => {}
+      b"PAMG" => {
+        // Only the states of paralogues 1 to 17 can change.
+        let states: Vec<usize> =
+          (27..=43).map(|map| 62 + map * 29 + 1).collect();
+        let mut changed =
+          (0..old.len().max(new.len())).filter(|&i| old.get(i) != new.get(i));
+        assert!(changed.all(|i| states.contains(&i)), "{context}");
+      }
       _ => assert!(old == new, "{context}: {tag:?} changed"),
     }
   }

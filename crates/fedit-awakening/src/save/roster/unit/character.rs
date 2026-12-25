@@ -661,7 +661,7 @@ impl Character {
       Self::Cynthia => Some(9),
       Self::Severa => Some(10),
       Self::Gerome => Some(11),
-      Self::MorganM => Some(12),
+      Self::MorganM | Self::MorganF => Some(12),
       Self::Yarne => Some(13),
       Self::Laurent => Some(14),
       Self::Noire => Some(15),

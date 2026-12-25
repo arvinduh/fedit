@@ -11,6 +11,7 @@ use crate::save::check::Fix;
 use crate::save::check::Problem;
 use crate::save::check::Rule;
 use crate::save::check::UnitId;
+use crate::save::check::supports;
 use crate::save::convoy;
 use crate::save::roster;
 use crate::save::roster::Character;
@@ -31,6 +32,7 @@ pub(super) fn find(save: &Save) -> Vec<Problem> {
   problems.extend(army(save));
   problems.extend(forge_table(save));
   problems.extend(convoy_items(save));
+  problems.extend(supports::find(save));
   for group in Group::ALL {
     for (index, unit) in save.groups().group(group).iter().enumerate() {
       let id = UnitId { group, index };
@@ -69,7 +71,7 @@ pub(super) fn blocked(
 }
 
 /// Builds a problem that the person should only be told about.
-fn warning(
+pub(super) fn warning(
   rule: Rule,
   subject: impl Into<String>,
   detail: impl Into<String>,

@@ -28,6 +28,10 @@ fn test_edit_save_slot() {
       "Morgan",
       "--difficulty",
       "hard",
+      "--mode",
+      "classic",
+      "--lock-paralogue",
+      "1",
       "--play-time",
       "150:00:00",
       "--backup",
@@ -47,6 +51,8 @@ fn test_edit_save_slot() {
   assert!(s.contains("Morgan"), "avatar mutated");
   assert!(s.contains("Hard"), "difficulty mutated");
   assert!(s.contains("999999"), "gold mutated");
+  assert!(s.contains("Classic"), "mode mutated");
+  assert!(s.contains("2, 3, 4, 12 unlocked"), "paralogue mutated: {s}");
   assert!(s.contains("150:00:00"), "play time mutated");
   let _ = fs::remove_dir_all(&tmp);
 }
@@ -60,11 +66,15 @@ fn test_refused_edits_leave_file_untouched() {
   fs::copy(FIXTURE, &save).expect("copy save");
   let original = fs::read(&save).expect("read save");
 
-  let cases: [(&[&str], &str); 3] = [
+  let cases: [(&[&str], &str); 4] = [
     (&["--gold", "5", "--play-time", "soon"], "invalid play time"),
     (
       &["--gold", "5", "--difficulty", "lunatic-plus"],
       "is disabled",
+    ),
+    (
+      &["--gold", "5", "--unlock-paralogue", "5"],
+      "Lissa isn't married",
     ),
     (
       &["--gold", "5", "--avatar-name", "ThirteenChars"],

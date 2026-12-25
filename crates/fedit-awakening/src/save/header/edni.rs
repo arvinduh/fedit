@@ -42,7 +42,7 @@ pub struct EdniIndex {
   pub convoy_offset: usize,
   /// Convoy storage buffer end offset.
   pub convoy_end_offset: usize,
-  /// 62UD support table offset.
+  /// 62UD wireless team data offset.
   pub d62_offset: usize,
   /// TSVE event state offset.
   pub tsve_offset: usize,

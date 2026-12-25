@@ -12,6 +12,7 @@ use crate::save::Save;
 use crate::save::roster;
 
 mod rules;
+mod supports;
 
 /// A rule that every save must follow.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,6 +43,18 @@ pub enum Rule {
   CurrentHp,
   /// Weapon experience is at most that of rank A.
   WeaponRank,
+  /// Both characters of a pair have the same support.
+  SupportMatches,
+  /// Family members have no support of the usual kind.
+  SupportFamily,
+  /// A character is married to one other at most.
+  OneSpouse,
+  /// The parents recorded with a child are married to each other.
+  ParentsMarried,
+  /// An open paralogue is one that the story has reached.
+  ParalogueReached,
+  /// A paralogue that the story has reached is open.
+  ParalogueOpen,
   /// The unit can use the item it has equipped.
   EquippedItem,
   /// Equipped skills have been learned.
@@ -218,7 +231,6 @@ impl Save {
       return Some("the convoy".to_string());
     }
     let tail = |s: &Self| s.payload[s.index.convoy_end_offset..].to_vec();
-    (self.supports != other.supports || tail(self) != tail(other))
-      .then(|| "the rest of the save".to_string())
+    (tail(self) != tail(other)).then(|| "the rest of the save".to_string())
   }
 }

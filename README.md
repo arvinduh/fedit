@@ -67,16 +67,42 @@ cargo run -p fedit-cli -- convoy Chapter0 --slot 0 --uses 25 --backup
 
 ### Edit Save Slot Parameters
 
-Modify gold, avatar name, difficulty, or play time:
+Modify gold, avatar name, difficulty, game mode, or play time:
 
 ```bash
 cargo run -p fedit-cli -- edit Chapter0 \
   --gold 999999 \
   --avatar-name Morgan \
   --difficulty lunatic \
+  --mode casual \
   --play-time 150:00:00 \
   --backup
 ```
+
+Unlock a paralogue that the story has reached, or lock it again. `inspect` lists
+which ones are unlocked:
+
+```bash
+cargo run -p fedit-cli -- edit Chapter0 --unlock-paralogue 5
+cargo run -p fedit-cli -- edit Chapter0 --lock-paralogue 5
+```
+
+### Inspect & Change Supports
+
+List support ranks, or change one. Rank S marries two characters:
+
+```bash
+# List every support, or those of one character
+cargo run -p fedit-cli -- supports Chapter0
+cargo run -p fedit-cli -- supports Chapter0 --name lissa --json
+
+# Marry two characters, and unlock the paralogue of their child
+cargo run -p fedit-cli -- supports Chapter0 \
+  --name lissa --with vaike --rank s --fix --backup
+```
+
+Where a save keeps some supports is not known yet, mostly those of a female
+Robin. They are left out of the list and can't be changed.
 
 ### Edit Safety
 
@@ -86,15 +112,17 @@ nothing.
 
 - **Refused:** equipping an item the class can't use, equipping a skill that
   isn't learned or is already equipped, levels above the class limit, HP above
-  the maximum, missing forged weapons, duplicate characters, IDs `fedit` doesn't
-  know, values that are out of range, and any value that wouldn't read back as it
-  was set.
+  the maximum, missing forged weapons, duplicate characters, second marriages,
+  ending the marriage of a recruited child's parents, paralogues the story hasn't
+  reached, IDs `fedit` doesn't know, values that are out of range, and any value
+  that wouldn't read back as it was set.
 - **Made with a warning:** stats above the class cap, classes a character doesn't
-  normally have, and units that would start a chapter below full HP.
+  normally have, units that would start a chapter below full HP, and paralogues
+  left locked although the story has reached them.
 
 The options of one command count as one edit: either all of them are made or none
-is. Add `--fix` to `edit`, `unit` or `convoy` to make and print the suggested
-fixes along with the edit. Nothing is fixed without it, and no option skips the
+is. Add `--fix` to `edit`, `unit`, `supports` or `convoy` to make and print the
+suggested fixes along with the edit. Nothing is fixed without it, and no option skips the
 rules. Problems the save already had when it was opened don't stop other edits.
 
 The whole save is checked once more before it is written, and the original is
@@ -104,9 +132,11 @@ backed up. `fedit restore` brings it back.
 
 `fedit` refuses edits that it cannot store correctly yet:
 
-- Game mode, chapter, paralogues and Lunatic+
+- Chapter and Lunatic+
+- Completing a paralogue, and those that open with SpotPass data
+- Game mode while units have fallen, and game mode or paralogues during a battle
+- Chrom's marriage after chapter 11
 - Avatar gender
-- Supports and marriages
 - Killing, retreating or reviving a unit
 - Adding, removing or replacing units
 - Moving units on the battle map, and editing units that are on it

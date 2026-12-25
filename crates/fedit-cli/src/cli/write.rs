@@ -31,7 +31,7 @@ pub fn edit_and_write(
   };
   let applied = result.map_err(|err| match err {
     awakening::save::Error::Rejected(rejected) => error::Error::Rejected {
-      can_fix: !fix && rejected.blocking().any(|p| !p.fixes.is_empty()),
+      can_fix: !fix && rejected.blocking().all(|p| !p.fixes.is_empty()),
       rejected,
     },
     other => other.into(),

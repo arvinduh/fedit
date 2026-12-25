@@ -5,6 +5,7 @@
 
 use std::path;
 
+use awakening;
 use clap;
 use fedit_core;
 use fedit_save;
@@ -65,8 +66,33 @@ impl InspectArgs {
       ("Gold", slot.gold().to_string()),
       ("Play Time", p.play_time().to_string()),
       ("Roster Count", slot.player_units().count().to_string()),
+      ("Paralogues", describe_paralogues(&slot)),
       ("CRC-32", "Valid".to_string()),
     ]);
     Ok(())
+  }
+}
+
+/// Lists the paralogues that are unlocked or completed.
+fn describe_paralogues(save: &awakening::Save) -> String {
+  let states = [
+    (awakening::ParalogueState::Completed, "completed"),
+    (awakening::ParalogueState::Unlocked, "unlocked"),
+  ];
+  let parts: Vec<String> = states
+    .into_iter()
+    .filter_map(|(state, label)| {
+      let numbers: Vec<String> = save
+        .paralogues()
+        .filter(|&(_, s)| s == state)
+        .map(|(number, _)| number.to_string())
+        .collect();
+      (!numbers.is_empty()).then(|| format!("{} {label}", numbers.join(", ")))
+    })
+    .collect();
+  if parts.is_empty() {
+    "None".to_string()
+  } else {
+    parts.join("; ")
   }
 }
