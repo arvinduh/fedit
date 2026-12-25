@@ -393,30 +393,6 @@ fn test_growths_and_weapon_ranks() {
 }
 
 #[test]
-fn test_support_table_persistence_roundtrip() {
-  let mut slot = awakening::Save::from_bytes(CHAPTER0).expect("parse slot");
-  let chrom = awakening::roster::Character::Chrom;
-  let sumia = awakening::roster::Character::Sumia;
-
-  slot
-    .supports
-    .set_rank(chrom, sumia, awakening::SupportRank::S)
-    .expect("set S support");
-  assert_eq!(
-    slot.supports.rank_between(chrom, sumia),
-    awakening::SupportRank::S
-  );
-
-  let repacked = slot.to_bytes().expect("repack slot");
-  let reloaded = awakening::Save::from_bytes(&repacked).expect("reload slot");
-  assert_eq!(
-    reloaded.supports.rank_between(chrom, sumia),
-    awakening::SupportRank::S
-  );
-  assert_eq!(reloaded.supports.spouse_of(chrom), Some(sumia));
-}
-
-#[test]
 fn test_save_combat_stats_99_roundtrip() {
   let mut slot = awakening::Save::from_bytes(CHAPTER0).expect("parse slot");
   let chrom_idx = slot
@@ -496,11 +472,11 @@ fn test_save_forge_creation_and_map_group_mutations() {
     .expect("spawn gangrel on map0");
   assert_eq!(map_slot.enemy_units().len(), initial_red + 1);
 
-  // Test repacking & reloading
-  let repacked = map_slot.to_bytes().expect("repack map slot");
-  let reloaded =
-    awakening::Save::from_bytes(&repacked).expect("reload map slot");
-  assert_eq!(reloaded.enemy_units().len(), initial_red + 1);
+  // A battle save cannot be resized yet, so writing it is refused.
+  assert!(matches!(
+    map_slot.to_bytes(),
+    Err(awakening::save::Error::UnsupportedEdit { .. })
+  ));
 }
 
 #[test]

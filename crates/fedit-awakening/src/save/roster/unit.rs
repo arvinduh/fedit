@@ -1064,16 +1064,6 @@ impl Unit {
       });
     }
     self.status = status;
-    if status == UnitStatus::Dead {
-      self.hp.growth = 0;
-      self.strength.growth = 0;
-      self.magic.growth = 0;
-      self.skill.growth = 0;
-      self.speed.growth = 0;
-      self.luck.growth = 0;
-      self.defense.growth = 0;
-      self.resistance.growth = 0;
-    }
     Ok(())
   }
 
@@ -1193,9 +1183,12 @@ impl Unit {
     let is_canonical = slice.len() > 26 && slice[26] == 0x04;
     let base = usize::from(is_canonical);
 
-    let pid = self.raw_id();
-    slice[base..base + 2].copy_from_slice(&pid.to_le_bytes());
-    if base + 2 < slice.len() {
+    let pid = self.raw_id().to_le_bytes();
+    let same_character = slice[base..base + 2] == pid;
+    slice[base..base + 2].copy_from_slice(&pid);
+    // Generic enemies have no known gender, so an unchanged class keeps the
+    // gendered ID it was loaded with.
+    if !same_character || Class::from_raw(slice[base + 2]) != self.class {
       slice[base + 2] = self.class_id();
     }
     let growths = self.growths();
@@ -1239,15 +1232,23 @@ impl Unit {
       let off = inv_start + i * 5;
       if off + 5 <= slice.len() {
         if let Some(it) = slot {
+          let id = it.item_type().raw_id().to_le_bytes();
+          // Bits above the equipped flag belong to the item, such as the one
+          // that marks an enemy's drop, so they stay while the item does.
+          let kept_flags = if slice[off + 1..off + 3] == id {
+            u16::from_le_bytes([slice[off + 3], slice[off + 4]]) & 0xE000
+          } else {
+            0
+          };
           slice[off] = 0x04;
-          slice[off + 1..off + 3]
-            .copy_from_slice(&it.item_type().raw_id().to_le_bytes());
+          slice[off + 1..off + 3].copy_from_slice(&id);
           let equipped_flag = if self.equipped_slot == Some(i) {
             0x1000
           } else {
             0
           };
-          let raw_uses = (it.durability() & 0x0fff) | equipped_flag;
+          let raw_uses =
+            (it.durability() & 0x0fff) | equipped_flag | kept_flags;
           slice[off + 3..off + 5].copy_from_slice(&raw_uses.to_le_bytes());
         } else {
           slice[off] = 0x04;

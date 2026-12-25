@@ -57,16 +57,26 @@ cargo run -p fedit-cli -- convoy Chapter0 --slot 0 --uses 25 --backup
 
 ### Edit Save Slot Parameters
 
-Modify gold, avatar name, difficulty, or play time:
+Modify gold or play time:
 
 ```bash
 cargo run -p fedit-cli -- edit Chapter0 \
   --gold 999999 \
-  --avatar-name Morgan \
-  --difficulty lunatic \
   --play-time 150:00:00 \
   --backup
 ```
+
+### Disabled Edits
+
+`fedit` refuses to write a save containing a change it cannot store correctly
+yet, and leaves the file untouched. This currently covers:
+
+- Difficulty, game mode and chapter
+- Avatar name, appearance and gender
+- Supports and marriages
+- Killing, retreating or reviving a unit
+- Removing convoy items, including by forging them
+- Adding or removing units or forged weapons in a battle save
 
 ### Decompress & Repack Containers
 
