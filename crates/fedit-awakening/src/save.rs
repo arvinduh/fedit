@@ -4,9 +4,11 @@
 //! save campaign archives and nested subsystems.
 
 use fedit_compress;
+use fedit_save;
 use thiserror;
 
 pub mod avatar;
+mod blocks;
 mod bookmark;
 mod campaign;
 pub mod check;
@@ -122,9 +124,9 @@ pub enum Error {
   /// Unit group / battle map operation error.
   #[error(transparent)]
   Group(#[from] roster::groups::Error),
-  /// EDNI index table parsing error.
+  /// The block index, or a block in it, could not be read or changed.
   #[error(transparent)]
-  Edni(#[from] header::edni::Error),
+  Blocks(#[from] fedit_save::Error),
   /// Unit roster manipulation error.
   #[error(transparent)]
   Roster(#[from] roster::Error),
@@ -163,14 +165,15 @@ pub enum Error {
 pub struct Save {
   /// Raw 192-byte preview header buffer.
   preview: [u8; header::preview::PREVIEW_LEN],
-  /// Decompressed EDNI save payload buffer.
-  payload: Vec<u8>,
+  /// Every block, including those not understood yet.
+  ///
+  /// Those in [`blocks::REBUILT`] are as they were when the save was opened. The
+  /// fields below hold their values instead.
+  blocks: fedit_save::BlockIndex,
   /// Preview header as loaded, which edits are compared against.
   loaded_preview: [u8; header::preview::PREVIEW_LEN],
   /// Payload as loaded, which edits are compared against.
   loaded_payload: Vec<u8>,
-  /// Resolved subsystem block index table.
-  index: header::edni::EdniIndex,
   /// Encapsulated unit roster.
   roster: Roster,
   /// Refined and forged weapons table (IFER).
@@ -184,7 +187,7 @@ impl Save {
   ///
   /// # Errors
   ///
-  /// Fails on invalid container, corrupt stream, or bad EDNI index.
+  /// Fails on invalid container, corrupt stream, or bad block index.
   pub fn from_bytes(raw: &[u8]) -> Result<Self, Error> {
     let container = fedit_compress::unpack(raw)?;
     let preview: [u8; header::preview::PREVIEW_LEN] =
@@ -202,27 +205,20 @@ impl Save {
     preview: [u8; header::preview::PREVIEW_LEN],
     payload: Vec<u8>,
   ) -> Result<Self, Error> {
-    let index = header::edni::EdniIndex::from_bytes(&payload)?;
+    let blocks = blocks::parse(payload.clone())?;
     let mode = header::preview::PreviewRef::from_bytes(&preview).mode();
     let is_west = preview.len() >= 0xC0;
-    let roster = Roster::from_bytes(
-      &payload[index.unit_offset..index.ifer_offset],
-      is_west,
-      mode,
-    )?;
-    let forges = convoy::ForgeTable::from_bytes(
-      &payload[index.ifer_offset..index.convoy_offset],
-      is_west,
-    )?;
-    let convoy = convoy::Convoy::from_bytes(
-      &payload[index.convoy_offset..index.convoy_end_offset],
-    );
+    let units = blocks.require(blocks::UNITS)?;
+    let roster = Roster::from_bytes(units.bytes(), is_west, mode)?;
+    let forges = blocks.require(blocks::FORGES)?;
+    let forges = convoy::ForgeTable::from_bytes(forges.bytes(), is_west)?;
+    let convoy = blocks.require(blocks::CONVOY)?;
+    let convoy = convoy::Convoy::from_bytes(convoy.bytes());
     Ok(Self {
       preview,
       loaded_preview: preview,
-      loaded_payload: payload.clone(),
-      payload,
-      index,
+      loaded_payload: payload,
+      blocks,
       roster,
       forges,
       convoy,
@@ -252,61 +248,23 @@ impl Save {
 
   /// Serializes the payload, without checking it.
   ///
-  /// Resizes the unit and forge blocks when units, supports or forged weapons
-  /// were added or removed, and moves the pointers to every later block.
-  fn payload_bytes(&self) -> Vec<u8> {
-    let mut head = self.payload[..self.index.unit_offset].to_vec();
-    let tinu_bytes = self.roster.to_bytes();
-    let ifer_bytes = self.forges.to_bytes();
+  /// The unit and forge blocks change size when units, supports or forged
+  /// weapons were added or removed, which moves every later block.
+  fn payload_bytes(&self) -> Result<Vec<u8>, fedit_save::Error> {
+    let mut convoy = self.block(blocks::CONVOY).to_vec();
+    self.convoy.write_back(&mut convoy);
+    self.blocks.payload_with(&[
+      (blocks::UNITS, self.roster.to_bytes()),
+      (blocks::FORGES, self.forges.to_bytes()),
+      (blocks::CONVOY, convoy),
+    ])
+  }
 
-    let mut nart_bytes =
-      self.payload[self.index.convoy_offset..self.index.d62_offset].to_vec();
-    self.convoy.write_back(&mut nart_bytes);
-
-    let rest = &self.payload[self.index.d62_offset..];
-
-    // Only the unit and forge blocks change size, so every later block moves
-    // by the same distance. That includes blocks fedit does not parse, such as
-    // the battle map.
-    let new_ifer_offset = self.index.unit_offset + tinu_bytes.len();
-    let new_convoy_offset = new_ifer_offset + ifer_bytes.len();
-    let delta =
-      new_convoy_offset.cast_signed() - self.index.convoy_offset.cast_signed();
-
-    let mut idx = 1;
-    while idx * 4 + 4 <= head.len() {
-      let b = &head[idx * 4..idx * 4 + 4];
-      let raw = u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
-      if raw == 0 {
-        break;
-      }
-      let old_off = raw.saturating_sub(header::edni::PREVIEW_OFFSET);
-      let new_off = if old_off <= self.index.unit_offset {
-        old_off
-      } else if old_off == self.index.ifer_offset {
-        new_ifer_offset
-      } else {
-        old_off.checked_add_signed(delta).unwrap_or(old_off)
-      };
-      let new_raw =
-        u32::try_from(new_off + header::edni::PREVIEW_OFFSET).unwrap_or(0);
-      head[idx * 4..idx * 4 + 4].copy_from_slice(&new_raw.to_le_bytes());
-      idx += 1;
-    }
-
-    let mut payload = Vec::with_capacity(
-      head.len()
-        + tinu_bytes.len()
-        + ifer_bytes.len()
-        + nart_bytes.len()
-        + rest.len(),
-    );
-    payload.extend_from_slice(&head);
-    payload.extend_from_slice(&tinu_bytes);
-    payload.extend_from_slice(&ifer_bytes);
-    payload.extend_from_slice(&nart_bytes);
-    payload.extend_from_slice(rest);
-    payload
+  /// Returns a block, or nothing if the save doesn't have it.
+  ///
+  /// Opening a save makes sure that it has every block but the battle map.
+  fn block(&self, tag: fedit_save::Tag) -> &[u8] {
+    self.blocks.get(tag).map_or(&[], |block| block.bytes())
   }
 
   /// Returns a borrowed view over the preview header.
@@ -323,16 +281,19 @@ impl Save {
   /// Returns a borrowed view over the RESU campaign user block.
   #[must_use]
   pub fn user(&self) -> header::user::UserRef<'_> {
-    header::user::UserRef::new(
-      &self.payload[self.index.user_offset..self.index.pamg_offset],
-    )
+    header::user::UserRef::new(self.block(blocks::CAMPAIGN))
   }
 
-  /// Returns a mutable view over the RESU campaign user block.
-  pub(crate) fn user_mut(&mut self) -> header::user::UserMut<'_> {
-    header::user::UserMut::new(
-      &mut self.payload[self.index.user_offset..self.index.pamg_offset],
-    )
+  /// Changes the RESU campaign user block.
+  fn change_user(
+    &mut self,
+    change: impl FnOnce(&mut header::user::UserMut<'_>),
+  ) -> Result<(), Error> {
+    let mut raw = self.block(blocks::CAMPAIGN).to_vec();
+    change(&mut header::user::UserMut::new(&mut raw));
+    let data = raw.split_off(blocks::CAMPAIGN.0.len());
+    let offset = raw.len();
+    Ok(self.blocks.write(blocks::CAMPAIGN, offset, &data)?)
   }
 
   /// Returns the units in the camp.

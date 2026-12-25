@@ -132,7 +132,7 @@ impl Campaign {
   ) -> Result<Self, error::Error> {
     let tag = TAG;
     let damaged = |source| error::Error::Block { tag, source };
-    let mut cursor = crate::save::open_block(index, TAG, LAYOUT)?;
+    let mut cursor = index.open(TAG, LAYOUT)?;
     let frames = cursor.u32().map_err(damaged)?;
     cursor.take(4).map_err(damaged)?;
     let chapter = chapter::ChapterId(cursor.u8().map_err(damaged)?);

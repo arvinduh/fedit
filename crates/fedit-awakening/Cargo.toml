@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 fedit-compress.workspace = true
+fedit-save.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

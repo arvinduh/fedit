@@ -3,8 +3,11 @@
 //! Owns the setters behind [`crate::Edit`] for story progression, gold and renown economics, play time tracking,
 //! chapter rollback validation, paralogue lifecycles, and child parentage resolution.
 
+use fedit_save;
+
 use crate::save::Error;
 use crate::save::Save;
+use crate::save::blocks;
 use crate::save::header;
 use crate::save::header::config::GameMode;
 use crate::save::roster;
@@ -35,6 +38,19 @@ const ENDGAME_MAP: u8 = 26;
 /// Name of the refused Lunatic+ edit.
 const LUNATIC_PLUS_EDIT: &str = "changing to or from Lunatic+";
 
+/// Returns the offset of a map's progress in the PAMG block.
+fn map_state_offset(map: u8) -> usize {
+  MAP_TABLE + usize::from(map) * MAP_LEN + MAP_STATE
+}
+
+/// Returns the number of a paralogue's map.
+const fn paralogue_map(paralogue: u8) -> Result<u8, Error> {
+  if paralogue == 0 || paralogue > PARALOGUE_COUNT {
+    return Err(Error::ParalogueOutOfBounds { paralogue });
+  }
+  Ok(ENDGAME_MAP + paralogue)
+}
+
 impl Save {
   /// Returns campaign gold.
   #[must_use]
@@ -54,8 +70,7 @@ impl Save {
         max: header::user::MAX_GOLD,
       });
     }
-    self.user_mut().set_gold(amount);
-    Ok(())
+    self.change_user(|user| user.set_gold(amount))
   }
 
   /// Returns campaign renown points.
@@ -76,8 +91,7 @@ impl Save {
         max: header::user::MAX_RENOWN,
       });
     }
-    self.user_mut().set_renown(amount);
-    Ok(())
+    self.change_user(|user| user.set_renown(amount))
   }
 
   /// Returns total play time duration.
@@ -96,8 +110,7 @@ impl Save {
       return Err(Error::PlayTimeOutOfBounds { time });
     }
     self.preview_mut().set_play_time(time);
-    self.user_mut().set_play_time(time);
-    Ok(())
+    self.change_user(|user| user.set_play_time(time))
   }
 
   /// Updates unit status at `index` with Casual mode permadeath protection.
@@ -138,9 +151,13 @@ impl Save {
   ///
   /// The status of fallen units depends on the mode, so [`crate::Save::apply`]
   /// refuses this while there are any.
-  pub(crate) fn set_mode(&mut self, mode: GameMode) {
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Error::Blocks`] if the campaign block can't be written.
+  pub(crate) fn set_mode(&mut self, mode: GameMode) -> Result<(), Error> {
     self.preview_mut().set_mode(mode);
-    self.user_mut().set_mode(mode);
+    self.change_user(|user| user.set_mode(mode))
   }
 
   /// Sets whether the unit at `index` is actively deployed or inactive.
@@ -220,8 +237,7 @@ impl Save {
       });
     }
     self.preview_mut().set_difficulty(raw);
-    self.user_mut().set_difficulty(raw);
-    Ok(())
+    self.change_user(|user| user.set_difficulty(raw))
   }
 
   /// Updates current story chapter with hard-block dead recruitment conflict checks.
@@ -253,39 +269,31 @@ impl Save {
       }
     }
     let ch_byte = u8::try_from(target_chapter + CHAPTER_ID_BASE).unwrap_or(0);
-    self.user_mut().set_current_chapter(ch_byte);
-    Ok(())
+    self.change_user(|user| user.set_current_chapter(ch_byte))
   }
 
-  /// Returns the offset of a map's progress in the PAMG block.
+  /// Returns the progress of a map.
   ///
   /// Map 0 is the Prologue, 1 to 25 are chapters, 26 is the Endgame, and the
   /// paralogues follow.
-  fn map_state_offset(&self, map: u8) -> Result<usize, Error> {
-    let offset = self.index.pamg_offset
-      + MAP_TABLE
-      + usize::from(map) * MAP_LEN
-      + MAP_STATE;
-    if offset >= self.index.unit_offset {
-      return Err(
-        header::edni::Error::OffsetOutOfBounds {
-          offset,
-          len: self.payload.len(),
-        }
-        .into(),
-      );
-    }
-    Ok(offset)
+  fn map_state(&self, map: u8) -> Result<ParalogueState, Error> {
+    let offset = map_state_offset(map);
+    let state = self.block(blocks::MAPS).get(offset);
+    let outside = fedit_save::Error::OutsideBlock {
+      tag: blocks::MAPS,
+      offset,
+      count: 1,
+    };
+    Ok(ParalogueState::from_raw(*state.ok_or(outside)?))
   }
 
   /// Returns whether a story chapter has been won, where 0 is the Prologue.
   #[must_use]
   pub fn is_chapter_done(&self, chapter: u8) -> bool {
     chapter <= ENDGAME_MAP
-      && self.map_state_offset(chapter).is_ok_and(|offset| {
-        ParalogueState::from_raw(self.payload[offset])
-          == ParalogueState::Completed
-      })
+      && self
+        .map_state(chapter)
+        .is_ok_and(|state| state == ParalogueState::Completed)
   }
 
   /// Returns the current progression state of the specified paralogue (1..=23).
@@ -297,22 +305,13 @@ impl Save {
     &self,
     paralogue: u8,
   ) -> Result<ParalogueState, Error> {
-    let offset = self.paralogue_offset(paralogue)?;
-    Ok(ParalogueState::from_raw(self.payload[offset]))
+    self.map_state(paralogue_map(paralogue)?)
   }
 
   /// Lists every paralogue's number and state.
   pub fn paralogues(&self) -> impl Iterator<Item = (u8, ParalogueState)> {
     (1..=PARALOGUE_COUNT)
       .filter_map(|number| Some((number, self.paralogue_state(number).ok()?)))
-  }
-
-  /// Returns the offset of a paralogue's progress.
-  fn paralogue_offset(&self, paralogue: u8) -> Result<usize, Error> {
-    if paralogue == 0 || paralogue > PARALOGUE_COUNT {
-      return Err(Error::ParalogueOutOfBounds { paralogue });
-    }
-    self.map_state_offset(ENDGAME_MAP + paralogue)
   }
 
   /// Sets the progression state of the specified paralogue (1..=23).
@@ -327,9 +326,8 @@ impl Save {
     paralogue: u8,
     state: ParalogueState,
   ) -> Result<(), Error> {
-    let offset = self.paralogue_offset(paralogue)?;
-    self.payload[offset] = state.raw_id();
-    Ok(())
+    let offset = map_state_offset(paralogue_map(paralogue)?);
+    Ok(self.blocks.write(blocks::MAPS, offset, &[state.raw_id()])?)
   }
 
   /// Returns the child that joins in a paralogue, if any.

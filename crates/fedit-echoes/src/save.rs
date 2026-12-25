@@ -104,21 +104,3 @@ impl ChapterSave {
     &self.index
   }
 }
-
-/// Finds a block and checks its layout, ready to read what comes after.
-pub(crate) fn open_block(
-  index: &fedit_save::BlockIndex,
-  tag: fedit_save::Tag,
-  known: u8,
-) -> Result<fedit_save::Cursor<'_>, error::Error> {
-  let block = index.get(tag).ok_or(error::Error::MissingBlock { tag })?;
-  let damaged = |source| error::Error::Block { tag, source };
-  let mut cursor = fedit_save::Cursor::new(block.bytes());
-  cursor.take(tag.0.len()).map_err(damaged)?;
-  let found = cursor.u8().map_err(damaged)?;
-  if found == known {
-    Ok(cursor)
-  } else {
-    Err(error::Error::UnknownLayout { tag, found, known })
-  }
-}

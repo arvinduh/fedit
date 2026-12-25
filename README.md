@@ -185,12 +185,13 @@ clean vector initials badges and category glyphs.
 
 - `crates/fedit-compress`: Zero-I/O Nintendo 0x28 Huffman codec, PMOC container,
   CRC-32.
-- `crates/fedit-save`: Block index shared by the 3DS games, game detection, and
-  bounds-checked byte reading.
+- `crates/fedit-save`: Block index shared by the 3DS games, game detection,
+  bounds-checked byte reading, and how a refused edit and its fixes are
+  described.
 - `crates/fedit-core`: Shared types, asset resolution, and save directory
   abstractions.
 - `crates/fedit-awakening`: FE13 domain models (`SaveSlot`, `GlobalSave`,
-  `Preview`, `EDNI`, `Unit`, `Convoy`, `Paralogue`, `AvatarCustomization`).
+  `Preview`, `Unit`, `Convoy`, `Paralogue`, `AvatarCustomization`).
 - `crates/fedit-fates`: Read-only FE14 chapter saves (`ChapterSave`, `Campaign`,
   `Unit`, `ConvoyItem`), with enums for `Character`, `Class`, `Item`, `Skill`
   and `Chapter`.

@@ -356,8 +356,9 @@ fn refuses_a_missing_block() {
     assert!(
       matches!(
         result,
-        Err(fedit_fates::Error::MissingBlock { tag })
-          if removed.starts_with(&tag.0)
+        Err(fedit_fates::Error::Index(fedit_save::Error::MissingBlock {
+          tag
+        })) if removed.starts_with(&tag.0)
       ),
       "without block {missing}: {result:?}"
     );
@@ -373,7 +374,12 @@ fn refuses_a_layout_it_does_not_know() {
     let built = synthetic::container(save.preview(), &blocks);
     let result = fedit_fates::ChapterSave::from_container(built);
     assert!(
-      matches!(result, Err(fedit_fates::Error::UnknownLayout { .. })),
+      matches!(
+        result,
+        Err(fedit_fates::Error::Index(
+          fedit_save::Error::UnknownLayout { .. }
+        ))
+      ),
       "block {changed}: {result:?}"
     );
   }

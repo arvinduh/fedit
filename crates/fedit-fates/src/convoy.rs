@@ -50,7 +50,7 @@ pub(crate) fn parse(
   index: &fedit_save::BlockIndex,
 ) -> Result<Vec<ConvoyItem>, error::Error> {
   let damaged = |source| error::Error::Block { tag: TAG, source };
-  let mut cursor = crate::save::open_block(index, TAG, LAYOUT)?;
+  let mut cursor = index.open(TAG, LAYOUT)?;
   let count = cursor.u16().map_err(damaged)?;
   let items = (0..count)
     .map(|_| cursor.array().map(|bytes| ConvoyItem { bytes }))
