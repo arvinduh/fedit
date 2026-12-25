@@ -6,7 +6,7 @@ use thiserror;
 
 use crate::blocks;
 
-/// Errors raised while reading a save's layout.
+/// Errors raised while reading or changing a save's layout.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
   /// The payload did not start with the block index signature.
@@ -31,6 +31,38 @@ pub enum Error {
   #[error("block {tag} is listed twice")]
   DuplicateBlock {
     /// Repeated tag.
+    tag: blocks::Tag,
+  },
+  /// A block that the save needs was missing.
+  #[error("block {tag} is missing")]
+  MissingBlock {
+    /// Tag of the missing block.
+    tag: blocks::Tag,
+  },
+  /// A block is marked with a layout other than the known one.
+  #[error("block {tag} has layout {found}, but only {known} is known")]
+  UnknownLayout {
+    /// Tag of the block.
+    tag: blocks::Tag,
+    /// Layout the block is marked with.
+    found: u8,
+    /// Layout that can be read.
+    known: u8,
+  },
+  /// Bytes were looked for past the end of a block, or in its tag.
+  #[error("block {tag} has no {count} bytes of data at offset {offset:#x}")]
+  OutsideBlock {
+    /// Tag of the block.
+    tag: blocks::Tag,
+    /// Offset from the start of the block.
+    offset: usize,
+    /// Number of bytes looked for.
+    count: usize,
+  },
+  /// A block that stores its own position would have to move.
+  #[error("block {tag} can't be moved, because it stores its own position")]
+  FixedBlock {
+    /// Tag of the block.
     tag: blocks::Tag,
   },
   /// A read asked for more bytes than are left.

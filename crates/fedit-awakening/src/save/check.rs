@@ -4,11 +4,11 @@
 //! at the whole copy, so a new kind of edit can't skip one. They never change
 //! anything: fixes are offered with each problem.
 
-use std::fmt;
+use fedit_save::problem;
 
-use crate::problem;
 use crate::save::Edit;
 use crate::save::Save;
+use crate::save::blocks;
 use crate::save::roster;
 
 mod rules;
@@ -94,39 +94,7 @@ pub type Problem = problem::Problem<Rule, Edit>;
 pub type Fix = problem::Fix<Edit>;
 
 /// An edit that was refused, with the problems it would have caused.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Rejected {
-  /// All problems, including those that wouldn't stop it on their own.
-  problems: Vec<Problem>,
-}
-
-impl Rejected {
-  /// Returns every problem, including warnings.
-  #[must_use]
-  pub fn problems(&self) -> &[Problem] {
-    &self.problems
-  }
-
-  /// Returns the problems that stop the edit.
-  pub fn blocking(&self) -> impl Iterator<Item = &Problem> {
-    self.problems.iter().filter(|p| p.is_blocking())
-  }
-}
-
-impl fmt::Display for Rejected {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    f.write_str("the save would not be valid")?;
-    for problem in self.blocking() {
-      write!(f, "\n  {problem}")?;
-      if let Some(fix) = problem.fixes.first() {
-        write!(f, " (fix: {})", fix.description)?;
-      }
-    }
-    Ok(())
-  }
-}
-
-impl std::error::Error for Rejected {}
+pub type Rejected = problem::Rejected<Rule, Edit>;
 
 impl Save {
   /// Lists what is wrong with the save.
@@ -186,12 +154,14 @@ impl Save {
         }
       }
     }
-    Err(Rejected { problems })
+    Err(Rejected::new(problems))
   }
 
   /// Serializes the payload, and checks that it holds every value in the save.
   fn stored_payload(&self) -> Result<Vec<u8>, String> {
-    let payload = self.payload_bytes();
+    let payload = self
+      .payload_bytes()
+      .map_err(|err| format!("it can't be stored: {err}"))?;
     let stored = Self::from_parts(self.preview, payload.clone())
       .map_err(|err| format!("it can't be opened again: {err}"))?;
     match self.first_difference(&stored) {
@@ -205,10 +175,19 @@ impl Save {
     if self.preview != other.preview {
       return Some("the header".to_string());
     }
-    // These blocks come before the units, so they never move.
-    let campaign = self.index.user_offset..self.index.unit_offset;
-    if self.payload[campaign.clone()] != other.payload[campaign] {
-      return Some("the campaign data".to_string());
+    let tags = |save: &Self| {
+      let tags = save.blocks.blocks().map(|block| block.tag());
+      tags.collect::<Vec<_>>()
+    };
+    if tags(self) != tags(other) {
+      return Some("the list of blocks".to_string());
+    }
+    let changed = self.blocks.blocks().find(|block| {
+      let tag = block.tag();
+      !blocks::REBUILT.contains(&tag) && other.blocks.get(tag) != Some(*block)
+    });
+    if let Some(block) = changed {
+      return Some(format!("block {}", block.tag()));
     }
     for group in roster::Group::ALL {
       let ours = self.groups().group(group);
@@ -230,7 +209,6 @@ impl Save {
     if self.convoy != other.convoy {
       return Some("the convoy".to_string());
     }
-    let tail = |s: &Self| s.payload[s.index.convoy_end_offset..].to_vec();
-    (tail(self) != tail(other)).then(|| "the rest of the save".to_string())
+    None
   }
 }

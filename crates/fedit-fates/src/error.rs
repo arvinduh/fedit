@@ -13,7 +13,7 @@ pub enum Error {
   /// The container could not be unpacked.
   #[error(transparent)]
   Container(#[from] fedit_compress::Error),
-  /// The block index could not be read.
+  /// The block index, or a block in it, could not be opened.
   #[error(transparent)]
   Index(#[from] fedit_save::Error),
   /// The save belongs to another game.
@@ -37,12 +37,6 @@ pub enum Error {
     /// Length found.
     len: usize,
   },
-  /// A block every chapter save has was missing.
-  #[error("block {tag} is missing")]
-  MissingBlock {
-    /// Tag of the missing block.
-    tag: fedit_save::Tag,
-  },
   /// A block ended early, or went on after its contents.
   #[error("block {tag} is damaged: {source}")]
   Block {
@@ -50,16 +44,6 @@ pub enum Error {
     tag: fedit_save::Tag,
     /// What went wrong inside it.
     source: fedit_save::Error,
-  },
-  /// A block is marked with a layout other than the known one.
-  #[error("block {tag} has layout {found}, but only {known} is known")]
-  UnknownLayout {
-    /// Tag of the block.
-    tag: fedit_save::Tag,
-    /// Layout the block is marked with.
-    found: u8,
-    /// Layout this crate reads.
-    known: u8,
   },
   /// A field held a value with no known meaning.
   #[error("{field} has the unknown value {value}")]

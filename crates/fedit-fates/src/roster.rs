@@ -88,7 +88,7 @@ pub(crate) fn parse(
   index: &fedit_save::BlockIndex,
 ) -> Result<Vec<Group>, error::Error> {
   let damaged = |source| error::Error::Block { tag: TAG, source };
-  let mut cursor = crate::save::open_block(index, TAG, LAYOUT)?;
+  let mut cursor = index.open(TAG, LAYOUT)?;
   let mut groups = Vec::new();
   loop {
     let value = cursor.u8().map_err(damaged)?;

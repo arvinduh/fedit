@@ -9,7 +9,6 @@
 use thiserror;
 
 pub mod global;
-pub mod problem;
 pub mod save;
 
 pub use global::GlobalSave;

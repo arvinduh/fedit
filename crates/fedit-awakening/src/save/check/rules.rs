@@ -3,7 +3,8 @@
 //! Each function looks at a whole save on its own terms. Telling new problems
 //! from those the save was opened with is up to the caller.
 
-use crate::problem;
+use fedit_save::problem;
+
 use crate::save::Edit;
 use crate::save::Save;
 use crate::save::UnitEdit;

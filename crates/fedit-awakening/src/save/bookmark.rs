@@ -6,6 +6,7 @@
 
 use crate::save::Error;
 use crate::save::Save;
+use crate::save::blocks;
 use crate::save::header::config::GameMode;
 use crate::save::roster;
 
@@ -15,8 +16,8 @@ impl Save {
   /// Such a save holds the battle map. Deployed units alone don't show it: a
   /// save made after a chapter can still list those that fought in it.
   #[must_use]
-  pub const fn is_bookmark(&self) -> bool {
-    self.index.map_offset.is_some()
+  pub fn is_bookmark(&self) -> bool {
+    self.blocks.get(blocks::BATTLE_MAP).is_some()
   }
 
   /// Returns read-only deployed player combatants on the active battle grid.

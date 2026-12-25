@@ -39,7 +39,7 @@ fn load_regrouped(mode: GameMode, change: impl Fn(&mut UnitGroups)) -> Save {
   let mut save = load(CHAPTER0);
   save.preview_mut().set_mode(mode);
   change(save.roster.groups_mut());
-  let payload = save.payload_bytes();
+  let payload = save.payload_bytes().expect("build payload");
   Save::from_parts(save.preview, payload).expect("read regrouped save")
 }
 
@@ -163,7 +163,7 @@ fn test_logbook_units_use_their_own_record() {
 fn test_casual_mode_and_story_anchor_safeguards() {
   let mut save = load(CHAPTER0);
   assert_eq!(save.preview().mode(), GameMode::Casual);
-  save.set_mode(GameMode::Classic);
+  save.set_mode(GameMode::Classic).expect("set mode");
 
   let chrom = index_of(&save, Character::Chrom);
   assert!(save.set_unit_status(chrom, UnitStatus::Dead).is_err());
@@ -174,7 +174,7 @@ fn test_casual_mode_and_story_anchor_safeguards() {
     .expect("kill Virion");
   assert_eq!(save.roster[virion].status(), UnitStatus::Dead);
 
-  save.set_mode(GameMode::Casual);
+  save.set_mode(GameMode::Casual).expect("set mode");
   assert_eq!(save.preview().mode(), GameMode::Casual);
   assert_eq!(save.user().mode(), GameMode::Casual);
   let vaike = index_of(&save, Character::Vaike);
@@ -200,7 +200,7 @@ fn test_mode_waits_for_fallen_units() {
 #[test]
 fn test_killing_then_reviving_keeps_stats() {
   let mut save = load(CHAPTER0);
-  save.set_mode(GameMode::Classic);
+  save.set_mode(GameMode::Classic).expect("set mode");
   let unit = index_of(&save, Character::Frederick);
   let growths = save.roster[unit].growths();
   for status in [UnitStatus::Dead, UnitStatus::Active] {
@@ -212,7 +212,7 @@ fn test_killing_then_reviving_keeps_stats() {
 #[test]
 fn test_availability_abstraction_and_force_deploy_protection() {
   let mut save = load(CHAPTER0);
-  save.set_mode(GameMode::Classic);
+  save.set_mode(GameMode::Classic).expect("set mode");
   let chrom = index_of(&save, Character::Chrom);
   assert!(save.set_unit_active(chrom, false).is_err());
 
@@ -233,7 +233,7 @@ fn test_availability_abstraction_and_force_deploy_protection() {
 #[test]
 fn test_chapter_rollback_dead_recruitment_conflict() {
   let mut save = load(CHAPTER0);
-  save.set_mode(GameMode::Classic);
+  save.set_mode(GameMode::Classic).expect("set mode");
   let cordelia = index_of(&save, Character::Cordelia);
   let olivia = index_of(&save, Character::Olivia);
   assert!(save.set_unit_active(cordelia, false).is_ok());
@@ -347,7 +347,7 @@ fn test_support_points_match_in_both_records() {
 fn test_supports_that_were_given_can_be_taken_back() {
   use Character as C;
   let mut save = load(CHAPTER0);
-  let original = save.payload_bytes();
+  let original = save.payload_bytes().expect("build payload");
   let pair = |rank| support(C::Olivia, C::Stahl, rank);
   assert_eq!(save.support(C::Olivia, C::Stahl), Ok(SupportRank::None));
   for rank in SupportRank::ALL {
@@ -359,7 +359,8 @@ fn test_supports_that_were_given_can_be_taken_back() {
     }
   }
   save.apply(&pair(SupportRank::None)).expect("take it back");
-  assert!(save.payload_bytes() == original, "every byte is back");
+  let payload = save.payload_bytes().expect("build payload");
+  assert!(payload == original, "every byte is back");
 }
 
 #[test]
@@ -490,4 +491,38 @@ fn test_unchecked_changes_cannot_be_packed() {
   let unit = save.roster.get_mut(0).expect("first unit");
   unit.set_level(30).expect("set level");
   assert!(matches!(save.to_bytes(), Err(Error::Rejected(_))));
+}
+
+#[test]
+fn test_damaged_block_index_is_refused() {
+  let save = load(CHAPTER0);
+  let payload = save.payload_bytes().expect("build payload");
+  let open = |payload| match Save::from_parts(save.preview, payload) {
+    Err(Error::Blocks(error)) => Some(error),
+    _ => None,
+  };
+  assert_eq!(open(payload.clone()), None, "the sample is valid");
+  for (i, block) in save.blocks.blocks().enumerate() {
+    let tag = block.tag();
+    let missing = Some(fedit_save::Error::MissingBlock { tag });
+    let entry = 4 * (i + 1)..4 * (i + 2);
+
+    let mut cut_short = payload.clone();
+    cut_short[entry.clone()].fill(0);
+    let expected = match i {
+      0 => Some(fedit_save::Error::NoBlocks),
+      _ => missing,
+    };
+    assert_eq!(open(cut_short), expected, "index ends before {tag}");
+
+    let mut renamed = payload.clone();
+    let stored = payload[entry.clone()].try_into().expect("4 bytes");
+    let start = u32::from_le_bytes(stored) as usize - header::PREVIEW_LEN;
+    renamed[start] = b'?';
+    assert_eq!(open(renamed), missing, "without {tag}");
+
+    let mut backwards = payload.clone();
+    backwards[entry.start..entry.end + 4].rotate_left(4);
+    assert!(open(backwards).is_some(), "{tag} is out of order");
+  }
 }

@@ -56,7 +56,7 @@ pub(crate) fn parse(
   index: &fedit_save::BlockIndex,
 ) -> Result<Vec<WeaponName>, error::Error> {
   let damaged = |source| error::Error::Block { tag: TAG, source };
-  let mut cursor = crate::save::open_block(index, TAG, LAYOUT)?;
+  let mut cursor = index.open(TAG, LAYOUT)?;
   let count = cursor.u8().map_err(damaged)?;
   let mut names = Vec::new();
   for _ in 0..count {

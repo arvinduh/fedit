@@ -123,7 +123,7 @@ impl Campaign {
     index: &fedit_save::BlockIndex,
   ) -> Result<Self, error::Error> {
     let damaged = |source| error::Error::Block { tag: TAG, source };
-    let mut cursor = crate::save::open_block(index, TAG, LAYOUT)?;
+    let mut cursor = index.open(TAG, LAYOUT)?;
     let frames = cursor.u32().map_err(damaged)?;
     cursor.take(12).map_err(damaged)?;
     let variables = cursor.u16().map_err(damaged)?;

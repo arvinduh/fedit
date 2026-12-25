@@ -9,6 +9,8 @@
 
 use std::slice;
 
+use fedit_save::problem;
+
 use crate::save::AvatarCustomization;
 use crate::save::Difficulty;
 use crate::save::Error;
@@ -18,6 +20,7 @@ use crate::save::PlayTime;
 use crate::save::Save;
 use crate::save::SupportRank;
 use crate::save::check::Problem;
+use crate::save::check::Rule;
 use crate::save::check::UnitId;
 use crate::save::convoy;
 use crate::save::roster;
@@ -273,13 +276,7 @@ pub enum BattleEdit {
 }
 
 /// What an accepted edit led to.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Applied {
-  /// Problems the edit caused that were solved by their first fix.
-  pub fixed: Vec<Problem>,
-  /// Problems the edit caused that the person should know about.
-  pub warnings: Vec<Problem>,
-}
+pub type Applied = problem::Applied<Rule, Edit>;
 
 impl Save {
   /// Makes one edit, or changes nothing if the edit isn't safe.
@@ -395,10 +392,7 @@ impl Save {
       Edit::Renown(renown) => self.set_renown(*renown),
       Edit::PlayTime(time) => self.set_play_time(*time),
       Edit::Difficulty(difficulty) => self.set_difficulty(*difficulty),
-      Edit::Mode(mode) => {
-        self.set_mode(*mode);
-        Ok(())
-      }
+      Edit::Mode(mode) => self.set_mode(*mode),
       Edit::Chapter(chapter) => self.set_chapter(*chapter),
       Edit::Paralogue { number, state } => {
         self.set_paralogue_state(*number, *state)

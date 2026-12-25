@@ -29,7 +29,7 @@ impl Convoys {
     index: &fedit_save::BlockIndex,
   ) -> Result<Self, error::Error> {
     let damaged = |source| error::Error::Block { tag: TAG, source };
-    let mut cursor = crate::save::open_block(index, TAG, LAYOUT)?;
+    let mut cursor = index.open(TAG, LAYOUT)?;
     let convoys = Self {
       alm: parse_slots(&mut cursor)?,
       celica: parse_slots(&mut cursor)?,
