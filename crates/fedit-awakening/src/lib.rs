@@ -9,12 +9,16 @@
 use thiserror;
 
 pub mod global;
+pub mod problem;
 pub mod save;
 
 pub use global::GlobalSave;
+pub use save::CheckedSave;
 pub use save::PlayTime;
+pub use save::Rejected;
 pub use save::Save;
 pub use save::avatar;
+pub use save::check;
 pub use save::convoy;
 pub use save::header;
 pub use save::header::Difficulty;

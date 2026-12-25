@@ -68,20 +68,40 @@ cargo run -p fedit-cli -- edit Chapter0 \
   --backup
 ```
 
+### Save Checks
+
+Every edited save is checked as a whole before it is written. A problem the edit
+caused is either a block, which leaves the file untouched, or a warning.
+
+- **Blocked:** equipping an item the class can't use, equipping a skill that
+  isn't learned or is already equipped, levels above the class limit, HP above
+  the maximum, missing forged weapons, duplicate characters, IDs `fedit` doesn't
+  know, and any value that wouldn't read back as it was set.
+- **Warned:** stats above the class cap, classes a character doesn't normally
+  have, and units that would start a chapter below full HP.
+
+Add `--fix` to `edit`, `unit` or `convoy` to apply and print the suggested fixes.
+Nothing is fixed without it, and there is no option to write a blocked save.
+Problems the save already had when it was opened only warn.
+
+The original is backed up before every write. `fedit restore` brings it back.
+
 ### Disabled Edits
 
 `fedit` refuses to write a save containing a change it cannot store correctly
-yet, and leaves the file untouched. This currently covers:
+yet. This currently covers:
 
 - Game mode, chapter and Lunatic+
 - Avatar gender
 - Supports and marriages
 - Killing, retreating or reviving a unit
 - Adding, removing or replacing units
+- Moving units on the battle map
 
 ### Decompress & Repack Containers
 
-Extract raw payload and preview sidecars, or repack modified payloads:
+Extract raw payload and preview sidecars, or repack modified payloads. These
+commands work on raw bytes, so `repack` does not check the save:
 
 ```bash
 # Unpack PMOC container to raw payload

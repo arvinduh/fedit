@@ -32,6 +32,17 @@ pub enum Error {
   #[error(transparent)]
   AwakeningSave(#[from] awakening::save::Error),
 
+  /// Save has problems that stop it from being written.
+  #[error(transparent)]
+  Rejected(#[from] awakening::Rejected),
+
+  /// File read back differently from what was written.
+  #[error("'{path}' was not changed: the new save did not read back correctly")]
+  WriteNotVerified {
+    /// Save file that was to be replaced.
+    path: path::PathBuf,
+  },
+
   /// Fire Emblem global save error.
   #[error(transparent)]
   AwakeningGlobal(#[from] awakening::global::Error),

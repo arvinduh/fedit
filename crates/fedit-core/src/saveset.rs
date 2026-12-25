@@ -10,8 +10,8 @@ use std::path;
 use awakening::PlayTime;
 use awakening::header;
 
-use crate::backup;
 use crate::error;
+use crate::write;
 
 /// Canonical classification of a save slot file within a save set.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -264,72 +264,45 @@ impl SaveSet {
     Ok(global)
   }
 
-  /// Repacks and saves a save slot to disk, optionally creating a backup.
+  /// Writes a checked save slot to disk, after backing up the file it replaces.
   ///
   /// # Errors
   ///
   /// Returns [`error::Error::SlotNotFound`] if the filename is not in this save
-  /// set, [`error::Error::Io`] on write failure, or [`error::Error::Awakening`]
-  /// if repacking fails.
+  /// set, or any error from [`write::write_save`].
   pub fn save_slot(
     &self,
     filename: &str,
-    slot: &awakening::Save,
-    create_backup: bool,
+    slot: &awakening::CheckedSave,
   ) -> Result<(), error::Error> {
-    let summary =
-      self
-        .find_slot(filename)
-        .ok_or_else(|| error::Error::SlotNotFound {
-          dir: self.dir.clone(),
-          filename: filename.to_string(),
-        })?;
-
-    if create_backup {
-      let _ = backup::create_backup(&summary.path)?;
-    }
-
-    let packed = slot.to_bytes()?;
-    fs::write(&summary.path, packed).map_err(|source| error::Error::Io {
-      path: summary.path.clone(),
-      source,
-    })?;
-
+    write::write_save(slot, &self.slot_path(filename)?)?;
     Ok(())
   }
 
-  /// Repacks and saves the `Global` save file to disk, optionally creating a
-  /// backup.
+  /// Writes the `Global` save file to disk, after backing up the file it
+  /// replaces.
   ///
   /// # Errors
   ///
   /// Returns [`error::Error::SlotNotFound`] if `Global` is not in this save set,
-  /// [`error::Error::Io`] on write failure, or [`error::Error::Awakening`] if
-  /// repacking fails.
+  /// or any error from [`write::write_global`].
   pub fn save_global(
     &self,
     global: &awakening::GlobalSave,
-    create_backup: bool,
   ) -> Result<(), error::Error> {
-    let summary =
-      self
-        .find_slot("Global")
-        .ok_or_else(|| error::Error::SlotNotFound {
-          dir: self.dir.clone(),
-          filename: "Global".to_string(),
-        })?;
-
-    if create_backup {
-      let _ = backup::create_backup(&summary.path)?;
-    }
-
-    let packed = global.to_bytes()?;
-    fs::write(&summary.path, packed).map_err(|source| error::Error::Io {
-      path: summary.path.clone(),
-      source,
-    })?;
-
+    write::write_global(global, &self.slot_path("Global")?)?;
     Ok(())
+  }
+
+  /// Returns the path of a slot in this save set.
+  fn slot_path(&self, filename: &str) -> Result<path::PathBuf, error::Error> {
+    self
+      .find_slot(filename)
+      .map(|summary| summary.path.clone())
+      .ok_or_else(|| error::Error::SlotNotFound {
+        dir: self.dir.clone(),
+        filename: filename.to_string(),
+      })
   }
 
   /// Reads preview metadata for a slot without decompressing the full payload.

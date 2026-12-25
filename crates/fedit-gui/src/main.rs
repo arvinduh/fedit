@@ -329,8 +329,9 @@ fn save_slot(
     .ok_or("Slot data not loaded")?;
 
   let filename = summary.filename.as_str();
+  let checked = slot.clone().check().map_err(|e| e.to_string())?;
   saveset
-    .save_slot(filename, slot, true)
+    .save_slot(filename, &checked)
     .map_err(|e| e.to_string())?;
   Ok("Slot saved successfully".to_string())
 }

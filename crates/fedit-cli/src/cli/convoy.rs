@@ -9,6 +9,7 @@ use clap;
 use serde_json;
 
 use crate::cli::error;
+use crate::cli::write;
 
 /// Arguments for the `convoy` subcommand.
 #[derive(Debug, clap::Args)]
@@ -27,6 +28,9 @@ pub struct ConvoyArgs {
   /// Output convoy storage as JSON.
   #[arg(long)]
   pub json: bool,
+  /// Apply the suggested fix for every problem the edit causes.
+  #[arg(long)]
+  pub fix: bool,
 }
 
 impl ConvoyArgs {
@@ -55,7 +59,7 @@ impl ConvoyArgs {
       s.convoy.set_durability(target, uses).map_err(|e| {
         io::Error::new(io::ErrorKind::InvalidInput, e.to_string())
       })?;
-      crate::atomic::write_atomic(&self.file, &s.to_bytes()?)?;
+      write::check_and_write(s, &self.file, self.fix)?;
       println!("Updated convoy item {target} uses to {uses}");
       return Ok(());
     }

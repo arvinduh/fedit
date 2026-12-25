@@ -5,6 +5,7 @@ use fedit_compress as compress;
 
 use awakening::Save;
 use awakening::avatar::Rgb;
+use awakening::check::Rule;
 use awakening::convoy::ItemType;
 use awakening::roster::Character;
 use awakening::roster::Class;
@@ -30,16 +31,26 @@ fn index_of(save: &Save, character: Character) -> usize {
     .expect("character in roster")
 }
 
+/// Checks a save and returns its file contents.
+fn write(save: &Save) -> Vec<u8> {
+  let checked = save.clone().check().expect("save passes the check");
+  checked.as_bytes().to_vec()
+}
+
 /// Applies `edit` and asserts that writing is refused for the `expected` reason.
 fn assert_refused(raw: &[u8], expected: &str, edit: impl FnOnce(&mut Save)) {
   let mut save = load(raw);
   edit(&mut save);
-  match save.to_bytes() {
-    Err(awakening::save::Error::UnsupportedEdit { edit }) => {
-      assert_eq!(edit, expected, "refused for the wrong reason");
-    }
-    other => panic!("expected '{expected}' to be refused, got {other:?}"),
-  }
+  let rejected = save.check().expect_err("edit is refused");
+  let disabled: Vec<&str> = rejected
+    .blocking()
+    .filter(|p| p.rule == Rule::DisabledEdit)
+    .map(|p| p.detail.as_str())
+    .collect();
+  assert!(
+    disabled.iter().any(|detail| detail.starts_with(expected)),
+    "expected '{expected}', got {disabled:?}"
+  );
 }
 
 #[test]
@@ -52,7 +63,7 @@ fn test_no_edit_write_preserves_every_byte() {
     ("Map1", MAP1),
   ];
   for (name, raw) in slots {
-    let written = load(raw).to_bytes().expect("write save");
+    let written = write(&load(raw));
     let before = compress::unpack(raw).expect("unpack original");
     let after = compress::unpack(&written).expect("unpack written");
     assert!(before == after, "{name} changed without an edit");
@@ -71,11 +82,9 @@ fn test_supported_edits_still_write() {
   let mut save = load(MAP1);
   save.set_gold(1234).expect("set gold");
   save.roster[0].set_level(5).expect("set level");
-  save.bookmark_move_unit(0, [0, 0]).expect("move unit");
-  let reloaded = load(&save.to_bytes().expect("write save"));
+  let reloaded = load(&write(&save));
   assert_eq!(reloaded.gold(), 1234);
   assert_eq!(reloaded.roster[0].level(), 5);
-  assert_eq!(reloaded.deployed_units()[0].coordinates(), Some([0, 0]));
 }
 
 #[test]
@@ -177,6 +186,13 @@ fn test_unit_membership_edits_refused() {
   });
 }
 
+#[test]
+fn test_moving_units_in_battle_refused() {
+  assert_refused(MAP1, "moving units on the battle map", |s| {
+    s.bookmark_move_unit(0, [0, 0]).expect("move unit");
+  });
+}
+
 /// Unpacked contents of a save: the preview header, then the payload.
 fn unpacked(raw: &[u8]) -> Vec<u8> {
   let container = compress::unpack(raw).expect("unpack save");
@@ -196,7 +212,7 @@ fn changed_bytes(raw: &[u8], edit: impl FnOnce(&mut Save)) -> Vec<usize> {
   let mut save = load(raw);
   edit(&mut save);
   let before = unpacked(raw);
-  let after = unpacked(&save.to_bytes().expect("write save"));
+  let after = unpacked(&write(&save));
   assert_eq!(before.len(), after.len(), "edit resized the save");
   (0..before.len())
     .filter(|&i| before[i] != after[i])
@@ -221,7 +237,7 @@ fn test_difficulty_changes_only_its_two_bytes() {
 
     let mut save = load(raw);
     save.set_difficulty(difficulty).expect("set difficulty");
-    let reloaded = load(&save.to_bytes().expect("write save"));
+    let reloaded = load(&write(&save));
     assert_eq!(reloaded.preview().difficulty(), Some(difficulty));
     assert_eq!(reloaded.preview().mode(), load(raw).preview().mode());
   }
@@ -240,7 +256,7 @@ fn test_removing_convoy_item_empties_only_its_slot() {
 fn test_forging_convoy_item_moves_it() {
   let mut save = load(CHAPTER0);
   let position = save.forge_convoy_item(2, "Copy", 1, 0, 0).expect("forge");
-  let reloaded = load(&save.to_bytes().expect("write save"));
+  let reloaded = load(&write(&save));
   assert!(reloaded.convoy.find_by_id(2).is_none());
   assert!(reloaded.convoy.contains_forged_weapon(position));
 }
@@ -273,7 +289,7 @@ fn test_avatar_changes_only_its_record_and_header_name() {
 
     let mut save = load(raw);
     edit(&mut save);
-    let reloaded = load(&save.to_bytes().expect("write save"));
+    let reloaded = load(&write(&save));
     let custom = reloaded.avatar_customization().expect("read avatar");
     assert_eq!(reloaded.preview().avatar_name(), "Morgan");
     assert_eq!(custom.name, "Morgan");
@@ -306,7 +322,7 @@ fn test_forging_in_battle_save_moves_later_blocks() {
   save
     .forge_and_store(ItemType::IronSword, "New", 1, 0, 0, None)
     .expect("forge weapon");
-  let written = save.to_bytes().expect("write save");
+  let written = write(&save);
 
   let before = unpacked(MAP1);
   let after = unpacked(&written);

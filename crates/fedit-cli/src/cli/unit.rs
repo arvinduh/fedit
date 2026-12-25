@@ -8,6 +8,7 @@ use awakening;
 use clap;
 
 use crate::cli::error;
+use crate::cli::write;
 
 /// Arguments for the `unit` subcommand.
 #[derive(Debug, clap::Args)]
@@ -50,6 +51,9 @@ pub struct UnitArgs {
   /// Create a backup before mutating.
   #[arg(long)]
   pub backup: bool,
+  /// Apply the suggested fix for every problem the edit causes.
+  #[arg(long)]
+  pub fix: bool,
 }
 
 impl UnitArgs {
@@ -131,7 +135,7 @@ impl UnitArgs {
     let character = u.character();
     if m {
       let dest = self.output.as_ref().unwrap_or(&self.file);
-      crate::atomic::write_atomic(dest, &slot.to_bytes()?)?;
+      write::check_and_write(slot, dest, self.fix)?;
       println!("Updated {character} stats");
       return Ok(());
     }
