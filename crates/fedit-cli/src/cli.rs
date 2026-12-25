@@ -12,6 +12,7 @@ pub mod restore;
 pub mod roster;
 pub mod unit;
 pub mod unpack;
+mod write;
 
 pub use crate::error;
 

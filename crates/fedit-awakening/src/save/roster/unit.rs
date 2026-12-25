@@ -30,8 +30,8 @@ pub use status::UnitStatus;
 /// Errors that can occur when mutating unit attributes or inventory.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
-  /// Level value was out of bounds [1..=40].
-  #[error("level {level} is out of bounds [1..=40]")]
+  /// Level value was out of bounds [1..=30].
+  #[error("level {level} is out of bounds [1..=30]")]
   LevelOutOfBounds {
     /// Provided level.
     level: u8,
@@ -155,7 +155,7 @@ pub enum Error {
 }
 
 /// Owned character unit domain representation.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Unit {
   /// Canonical character enumeration.
   character: Character,
@@ -163,7 +163,7 @@ pub struct Unit {
   gender: Gender,
   /// Unit class enumeration.
   class: Class,
-  /// Character experience level (1..=40).
+  /// Character experience level (1..=30).
   level: u8,
   /// Level experience progress (0..=99).
   exp: u8,
@@ -643,14 +643,14 @@ impl Unit {
   #[must_use]
   pub fn growths(&self) -> [u8; 8] {
     [
-      self.hp.growth,
-      self.strength.growth,
-      self.magic.growth,
-      self.skill.growth,
-      self.speed.growth,
-      self.luck.growth,
-      self.defense.growth,
-      self.resistance.growth,
+      self.hp.growth(),
+      self.strength.growth(),
+      self.magic.growth(),
+      self.skill.growth(),
+      self.speed.growth(),
+      self.luck.growth(),
+      self.defense.growth(),
+      self.resistance.growth(),
     ]
   }
 
@@ -691,8 +691,30 @@ impl Unit {
         max: base.saturating_add(stat::MAX_SAFE_BOOTS_BONUS),
       });
     }
-    self.boots_movement = bonus;
+    self.store_boots_movement(bonus);
     Ok(())
+  }
+
+  /// Stores a boots bonus in both places that hold it.
+  fn store_boots_movement(&mut self, bonus: u8) {
+    self.boots_movement = bonus;
+    if let Some(bs) = &mut self.battle_state {
+      bs.boots_movement = bonus;
+    }
+  }
+
+  /// Returns whether two units hold the same values, wherever they were read
+  /// from.
+  #[must_use]
+  pub(crate) fn same_values(&self, other: &Self) -> bool {
+    let values = |unit: &Self| {
+      let mut unit = unit.clone();
+      unit.raw_bytes.clear();
+      unit.offset = 0;
+      unit.repertoire.sort_by_key(|skill| skill.raw_id());
+      unit
+    };
+    values(self) == values(other)
   }
 
   /// Sets the boots movement bonus directly with safe ceiling bounds.
@@ -707,7 +729,7 @@ impl Unit {
         max: stat::MAX_SAFE_BOOTS_BONUS,
       });
     }
-    self.boots_movement = bonus;
+    self.store_boots_movement(bonus);
     Ok(())
   }
 
@@ -754,19 +776,21 @@ impl Unit {
     self.victories = victories;
   }
 
-  /// Returns character experience level (1..=40).
+  /// Returns character experience level (1..=30).
   #[must_use]
   pub const fn level(&self) -> u8 {
     self.level
   }
 
-  /// Sets experience level with bounds checking `[1..=40]`.
+  /// Sets experience level with bounds checking `[1..=30]`.
+  ///
+  /// Most classes stop at 20: see [`Class::max_level`].
   ///
   /// # Errors
   ///
-  /// Returns [`Error::LevelOutOfBounds`] if `level` is outside `[1, 40]`.
+  /// Returns [`Error::LevelOutOfBounds`] if `level` is outside `[1, 30]`.
   pub fn set_level(&mut self, level: u8) -> Result<(), Error> {
-    if level == 0 || level > 40 {
+    if level == 0 || level > class::MAX_LEVEL {
       return Err(Error::LevelOutOfBounds { level });
     }
     self.level = level;
@@ -800,7 +824,8 @@ impl Unit {
 
   /// Sets the skill at the specified slot index (0..5).
   ///
-  /// Also ensures the assigned skill is added to the learned skill repertoire.
+  /// The skill must also be learned: [`crate::Save::check`] refuses a save in
+  /// which a unit has equipped a skill it hasn't learned.
   ///
   /// # Errors
   ///
@@ -810,9 +835,6 @@ impl Unit {
       return Err(Error::SkillSlotOutOfBounds { slot });
     }
     self.skills[slot] = skill;
-    if skill != Skill::None && !self.repertoire.contains(&skill) {
-      self.repertoire.push(skill);
-    }
     Ok(())
   }
 
@@ -847,8 +869,9 @@ impl Unit {
 
   /// Changes the unit's class with biological gender eligibility enforcement.
   ///
-  /// Automatically unequips the currently active weapon if the new class
-  /// is not proficient in using it, preventing battle animation crashes.
+  /// Nothing else changes. If the new class can't use the equipped weapon or
+  /// reach the unit's level, [`crate::Save::check`] refuses the save and offers
+  /// a fix.
   ///
   /// # Errors
   ///
@@ -862,12 +885,6 @@ impl Unit {
       });
     }
     self.class = class;
-    if let Some(eq_slot) = self.equipped_slot
-      && let Some(item) = &self.inventory[eq_slot]
-      && !class.can_use(item.item_type().kind())
-    {
-      self.equipped_slot = None;
-    }
     let additions = self.character.additions();
     let modifiers = self.character.modifiers();
     for (idx, stat) in self.stats_mut().enumerate() {
@@ -882,7 +899,7 @@ impl Unit {
         u8::try_from(raw_cap.clamp(0, 99))
           .unwrap_or(stat::UNIVERSAL_STAT_CEILING)
       };
-      stat.clamp_on_reclass(new_base, new_cap);
+      stat.rebase(new_base, new_cap);
     }
     Ok(())
   }
@@ -954,6 +971,9 @@ impl Unit {
 
   /// Sets an item in a specific inventory slot (0..5).
   ///
+  /// An equipped slot stays equipped, so [`crate::Save::check`] refuses the save
+  /// if the unit can't use the new item.
+  ///
   /// # Errors
   ///
   /// Returns [`Error::SlotOutOfBounds`] if `slot >= 5`.
@@ -965,13 +985,7 @@ impl Unit {
     if slot >= 5 {
       return Err(Error::SlotOutOfBounds { slot });
     }
-    let item_type = item.item_type();
     self.inventory[slot] = Some(item);
-    if self.equipped_slot == Some(slot)
-      && (!item_type.is_equippable() || !self.class.can_use(item_type.kind()))
-    {
-      self.equipped_slot = None;
-    }
     Ok(())
   }
 
@@ -1108,7 +1122,7 @@ impl Unit {
   }
 
   /// Sets or clears the active battle state.
-  pub fn set_battle_state(&mut self, state: Option<BattleState>) {
+  pub(crate) fn set_battle_state(&mut self, state: Option<BattleState>) {
     self.battle_state = state;
   }
 
@@ -1390,7 +1404,7 @@ mod tests {
   }
 
   #[test]
-  fn test_class_change_unequips_incompatible_weapon() {
+  fn test_class_change_leaves_weapon_for_the_check() {
     let mut unit = Unit::new(Character::Chrom, Class::Lord, 0);
     assert!(
       unit
@@ -1400,9 +1414,9 @@ mod tests {
     assert!(unit.equip(0).is_ok());
     assert_eq!(unit.equipped_slot(), Some(0));
 
-    // Reclass to Archer (which cannot use Swords)
+    // An Archer can't use swords, but only the caller may unequip it.
     assert!(unit.set_class(Class::Archer).is_ok());
-    assert_eq!(unit.equipped_slot(), None);
+    assert_eq!(unit.equipped_slot(), Some(0));
   }
 
   #[test]
@@ -1463,7 +1477,7 @@ mod tests {
     assert!(!donnel.is_story_anchor());
     assert!(donnel.set_status(UnitStatus::Dead).is_ok());
     assert_eq!(donnel.status(), UnitStatus::Dead);
-    assert_eq!(donnel.hp.growth, 0);
+    assert_eq!(donnel.hp.growth(), 0);
 
     donnel.revive();
     assert_eq!(donnel.status(), UnitStatus::Active);
@@ -1484,6 +1498,10 @@ mod tests {
     assert!(robin.set_skill(4, Skill::LimitBreaker).is_ok());
     assert_eq!(robin.skills()[0], Skill::Veteran);
     assert_eq!(robin.skills()[4], Skill::LimitBreaker);
+    assert!(!robin.has_learned(Skill::Veteran));
+    for skill in robin.skills() {
+      robin.learn_skill(skill);
+    }
     assert!(robin.has_learned(Skill::Veteran));
     assert!(robin.has_learned(Skill::LimitBreaker));
     assert_eq!(robin.repertoire().len(), 5);

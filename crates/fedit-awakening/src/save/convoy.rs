@@ -41,7 +41,7 @@ pub enum Error {
 }
 
 /// Encapsulated convoy storage inventory.
-#[derive(Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Convoy {
   /// Active convoy items.
   items: Vec<Item>,

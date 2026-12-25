@@ -99,19 +99,19 @@ pub enum Error {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ForgedWeapon {
   /// Unique position identifier matching inventory equipment references (0..150).
-  pub position: usize,
+  position: usize,
   /// Custom UTF-16LE weapon name.
-  pub name: String,
+  name: String,
   /// Base weapon item type ID.
-  pub weapon_id: u16,
+  weapon_id: u16,
   /// Might modification delta (-5 to +5, safe up to +10).
-  pub might: i8,
+  might: i8,
   /// Hit modification delta (-15 to +15, safe up to +50).
-  pub hit: i8,
+  hit: i8,
   /// Critical modification delta (-15 to +15, safe up to +50).
-  pub crit: i8,
+  crit: i8,
   /// True if assigned to enemy unit combatants.
-  pub is_enemy: bool,
+  is_enemy: bool,
 }
 
 impl ForgedWeapon {
@@ -134,6 +134,48 @@ impl ForgedWeapon {
       crit,
       is_enemy: false,
     }
+  }
+
+  /// Returns the position that forged item ids refer to.
+  #[must_use]
+  pub const fn position(&self) -> usize {
+    self.position
+  }
+
+  /// Returns the custom name.
+  #[must_use]
+  pub fn name(&self) -> &str {
+    &self.name
+  }
+
+  /// Returns the item id of the weapon that was forged.
+  #[must_use]
+  pub const fn weapon_id(&self) -> u16 {
+    self.weapon_id
+  }
+
+  /// Returns the might added to the base weapon.
+  #[must_use]
+  pub const fn might(&self) -> i8 {
+    self.might
+  }
+
+  /// Returns the hit rate added to the base weapon.
+  #[must_use]
+  pub const fn hit(&self) -> i8 {
+    self.hit
+  }
+
+  /// Returns the critical rate added to the base weapon.
+  #[must_use]
+  pub const fn crit(&self) -> i8 {
+    self.crit
+  }
+
+  /// Returns whether an enemy owns the weapon.
+  #[must_use]
+  pub const fn is_enemy(&self) -> bool {
+    self.is_enemy
   }
 
   /// Computes total weapon might (base + delta), clamped to `[0, 99]`.
@@ -234,7 +276,7 @@ impl ForgeTable {
 
   /// Serializes the forge table into raw IFER block bytes.
   #[must_use]
-  pub fn to_bytes(&self) -> Vec<u8> {
+  pub(crate) fn to_bytes(&self) -> Vec<u8> {
     let entry_size = if self.is_west { SIZE_WEST } else { SIZE_JP };
     let name_chars = if self.is_west {
       MAX_NAME_LEN_WEST
@@ -296,11 +338,6 @@ impl ForgeTable {
   pub fn iter(&self) -> slice::Iter<'_, ForgedWeapon> {
     self.weapons.iter()
   }
-
-  /// Returns a mutable iterator over all forged weapons.
-  pub fn iter_mut(&mut self) -> slice::IterMut<'_, ForgedWeapon> {
-    self.weapons.iter_mut()
-  }
 }
 
 impl ops::Index<usize> for ForgeTable {
@@ -317,15 +354,6 @@ impl<'a> IntoIterator for &'a ForgeTable {
 
   fn into_iter(self) -> Self::IntoIter {
     self.iter()
-  }
-}
-
-impl<'a> IntoIterator for &'a mut ForgeTable {
-  type Item = &'a mut ForgedWeapon;
-  type IntoIter = slice::IterMut<'a, ForgedWeapon>;
-
-  fn into_iter(self) -> Self::IntoIter {
-    self.iter_mut()
   }
 }
 

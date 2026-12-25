@@ -14,6 +14,7 @@ pub(crate) mod groups;
 pub(crate) mod unit;
 
 pub use groups::Error as GroupError;
+pub use groups::Group;
 pub use groups::UnitGroups;
 pub use unit::Availability;
 pub use unit::BattleState;
@@ -72,7 +73,7 @@ pub enum Error {
 }
 
 /// Encapsulated army roster of story and recruited units.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Roster {
   /// Partitioned unit groups.
   groups: UnitGroups,
@@ -105,7 +106,7 @@ impl Roster {
 
   /// Serializes all unit groups back into a contiguous binary TINU block.
   #[must_use]
-  pub fn to_bytes(&self) -> Vec<u8> {
+  pub(crate) fn to_bytes(&self) -> Vec<u8> {
     self.groups.to_bytes()
   }
 

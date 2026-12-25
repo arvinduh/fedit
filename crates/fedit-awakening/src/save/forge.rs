@@ -86,7 +86,7 @@ impl Save {
       .forges
       .get(position)
       .ok_or(convoy::forge::Error::ForgeNotFound { position })?;
-    let base_item = convoy::ItemType::from_id(forge.weapon_id);
+    let base_item = convoy::ItemType::from_id(forge.weapon_id());
     let durability = uses
       .unwrap_or_else(|| u16::from(base_item.max_durability().unwrap_or(1)));
     let forged_id = self
@@ -216,7 +216,7 @@ impl Save {
     let unreferenced: Vec<usize> = self
       .forges
       .iter()
-      .map(|w| w.position)
+      .map(convoy::ForgedWeapon::position)
       .filter(|&pos| !self.is_forge_in_use(pos))
       .collect();
 

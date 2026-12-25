@@ -10,6 +10,10 @@ use awakening;
 use clap;
 
 use crate::cli::error;
+use crate::cli::write;
+
+/// Longest play time the option accepts, in whole hours.
+const MAX_HOURS: u32 = 999;
 
 /// CLI difficulty setting argument.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -58,6 +62,9 @@ pub struct EditArgs {
   /// Create a backup before mutating.
   #[arg(long)]
   pub backup: bool,
+  /// Apply the suggested fix for every problem the edit causes.
+  #[arg(long)]
+  pub fix: bool,
 }
 
 impl EditArgs {
@@ -98,26 +105,47 @@ impl EditArgs {
     if let Some(diff) = self.difficulty {
       slot.set_difficulty(diff.into())?;
     }
-    if let Some(t) = self.play_time.as_deref().and_then(parse_play_time) {
-      slot.set_play_time(t);
+    if let Some(ref input) = self.play_time {
+      let time = parse_play_time(input).ok_or_else(|| {
+        error::Error::InvalidPlayTime {
+          input: input.clone(),
+        }
+      })?;
+      slot.set_play_time(time);
     }
 
-    let packed = slot.to_bytes()?;
-    let out_path = self.output.as_ref().unwrap_or(&self.file);
-    crate::atomic::write_atomic(out_path, &packed)?;
-    Ok(())
+    let target = self.output.as_ref().unwrap_or(&self.file);
+    write::check_and_write(slot, target, self.fix)
   }
 }
 
-/// Parses duration string formatted as "hh:mm:ss" or integer seconds.
+/// Parses a duration of up to 999 hours, as "hh:mm:ss" or whole seconds.
 fn parse_play_time(s: &str) -> Option<awakening::PlayTime> {
-  let parts: Vec<&str> = s.split(':').collect();
-  if parts.len() == 3 {
-    let h: u64 = parts[0].parse().ok()?;
-    let m: u64 = parts[1].parse().ok()?;
-    let s: u64 = parts[2].parse().ok()?;
-    Some(awakening::PlayTime::from_secs(h * 3600 + m * 60 + s))
-  } else {
-    s.parse::<u64>().ok().map(awakening::PlayTime::from_secs)
+  let parts = s
+    .split(':')
+    .map(|part| part.parse().ok())
+    .collect::<Option<Vec<u32>>>()?;
+  let secs = match parts[..] {
+    [secs] => secs,
+    [h, m, s] if h <= MAX_HOURS && m < 60 && s < 60 => h * 3600 + m * 60 + s,
+    _ => return None,
+  };
+  (secs < (MAX_HOURS + 1) * 3600)
+    .then(|| awakening::PlayTime::from_secs(u64::from(secs)))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn test_play_time_parsing() {
+    let secs = |s| parse_play_time(s).map(awakening::PlayTime::as_secs);
+    assert_eq!(secs("90"), Some(90));
+    assert_eq!(secs("150:01:02"), Some(540_062));
+    assert_eq!(secs("999:59:59"), Some(3_599_999));
+    for bad in ["", "abc", "1:2", "1:60:00", "1000:00:00", "3600000", "-1"] {
+      assert_eq!(secs(bad), None, "{bad} is refused");
+    }
   }
 }

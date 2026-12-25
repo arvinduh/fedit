@@ -1,28 +1,30 @@
 //! End-to-end integration tests for `fedit unit`.
 
 use std::fs;
-use std::process;
+
+mod common;
+
+use common::fedit;
 
 const FIXTURE: &str =
   "../fedit-awakening/tests/fixtures/20200831-225628/Chapter0";
 
 #[test]
 fn test_unit_cli_inspect_and_mutate() {
-  let bin = env!("CARGO_BIN_EXE_fedit");
-  let out = process::Command::new(bin)
+  let tmp = std::env::temp_dir().join("fedit_unit_test");
+  let out = fedit(&tmp)
     .args(["unit", FIXTURE, "--name", "frederick"])
     .output()
     .expect("fedit unit inspect");
   assert!(out.status.success(), "inspect status ok");
   assert!(String::from_utf8_lossy(&out.stdout).contains("Frederick"));
 
-  let tmp = std::env::temp_dir().join("fedit_unit_test");
   let _ = fs::remove_dir_all(&tmp);
   fs::create_dir_all(&tmp).expect("create tempdir");
   let file = tmp.join("Chapter0");
   fs::copy(FIXTURE, &file).expect("copy fixture");
 
-  let m_out = process::Command::new(bin)
+  let m_out = fedit(&tmp)
     .args([
       "unit",
       file.to_str().unwrap(),
@@ -39,17 +41,63 @@ fn test_unit_cli_inspect_and_mutate() {
   assert!(m_out.status.success(), "mutate status ok");
   assert!(file.with_extension("bak").exists(), "backup exists");
 
-  let verify_out = process::Command::new(bin)
+  let verify_out = fedit(&tmp)
     .args(["unit", file.to_str().unwrap(), "--name", "frederick"])
     .output()
     .expect("fedit unit inspect after");
   assert!(String::from_utf8_lossy(&verify_out.stdout).contains("80"));
 
-  let dir_res = process::Command::new(bin)
+  let dir_res = fedit(&tmp)
     .args(["unit", tmp.to_str().unwrap(), "--name", "frederick"])
     .status()
     .expect("unit dir");
   assert!(!dir_res.success(), "directory rejected");
 
+  let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_invalid_edit_needs_fix() {
+  let tmp = std::env::temp_dir().join("fedit_unit_fix_test");
+  let _ = fs::remove_dir_all(&tmp);
+  fs::create_dir_all(&tmp).expect("create tempdir");
+  let file = tmp.join("Chapter0");
+  fs::copy(FIXTURE, &file).expect("copy fixture");
+  let original = fs::read(&file).expect("read save");
+  let edit = ["--name", "chrom", "--hp", "40"];
+
+  // Chrom has 60 HP left, which is more than the new maximum.
+  let refused = fedit(&tmp)
+    .arg("unit")
+    .arg(&file)
+    .args(edit)
+    .output()
+    .expect("run unit");
+  assert!(!refused.status.success(), "edit is refused");
+  let err = String::from_utf8_lossy(&refused.stderr);
+  assert!(err.contains("current HP 60 is outside 1 to 40"), "{err}");
+  assert!(err.contains("Add --fix"), "{err}");
+  assert_eq!(fs::read(&file).expect("read save"), original);
+
+  let fixed = fedit(&tmp)
+    .arg("unit")
+    .arg(&file)
+    .args(edit)
+    .arg("--fix")
+    .output()
+    .expect("run unit");
+  assert!(fixed.status.success(), "edit is written with the fix");
+  let out = String::from_utf8_lossy(&fixed.stdout);
+  assert!(out.contains("set it to 40"), "{out}");
+  assert_ne!(fs::read(&file).expect("read save"), original);
+
+  // Every write backs up the original, even without --backup.
+  let restored = fedit(&tmp)
+    .arg("restore")
+    .arg(&file)
+    .status()
+    .expect("run restore");
+  assert!(restored.success(), "restore finds the backup");
+  assert_eq!(fs::read(&file).expect("read save"), original);
   let _ = fs::remove_dir_all(&tmp);
 }

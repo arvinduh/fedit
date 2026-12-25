@@ -8,6 +8,9 @@ use std::fmt;
 use crate::save::convoy::item;
 use crate::save::roster::unit::character;
 
+/// Highest level that any class reaches.
+pub(crate) const MAX_LEVEL: u8 = 30;
+
 /// Gender restriction rule for character classes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClassGenderRestriction {
@@ -607,6 +610,42 @@ impl Class {
     }
   }
 
+  /// Returns the highest level a unit reaches in this class.
+  ///
+  /// Returns `None` for enemy-only and unknown classes, whose limit is not
+  /// known.
+  #[must_use]
+  pub const fn max_level(self) -> Option<u8> {
+    match self {
+      Self::Villager
+      | Self::Dancer
+      | Self::Taguel
+      | Self::Manakete
+      | Self::Lodestar
+      | Self::DreadFighter
+      | Self::Bride
+      | Self::Conqueror => Some(MAX_LEVEL),
+      Self::Unknown(_) => None,
+      _ if self.is_enemy_only() => None,
+      _ => Some(20),
+    }
+  }
+
+  /// Returns whether no playable character ever has this class.
+  #[must_use]
+  pub const fn is_enemy_only(self) -> bool {
+    matches!(
+      self,
+      Self::Soldier
+        | Self::Merchant
+        | Self::Reverant
+        | Self::Entombed
+        | Self::Grima
+        | Self::Mirage
+        | Self::Dummy
+    )
+  }
+
   /// Returns true if this class is proficient in using the specified item kind.
   #[must_use]
   pub const fn can_use(self, kind: item::ItemKind) -> bool {
@@ -628,7 +667,9 @@ impl Class {
         | Self::Trickster
         | Self::DarkKnight
         | Self::Dancer
+        | Self::BowKnight
         | Self::Lodestar
+        | Self::Conqueror
         | Self::DreadFighter => true,
         _ => false,
       },
@@ -643,13 +684,14 @@ impl Class {
         | Self::FalconKnight
         | Self::DarkFlier
         | Self::WyvernLord
+        | Self::Villager
         | Self::Soldier
+        | Self::Conqueror
         | Self::Bride => true,
         _ => false,
       },
       item::ItemKind::Axe => match self {
         Self::GreatKnight
-        | Self::Knight
         | Self::General
         | Self::Barbarian
         | Self::Berserker
@@ -661,6 +703,7 @@ impl Class {
         | Self::GriffonRider
         | Self::WarMonk
         | Self::WarCleric
+        | Self::Conqueror
         | Self::DreadFighter => true,
         _ => false,
       },
@@ -721,6 +764,36 @@ impl fmt::Display for Class {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn test_level_limits() {
+    assert_eq!(Class::Lord.max_level(), Some(20));
+    assert_eq!(Class::Grandmaster.max_level(), Some(20));
+    assert_eq!(Class::Dancer.max_level(), Some(30));
+    assert_eq!(Class::Villager.max_level(), Some(30));
+    assert_eq!(Class::Grima.max_level(), None);
+    assert_eq!(Class::Unknown(99).max_level(), None);
+  }
+
+  #[test]
+  fn test_playable_classes_have_a_weapon() {
+    use item::ItemKind::{Axe, Bow, Lance, Staff, Stone, Sword, Tome};
+    let weapons = |class: Class| {
+      [Sword, Lance, Axe, Bow, Tome, Staff, Stone]
+        .into_iter()
+        .filter(|&kind| class.can_use(kind))
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(weapons(Class::Knight), [Lance]);
+    assert_eq!(weapons(Class::BowKnight), [Sword, Bow]);
+    assert_eq!(weapons(Class::Villager), [Lance]);
+    assert_eq!(weapons(Class::Conqueror), [Sword, Lance, Axe]);
+    for class in (0..90).map(Class::from_raw) {
+      if class.max_level().is_some() {
+        assert!(!weapons(class).is_empty(), "{class} can use nothing");
+      }
+    }
+  }
 
   #[test]
   fn test_class_roundtrip_and_properties() {

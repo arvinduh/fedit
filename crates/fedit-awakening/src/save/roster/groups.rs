@@ -8,7 +8,7 @@ use crate::save::header::config;
 use crate::save::roster::unit;
 
 /// Encapsulated unit collections across all six TINU group partitions.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct UnitGroups {
   /// Group 0: Deployed player combatants on battle maps.
   pub(crate) blue: Vec<unit::Unit>,
@@ -28,7 +28,80 @@ pub struct UnitGroups {
   pub(crate) footer: Vec<u8>,
 }
 
+/// Identifies one of the six unit groups in a save.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Group {
+  /// Player units on the battle map.
+  Deployed,
+  /// Enemies on the battle map.
+  Enemy,
+  /// Allies on the battle map.
+  Ally,
+  /// Player units that aren't on the battle map.
+  Camp,
+  /// Player units that died.
+  Dead,
+  /// Units whose role isn't known.
+  Other,
+}
+
+impl Group {
+  /// All groups, in file order.
+  pub const ALL: [Self; 6] = [
+    Self::Deployed,
+    Self::Enemy,
+    Self::Ally,
+    Self::Camp,
+    Self::Dead,
+    Self::Other,
+  ];
+
+  /// Returns whether the group holds the player's living units.
+  #[must_use]
+  pub const fn is_army(self) -> bool {
+    matches!(self, Self::Deployed | Self::Camp)
+  }
+}
+
+impl std::fmt::Display for Group {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(match self {
+      Self::Deployed => "deployed",
+      Self::Enemy => "enemy",
+      Self::Ally => "ally",
+      Self::Camp => "camp",
+      Self::Dead => "dead",
+      Self::Other => "other",
+    })
+  }
+}
+
 impl UnitGroups {
+  /// Returns the units of one group.
+  #[must_use]
+  pub fn group(&self, group: Group) -> &[unit::Unit] {
+    match group {
+      Group::Deployed => &self.blue,
+      Group::Enemy => &self.red,
+      Group::Ally => &self.green,
+      Group::Camp => &self.main,
+      Group::Dead => &self.dead,
+      Group::Other => &self.other,
+    }
+  }
+
+  /// Returns the units of one group for editing.
+  pub(crate) fn group_mut(&mut self, group: Group) -> &mut [unit::Unit] {
+    match group {
+      Group::Deployed => &mut self.blue,
+      Group::Enemy => &mut self.red,
+      Group::Ally => &mut self.green,
+      Group::Camp => &mut self.main,
+      Group::Dead => &mut self.dead,
+      Group::Other => &mut self.other,
+    }
+  }
+
   /// Parses all unit groups from a TINU block byte slice.
   ///
   /// # Errors
@@ -162,7 +235,7 @@ impl UnitGroups {
 
   /// Serializes all unit groups back into a contiguous binary TINU block.
   #[must_use]
-  pub fn to_bytes(&self) -> Vec<u8> {
+  pub(crate) fn to_bytes(&self) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&self.header);
     let all_groups = [
