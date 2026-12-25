@@ -25,6 +25,15 @@ pub enum Error {
   /// Huffman tree table navigation exceeded bounds.
   #[error("corrupt huffman tree structure")]
   CorruptHuffmanTree,
+  /// A payload's Huffman tree could not be laid out in the format's table.
+  #[error("huffman tree is too wide for its table")]
+  TreeTooWide,
+  /// Payload was longer than the format can record.
+  #[error("payload of {len} bytes is too long to compress")]
+  PayloadTooLong {
+    /// Payload length.
+    len: usize,
+  },
   /// Uncompressed payload length did not match header.
   #[error("decompressed length mismatch: expected {expected}, got {actual}")]
   LengthMismatch {
