@@ -7,6 +7,7 @@
 use crate::save::Error;
 use crate::save::Forging;
 use crate::save::Save;
+use crate::save::check::UnitId;
 use crate::save::convoy;
 use crate::save::roster;
 
@@ -53,11 +54,11 @@ impl Save {
   ///
   /// # Errors
   ///
-  /// Returns an error if the forge position does not exist, unit does not exist,
-  /// or inventory slot is invalid.
+  /// Returns an error if the forge position does not exist, the unit does not
+  /// exist or can't be edited, or the inventory slot is invalid.
   pub(crate) fn give_forged_weapon_to_unit(
     &mut self,
-    unit_index: usize,
+    unit: UnitId,
     inv_slot: usize,
     position: usize,
     uses: Option<u16>,
@@ -78,11 +79,7 @@ impl Save {
       durability,
     )
     .map_err(convoy::Error::from)?;
-    let unit = self
-      .roster
-      .get_mut(unit_index)
-      .ok_or(roster::Error::UnitIndexOutOfBounds { index: unit_index })?;
-    unit.set_item(inv_slot, item)?;
+    self.unit_mut(unit)?.set_item(inv_slot, item)?;
     Ok(())
   }
 
@@ -90,19 +87,16 @@ impl Save {
   ///
   /// # Errors
   ///
-  /// Returns an error if the unit index or inventory slot is invalid, item is empty,
-  /// or item is not forgeable.
+  /// Returns an error if the unit does not exist or can't be edited, the
+  /// inventory slot is invalid or empty, or the item is not forgeable.
   pub(crate) fn forge_unit_weapon(
     &mut self,
-    unit_idx: usize,
+    unit: UnitId,
     inv_slot: usize,
     forging: &Forging,
   ) -> Result<usize, Error> {
-    let unit = self
-      .roster
-      .get(unit_idx)
-      .ok_or(roster::Error::UnitIndexOutOfBounds { index: unit_idx })?;
-    let item = unit
+    let item = self
+      .unit_mut(unit)?
       .item(inv_slot)
       .copied()
       .ok_or(roster::unit::Error::EmptySlot { slot: inv_slot })?;
@@ -110,7 +104,7 @@ impl Save {
     let durability = item.durability();
     let forge_pos = self.forges.create_weapon(base, forging)?;
     self.give_forged_weapon_to_unit(
-      unit_idx,
+      unit,
       inv_slot,
       forge_pos,
       Some(durability),
@@ -203,34 +197,10 @@ impl Save {
       return true;
     }
 
-    // 2. Check campaign roster units
-    for unit in &self.roster {
-      for item in unit.inventory().iter().flatten() {
-        if item.item_type().id() == forged_id {
-          return true;
-        }
-      }
-    }
-
-    // 3. Check active battle groups (if bookmark)
-    if self.is_bookmark() {
-      let check_group = |units: &[roster::Unit]| {
-        units.iter().any(|u| {
-          u.inventory()
-            .iter()
-            .flatten()
-            .any(|it| it.item_type().id() == forged_id)
-        })
-      };
-      if check_group(self.roster.groups().blue())
-        || check_group(self.roster.groups().red())
-        || check_group(self.roster.groups().green())
-        || check_group(self.roster.groups().other())
-      {
-        return true;
-      }
-    }
-
-    false
+    // 2. Check the units of every group
+    self.all_units().any(|unit| {
+      let mut items = unit.inventory().iter().flatten();
+      items.any(|item| item.item_type().id() == forged_id)
+    })
   }
 }

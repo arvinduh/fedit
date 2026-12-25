@@ -6,6 +6,7 @@ use std::path;
 
 use awakening;
 use awakening::roster::StatKind;
+use awakening::roster::Unit;
 use clap;
 
 use crate::cli::error;
@@ -77,9 +78,7 @@ impl UnitArgs {
       println!("Backup created at {}", bak.display());
     }
     let slot = awakening::Save::from_bytes(&fs::read(&self.file)?)?;
-    let index = self.find_unit(&slot)?;
-    let u = &slot.roster()[index];
-    let id = awakening::check::UnitId::camp(index);
+    let (id, u) = self.find_unit(&slot)?;
     let edits: Vec<awakening::Edit> = [
       (StatKind::Hp, self.hp),
       (StatKind::Strength, self.strength),
@@ -97,13 +96,13 @@ impl UnitArgs {
     })
     .collect();
     if !edits.is_empty() {
-      let character = u.character();
+      let name = u.display_name();
       let dest = self.output.as_ref().unwrap_or(&self.file);
       write::edit_and_write(slot, &edits, dest, self.fix)?;
-      println!("Updated {character} stats");
+      println!("Updated {name} stats");
       return Ok(());
     }
-    println!("Unit: {}  Class: {}", u.character(), u.class());
+    println!("Unit: {}  Class: {}", u.display_name(), u.class());
     println!(
       "HP:  {:2}  Str: {:2}  Mag: {:2}  Skl: {:2}",
       u.hp.total(),
@@ -121,16 +120,18 @@ impl UnitArgs {
     Ok(())
   }
 
-  /// Finds the unit that the arguments name, as an index in the camp.
-  fn find_unit(&self, slot: &awakening::Save) -> Result<usize, error::Error> {
-    let roster = slot.roster();
-    let (index, missing) = if let Some(index) = self.index {
-      let found = (index < roster.len()).then_some(index);
-      (found, format!("unit index {index} out of range"))
+  /// Finds the unit that the arguments name, by its place in the list that
+  /// `roster` prints or by its name.
+  fn find_unit<'a>(
+    &self,
+    slot: &'a awakening::Save,
+  ) -> Result<(awakening::check::UnitId, &'a Unit), error::Error> {
+    let mut units = slot.player_units();
+    let (unit, missing) = if let Some(index) = self.index {
+      (units.nth(index), format!("unit index {index} out of range"))
     } else if let Some(ref name) = self.name {
-      let found = roster
-        .iter()
-        .position(|u| u.name().eq_ignore_ascii_case(name));
+      let found =
+        units.find(|(_, u)| u.display_name().eq_ignore_ascii_case(name));
       (found, format!("character '{name}' not found in roster"))
     } else {
       return Err(
@@ -142,6 +143,6 @@ impl UnitArgs {
       );
     };
     let error = || io::Error::new(io::ErrorKind::NotFound, missing);
-    Ok(index.ok_or_else(error)?)
+    Ok(unit.ok_or_else(error)?)
   }
 }

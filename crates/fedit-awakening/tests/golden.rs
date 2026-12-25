@@ -88,7 +88,7 @@ struct GoldenUnit {
   class_id: u8,
   level: u8,
   exp: u8,
-  growths: [u8; 8],
+  growths: [i8; 8],
   items: [GoldenItemSlot; 5],
   equipped_skills: [u16; 5],
   weapon_exp: [u8; 6],
@@ -139,7 +139,7 @@ fn assert_save_matches_golden(save: &awakening::Save, expected: &GoldenSave) {
     "chapter mismatch"
   );
   assert_eq!(
-    save.user().play_time(),
+    save.user().play_time().frames(),
     expected.user.playtime_frames,
     "playtime frames mismatch"
   );
@@ -491,7 +491,8 @@ fn test_chapter0_roster_snapshot() {
 
   let expected_roster: &[(Character, Class, u8, u8, u8)] = &[
     (Character::Chrom, Class::GreatLord, 60, 38, 34),
-    (Character::RobinF, Class::Grandmaster, 68, 37, 38),
+    // Robin's asset is Defense, which adds 2.
+    (Character::RobinF, Class::Grandmaster, 68, 37, 40),
     (Character::Lucina, Class::Grandmaster, 71, 35, 36),
     (Character::Frederick, Class::GreatKnight, 32, 17, 18),
     (Character::SayRi, Class::Swordmaster, 43, 19, 14),

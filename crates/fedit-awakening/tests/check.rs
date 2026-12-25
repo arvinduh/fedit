@@ -233,6 +233,24 @@ fn test_out_of_range_values_are_refused() {
 }
 
 #[test]
+fn test_max_hp_stops_at_the_class_cap() {
+  let save = load(CHAPTER0);
+  let cap = unit(&save, Character::Stahl).hp.cap();
+  let grown = stahl(UnitEdit::Stat(StatKind::Hp, 99));
+  let full = |hp| [grown.clone(), stahl(UnitEdit::CurrentHp(hp))];
+  assert_warned(CHAPTER0, Rule::StatCap, &full(cap));
+  assert_refused(CHAPTER0, Rule::CurrentHp, 1, &full(cap + 1));
+}
+
+#[test]
+fn test_tonics_add_hp_in_battle() {
+  let max = load(MAP1).roster()[0].max_hp();
+  let heal = |hp| [Edit::Unit(UnitId::camp(0), UnitEdit::CurrentHp(hp))];
+  assert!(problems_of(MAP1, &heal(max + 5)).is_ok());
+  assert_refused(MAP1, Rule::CurrentHp, 1, &heal(max + 6));
+}
+
+#[test]
 fn test_unknown_ids_are_never_added() {
   let rule = Rule::KnownId;
   let class = stahl(UnitEdit::Class(Class::from_id(99)));
@@ -302,12 +320,17 @@ fn test_only_the_result_of_several_edits_counts() {
 
 #[test]
 fn test_only_new_problems_are_reported() {
-  let robin = |p: &Problem| p.rule == Rule::StatCap && p.existing;
-  let mut save = load(CHAPTER1);
-  assert!(save.problems().iter().any(robin), "Robin is above a cap");
+  let mut save = load(CHAPTER0);
+  let strong = stahl(UnitEdit::Stat(StatKind::Strength, 99));
+  let applied = save.apply(&strong).expect("set strength");
+  assert_eq!(applied.warnings.len(), 1);
+  let mut save = load(&save.to_bytes().expect("pack save"));
+
+  let above_cap = |p: &Problem| p.rule == Rule::StatCap && p.existing;
+  assert!(save.problems().iter().any(above_cap));
   let applied = save.apply(&Edit::Gold(5)).expect("set gold");
   assert_eq!(applied, awakening::Applied::default());
-  assert!(save.problems().iter().any(robin));
+  assert!(save.problems().iter().any(above_cap));
   assert!(
     save.to_bytes().is_ok(),
     "existing problems don't stop a write"

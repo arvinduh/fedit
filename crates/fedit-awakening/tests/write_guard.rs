@@ -1,5 +1,7 @@
 //! Tests that saves survive a no-edit write and that harmful edits are refused.
 
+use std::slice;
+
 use fedit_awakening as awakening;
 use fedit_compress as compress;
 
@@ -10,6 +12,7 @@ use awakening::Forging;
 use awakening::Save;
 use awakening::UnitEdit;
 use awakening::avatar::Rgb;
+use awakening::avatar::StatFocus;
 use awakening::check::Rule;
 use awakening::check::UnitId;
 use awakening::convoy::ItemType;
@@ -17,6 +20,7 @@ use awakening::roster::Character;
 use awakening::roster::Class;
 use awakening::roster::Gender;
 use awakening::roster::Group;
+use awakening::roster::StatKind;
 use awakening::roster::UnitStatus;
 use awakening::save::Error;
 
@@ -239,6 +243,24 @@ fn changed_bytes(raw: &[u8], edit: &Edit) -> Vec<usize> {
 }
 
 #[test]
+fn test_play_time_is_stored_in_frames() {
+  let time = awakening::PlayTime::from_secs(45_296);
+  let edit = Edit::PlayTime(time);
+  let mut save = load(CHAPTER0);
+  save.apply(&edit).expect("set play time");
+  let bytes = unpacked(&write(&save));
+  let campaign = block(&bytes, *b"RESU") + 5;
+  let frames = (45_296 * 60_u32).to_le_bytes();
+  assert_eq!(bytes[1..5], frames);
+  assert_eq!(bytes[campaign..campaign + 4], frames);
+  for changed in changed_bytes(CHAPTER0, &edit) {
+    let is_time = |start| (start..start + 4).contains(&changed);
+    assert!(is_time(1) || is_time(campaign), "byte {changed:#x}");
+  }
+  assert_eq!(save.play_time().to_string(), "12:34:56");
+}
+
+#[test]
 fn test_difficulty_changes_only_its_two_bytes() {
   for (raw, difficulty) in [
     (CHAPTER0, awakening::Difficulty::Normal),
@@ -295,13 +317,7 @@ fn test_avatar_changes_only_its_record_and_header_name() {
     custom.hair_color = Rgb::new(1, 2, 3);
     let edit = Edit::Avatar(custom.clone());
     let bytes = unpacked(raw);
-    let name: Vec<u8> =
-      "Robin".encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let record = 0xC0
-      + bytes[0xC0..]
-        .windows(name.len())
-        .position(|w| w == name)
-        .expect("avatar record");
+    let record = avatar_record(&bytes);
     for i in changed_bytes(raw, &edit) {
       let in_header = (0x10..0x2A).contains(&i);
       let in_name = (record..record + 26).contains(&i);
@@ -316,6 +332,52 @@ fn test_avatar_changes_only_its_record_and_header_name() {
     assert_eq!(reloaded.preview().avatar_name(), "Morgan");
     assert_eq!(reloaded.avatar_customization().expect("read"), custom);
   }
+}
+
+/// Returns the offset of Robin's avatar record in an unpacked save.
+fn avatar_record(bytes: &[u8]) -> usize {
+  let name: Vec<u8> =
+    "Robin".encode_utf16().flat_map(u16::to_le_bytes).collect();
+  // The header has a copy of the name.
+  let units = bytes[0xC0..].windows(name.len()).position(|w| w == name);
+  0xC0 + units.expect("avatar record")
+}
+
+#[test]
+fn test_asset_and_flaw_change_two_bytes_and_the_stats() {
+  let original = load(CHAPTER0);
+  let robin = index_of(&original, Character::RobinF);
+  let mut custom = original.avatar_customization().expect("read avatar");
+  let record = avatar_record(&unpacked(CHAPTER0));
+  let stored = &unpacked(CHAPTER0)[record + 26..record + 28];
+  assert!(stored.iter().all(|raw| (1..=8).contains(raw)));
+  let neutral = |kind: StatKind| {
+    let stat = original.roster()[robin].stat(kind);
+    let index = StatKind::ALL.iter().position(|k| *k == kind);
+    let index = index.expect("one of eight stats");
+    let base = stat.base().cast_signed();
+    let asset = custom.asset.asset_additions()[index];
+    base - asset - custom.flaw.flaw_additions()[index]
+  };
+  let (hp, luck) = (neutral(StatKind::Hp), neutral(StatKind::Luck));
+
+  custom.asset = StatFocus::Luck;
+  custom.flaw = StatFocus::Hp;
+  let edit = Edit::Avatar(custom.clone());
+  let mut save = load(CHAPTER0);
+  save
+    .apply_all_with_fixes(slice::from_ref(&edit))
+    .expect("set asset and flaw");
+  let bytes = unpacked(&write(&save));
+  assert_eq!(bytes[record + 26..record + 28], [6, 1]);
+  let unit = &save.roster()[robin];
+  assert_eq!(unit.hp.base().cast_signed(), hp - 3);
+  assert_eq!(unit.luck.base().cast_signed(), luck + 4);
+  assert_eq!(unit.current_hp(), unit.max_hp());
+  assert_eq!(unit.growths(), original.roster()[robin].growths());
+
+  custom.asset = StatFocus::Unknown(0);
+  assert!(save.apply(&Edit::Avatar(custom)).is_err());
 }
 
 #[test]

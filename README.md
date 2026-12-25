@@ -31,7 +31,8 @@ cargo run -p fedit-cli -- roster Chapter0 --json
 
 ### Inspect & Mutate Character Stats
 
-Target characters by case-insensitive name or roster index:
+Target characters by case-insensitive name or by their index in the roster.
+Units that the save still lists as deployed come after those in the camp:
 
 ```bash
 # View unit stats

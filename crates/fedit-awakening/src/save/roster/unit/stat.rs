@@ -73,7 +73,9 @@ pub struct Stat {
   /// Vanilla stat cap from character modifiers and class max.
   cap: u8,
   /// Accumulated level-up effort value stored in the save file.
-  growth: u8,
+  ///
+  /// Einherjar can have a negative one, if they are worse than their class.
+  growth: i8,
 }
 
 impl Stat {
@@ -83,7 +85,7 @@ impl Stat {
     kind: StatKind,
     base: u8,
     cap: u8,
-    growth: u8,
+    growth: i8,
   ) -> Self {
     Self {
       kind,
@@ -112,23 +114,22 @@ impl Stat {
   }
 
   /// Returns the points gained from leveling, as stored in the save.
+  ///
+  /// Some units have fewer than none, such as Einherjar that are worse than
+  /// their class.
   #[must_use]
-  pub const fn growth(&self) -> u8 {
+  pub const fn growth(&self) -> i8 {
     self.growth
   }
 
-  /// Calculates the total active stat: `min(base + growth, 99)`.
+  /// Calculates the total active stat: `base + growth`, from 0 to 99.
   #[must_use]
-  #[expect(
-    clippy::cast_possible_truncation,
-    reason = "bounded by ceiling check"
-  )]
   pub const fn total(&self) -> u8 {
-    let t = self.base as u16 + self.growth as u16;
-    if t > UNIVERSAL_STAT_CEILING as u16 {
+    let total = self.base.saturating_add_signed(self.growth);
+    if total > UNIVERSAL_STAT_CEILING {
       UNIVERSAL_STAT_CEILING
     } else {
-      t as u8
+      total
     }
   }
 
@@ -152,8 +153,7 @@ impl Stat {
         max: UNIVERSAL_STAT_CEILING,
       });
     }
-    self.growth = target - self.base;
-    Ok(())
+    self.set_growth(target - self.base)
   }
 
   /// Sets the growth EV points directly with ceiling bounds checking.
@@ -172,7 +172,8 @@ impl Stat {
         max: UNIVERSAL_STAT_CEILING,
       });
     }
-    self.growth = growth;
+    // The ceiling is below the largest value of the stored type.
+    self.growth = growth.cast_signed();
     Ok(())
   }
 
@@ -202,6 +203,14 @@ mod tests {
     assert!(stat.set_total(15).is_err());
     // Above 99 fails
     assert!(stat.set_total(100).is_err());
+  }
+
+  #[test]
+  fn test_growth_can_be_negative() {
+    let mut stat = Stat::new(StatKind::Magic, 2, 20, -1);
+    assert_eq!(stat.total(), 1);
+    stat.rebase(0, 20);
+    assert_eq!(stat.total(), 0);
   }
 
   #[test]

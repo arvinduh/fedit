@@ -2,6 +2,8 @@
 //!
 //! Owns views over the RESU subsystem block in save payloads.
 
+use crate::save::utils::time;
+
 /// Maximum allowable campaign gold.
 pub const MAX_GOLD: u32 = 999_999;
 
@@ -61,18 +63,18 @@ impl<'a> UserRef<'a> {
     Self { raw }
   }
 
-  /// Total play time duration in frames.
+  /// Total play time.
   #[must_use]
-  pub fn play_time(&self) -> u32 {
+  pub fn play_time(&self) -> time::PlayTime {
     if self.raw.len() < TIME_OFFSET + 4 {
-      return 0;
+      return time::PlayTime::from_frames(0);
     }
-    u32::from_le_bytes([
+    time::PlayTime::from_frames(u32::from_le_bytes([
       self.raw[TIME_OFFSET],
       self.raw[TIME_OFFSET + 1],
       self.raw[TIME_OFFSET + 2],
       self.raw[TIME_OFFSET + 3],
-    ])
+    ]))
   }
 
   /// Campaign gold (money) amount.
@@ -184,11 +186,11 @@ impl<'a> UserMut<'a> {
     }
   }
 
-  /// Sets play time duration in frames.
-  pub fn set_play_time(&mut self, frames: u32) {
+  /// Sets the total play time.
+  pub fn set_play_time(&mut self, play_time: time::PlayTime) {
     if self.raw.len() >= TIME_OFFSET + 4 {
       self.raw[TIME_OFFSET..TIME_OFFSET + 4]
-        .copy_from_slice(&frames.to_le_bytes());
+        .copy_from_slice(&play_time.frames().to_le_bytes());
     }
   }
 

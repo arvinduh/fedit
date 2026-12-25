@@ -10,10 +10,13 @@ use crate::save::header::config::GameMode;
 use crate::save::roster;
 
 impl Save {
-  /// Returns true if this save slot is an active mid-battle bookmark save.
+  /// Returns whether the save was made during a battle.
+  ///
+  /// Such a save holds the battle map. Deployed units alone don't show it: a
+  /// save made after a chapter can still list those that fought in it.
   #[must_use]
-  pub fn is_bookmark(&self) -> bool {
-    self.roster.groups().is_bookmark()
+  pub const fn is_bookmark(&self) -> bool {
+    self.index.map_offset.is_some()
   }
 
   /// Returns read-only deployed player combatants on the active battle grid.

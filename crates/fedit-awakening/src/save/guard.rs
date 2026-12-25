@@ -61,12 +61,13 @@ impl Save {
     gender(self) != gender(loaded) || avatars(self) != avatars(loaded)
   }
 
-  /// The flags that mark a unit dead or retreated are not decoded.
+  /// A unit's group stands for its status, and moving it to another group is
+  /// not decoded.
   fn unit_status_lost(&self) -> bool {
     let mode = self.preview().mode();
-    self.all_units().any(|u| {
-      roster::Unit::from_bytes(&u.to_bytes(), u.offset(), mode)
-        .is_ok_and(|written| written.status() != u.status())
+    roster::Group::ALL.into_iter().any(|group| {
+      let mut units = self.groups().group(group).iter();
+      units.any(|u| u.status() != group.status(mode, u.character()))
     })
   }
 

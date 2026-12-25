@@ -59,7 +59,7 @@ struct UnitDto {
   caps: [u8; 8],
   bases: [u8; 8],
   additions: [i8; 8],
-  growths: [u8; 8],
+  growths: [i8; 8],
   inventory: Vec<ItemDto>,
   skills: Vec<SkillDto>,
   repertoire: Vec<SkillDto>,
@@ -122,7 +122,7 @@ fn map_unit_to_dto(idx: usize, u: &roster::Unit) -> UnitDto {
   UnitDto {
     id: idx,
     slug,
-    name: char_id.name().to_string(),
+    name: u.display_name().into_owned(),
     title: char_id.name().to_string(),
     class_name: class_id.name().to_string(),
     level: u.level(),
@@ -140,9 +140,9 @@ fn map_unit_to_dto(idx: usize, u: &roster::Unit) -> UnitDto {
       u.defense.total(),
       u.resistance.total(),
     ],
-    caps: class_id.max_stats(),
-    bases: class_id.base_stats(),
-    additions: char_id.additions(),
+    caps: class_id.max_stats(u.gender()),
+    bases: class_id.base_stats(u.gender()),
+    additions: u.additions(),
     growths: u.growths(),
     inventory,
     skills,
@@ -175,7 +175,7 @@ fn open_save_path(
         mode: format!("{:?}", slot_data.preview().mode()),
         play_time: slot_data.preview().play_time().to_string(),
         gold: slot_data.gold(),
-        unit_count: slot_data.roster().len(),
+        unit_count: slot_data.player_units().count(),
       });
       session.loaded_slots[idx] = Some(slot_data);
     }
@@ -200,10 +200,9 @@ fn get_roster(
 
   Ok(
     slot
-      .roster()
-      .iter()
+      .player_units()
       .enumerate()
-      .map(|(idx, u)| map_unit_to_dto(idx, u))
+      .map(|(idx, (_, u))| map_unit_to_dto(idx, u))
       .collect(),
   )
 }
@@ -223,11 +222,13 @@ fn edit_unit(
     .get_mut(slot_index)
     .and_then(|s| s.as_mut())
     .ok_or_else(|| "Slot not loaded".to_string())?;
-  let unit = awakening::check::UnitId::camp(unit_index);
+  let missing = || format!("Unit {unit_index} not found");
+  let (unit, _) = slot.player_units().nth(unit_index).ok_or_else(missing)?;
   slot
     .apply(&awakening::Edit::Unit(unit, edit))
     .map_err(|e| e.to_string())?;
-  Ok(map_unit_to_dto(unit_index, &slot.roster()[unit_index]))
+  let edited = slot.unit(unit).ok_or_else(missing)?;
+  Ok(map_unit_to_dto(unit_index, edited))
 }
 
 #[tauri::command]

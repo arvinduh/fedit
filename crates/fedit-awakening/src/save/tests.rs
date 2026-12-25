@@ -1,13 +1,21 @@
-//! Tests of the setters behind edits that are still disabled.
+//! Tests that need more than the public API.
 //!
-//! [`Save::apply`] refuses these edits, so only tests in this crate can reach
-//! what the setters do.
+//! Some set up a save that no sample file shows, by moving units to another
+//! group. The others are for the setters behind edits that are still disabled,
+//! which [`Save::apply`] refuses.
 
 use super::*;
+use crate::save::avatar::StatFocus;
+use crate::save::check::Rule;
+use crate::save::check::UnitId;
 use crate::save::roster::Availability;
 use crate::save::roster::Character;
 use crate::save::roster::Class;
+use crate::save::roster::Gender;
+use crate::save::roster::Group;
 use crate::save::roster::GroupError;
+use crate::save::roster::Unit;
+use crate::save::roster::UnitGroups;
 use crate::save::roster::UnitStatus;
 use crate::save::social::ParalogueError;
 
@@ -25,6 +33,131 @@ fn index_of(save: &Save, character: Character) -> usize {
     .iter()
     .position(|u| u.character() == character)
     .expect("character in roster")
+}
+
+/// Opens a save as if its units had been stored in other groups.
+fn load_regrouped(mode: GameMode, change: impl Fn(&mut UnitGroups)) -> Save {
+  let mut save = load(CHAPTER0);
+  save.preview_mut().set_mode(mode);
+  change(save.roster.groups_mut());
+  let payload = save.payload_bytes();
+  Save::from_parts(save.preview, payload).expect("read regrouped save")
+}
+
+#[test]
+fn test_units_still_deployed_after_a_chapter_can_be_edited() {
+  let mut save = load_regrouped(GameMode::Casual, |groups| {
+    let party: Vec<Unit> = groups.main.drain(..2).collect();
+    groups.blue.extend(party);
+  });
+  assert!(!save.is_bookmark(), "there is no battle map");
+  assert_eq!(save.problems(), []);
+  assert_eq!(save.player_units().count(), 25);
+  let (chrom, _) = save
+    .player_units()
+    .find(|(_, u)| u.character() == Character::Chrom)
+    .expect("Chrom is deployed");
+  assert_eq!(chrom.group, Group::Deployed);
+  assert!(save.find_unit_by_name("chrom").is_some());
+
+  let edits = [
+    Edit::Unit(chrom, UnitEdit::Level(5)),
+    Edit::Forge(ForgeEdit::Carried {
+      unit: chrom,
+      slot: 2,
+      forging: Forging {
+        might: 1,
+        ..Forging::default()
+      },
+    }),
+  ];
+  save.apply_all(&edits).expect("edit Chrom");
+  let position = save.forges()[0].position();
+  assert!(save.is_forge_in_use(position), "Chrom carries it");
+  let reopened = Save::from_bytes(&save.to_bytes().expect("pack save"))
+    .expect("open packed save");
+  assert_eq!(reopened.unit(chrom).map(Unit::level), Some(5));
+}
+
+#[test]
+fn test_group_decides_who_has_fallen() {
+  let expected = [
+    (GameMode::Casual, UnitStatus::Retreated),
+    (GameMode::Classic, UnitStatus::Dead),
+  ];
+  for (mode, status) in expected {
+    let mut save = load_regrouped(mode, |groups| {
+      let fallen = |u: &mut Unit| {
+        matches!(u.character(), Character::Lucina | Character::Virion)
+      };
+      let units: Vec<Unit> = groups.main.extract_if(.., fallen).collect();
+      groups.dead.extend(units);
+    });
+    let status_of = |save: &Save, character| {
+      let mut units = save.dead_units().iter();
+      units.find(|u| u.character() == character).map(Unit::status)
+    };
+    assert_eq!(status_of(&save, Character::Virion), Some(status));
+    let lucina = status_of(&save, Character::Lucina);
+    assert_eq!(lucina, Some(UnitStatus::Retreated));
+    assert!(save.dead_units().iter().all(|u| u.current_hp() > 0));
+
+    assert_eq!(save.problems(), []);
+    save.apply(&Edit::Gold(5)).expect("set gold");
+    let id = UnitId {
+      group: Group::Dead,
+      index: 0,
+    };
+    let result = save.apply(&Edit::Unit(id, UnitEdit::Level(5)));
+    assert!(matches!(result, Err(Error::UnsupportedEdit { .. })));
+  }
+}
+
+#[test]
+fn test_logbook_units_use_their_own_record() {
+  let mut save = load_regrouped(GameMode::Casual, |groups| {
+    let robin = groups
+      .main
+      .iter()
+      .find(|u| u.character().is_robin())
+      .expect("Robin in camp");
+    let mut custom = robin.avatar().expect("read avatar");
+    custom.name = "Roy".to_string();
+    custom.gender = Gender::Male;
+    custom.asset = StatFocus::Hp;
+    let mut bytes = robin.to_bytes();
+    bytes[1..3].copy_from_slice(&Character::Logbook.id().to_le_bytes());
+    let mut unit = Unit::from_bytes(&bytes, 0).expect("read unit");
+    assert_eq!(unit.gender(), Gender::Female);
+    unit.set_avatar(&custom).expect("write avatar");
+    groups.main.extend([unit.clone(), unit]);
+  });
+  let id = UnitId::camp(save.roster.len() - 1);
+  let unit = save.unit(id).expect("logbook unit");
+  assert_eq!(unit.display_name(), "Roy");
+  assert_eq!(unit.gender(), Gender::Male);
+  let class_hp = unit.class().base_stats(Gender::Male)[0];
+  assert_eq!(
+    unit.hp.base(),
+    class_hp + 3 + 5,
+    "Robin's share and the asset"
+  );
+
+  let rules: Vec<Rule> = save.problems().iter().map(|p| p.rule).collect();
+  assert!(!rules.contains(&Rule::UniqueCharacter), "{rules:?}");
+  assert!(!rules.contains(&Rule::StoryUnits), "{rules:?}");
+
+  // The class is stored with the number for the unit's own gender.
+  let edits = [
+    Edit::Unit(id, UnitEdit::Class(Class::Cavalier)),
+    Edit::Unit(id, UnitEdit::Equip(None)),
+    Edit::Unit(id, UnitEdit::CurrentHp(1)),
+  ];
+  save.apply_all(&edits).expect("change class");
+  let raw_class = save.unit(id).expect("logbook unit").to_bytes()[3];
+  assert_eq!(raw_class, Class::Cavalier.id(Gender::Male));
+  let bride = Edit::Unit(id, UnitEdit::Class(Class::Bride));
+  assert!(save.apply(&bride).is_err());
 }
 
 #[test]
@@ -107,7 +240,7 @@ fn test_avatar_gender_needs_a_fitting_class() {
   let mut save = load(CHAPTER0);
   let robin = index_of(&save, Character::RobinF);
   let mut custom = save.avatar_customization().expect("read avatar");
-  custom.gender = roster::Gender::Male;
+  custom.gender = Gender::Male;
   let set_class = |save: &mut Save, class| {
     let unit = save.roster.get_mut(robin).expect("Robin in roster");
     unit.set_class(class).expect("set class");
@@ -123,7 +256,7 @@ fn test_avatar_gender_needs_a_fitting_class() {
   save
     .set_avatar_customization(&custom)
     .expect("set avatar customization");
-  assert_eq!(save.roster[robin].gender(), roster::Gender::Male);
+  assert_eq!(save.roster[robin].gender(), Gender::Male);
 }
 
 #[test]
