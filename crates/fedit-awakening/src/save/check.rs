@@ -1,12 +1,13 @@
-//! The check every save must pass before it can be written.
+//! The rules every edit must pass before it is accepted.
 //!
-//! [`Save::check`] is the only way from an edited [`Save`] to bytes. It looks
-//! at the whole save, so it doesn't matter which setter made a change, and it
-//! never changes anything itself: fixes are offered with each problem.
+//! [`Save::apply`] runs them on a copy of the save with the edit made. They look
+//! at the whole copy, so a new kind of edit can't skip one. They never change
+//! anything: fixes are offered with each problem.
 
 use std::fmt;
 
 use crate::problem;
+use crate::save::Edit;
 use crate::save::Save;
 use crate::save::roster;
 
@@ -62,71 +63,26 @@ pub struct UnitId {
   pub index: usize,
 }
 
-/// A change that [`Save::apply_fix`] can make.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Action {
-  /// Unequip the unit's item.
-  Unequip(UnitId),
-  /// Add a skill to those the unit has learned.
-  LearnSkill(UnitId, roster::Skill),
-  /// Empty one of the unit's five skill slots.
-  ClearSkillSlot(UnitId, usize),
-  /// Set the unit's level.
-  SetLevel(UnitId, u8),
-  /// Set the unit's current HP.
-  SetCurrentHp(UnitId, u8),
+impl UnitId {
+  /// Identifies a unit in the camp.
+  #[must_use]
+  pub const fn camp(index: usize) -> Self {
+    Self {
+      group: roster::Group::Camp,
+      index,
+    }
+  }
 }
 
 /// A problem in an Awakening save.
-pub type Problem = problem::Problem<Rule, Action>;
+pub type Problem = problem::Problem<Rule, Edit>;
 
 /// A fix for a problem in an Awakening save.
-pub type Fix = problem::Fix<Action>;
+pub type Fix = problem::Fix<Edit>;
 
-/// A save that passed the check, with the bytes that were checked.
-///
-/// Only [`Save::check`] makes one, and it can't be edited.
-#[derive(Clone, Debug)]
-pub struct CheckedSave {
-  /// The save that was checked.
-  save: Box<Save>,
-  /// The save's file contents.
-  bytes: Vec<u8>,
-  /// Problems that don't stop the save from being written.
-  warnings: Vec<Problem>,
-}
-
-impl CheckedSave {
-  /// Returns the file contents to write.
-  #[must_use]
-  pub fn as_bytes(&self) -> &[u8] {
-    &self.bytes
-  }
-
-  /// Returns the problems that don't stop the save from being written.
-  #[must_use]
-  pub fn warnings(&self) -> &[Problem] {
-    &self.warnings
-  }
-
-  /// Returns the save that was checked.
-  #[must_use]
-  pub fn save(&self) -> &Save {
-    &self.save
-  }
-
-  /// Returns the save for more editing, after which it needs a new check.
-  #[must_use]
-  pub fn into_save(self) -> Save {
-    *self.save
-  }
-}
-
-/// A save that can't be written, with every problem found in it.
-#[derive(Clone)]
+/// An edit that was refused, with the problems it would have caused.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Rejected {
-  /// The save that was checked, unchanged.
-  save: Box<Save>,
   /// All problems, including those that wouldn't stop it on their own.
   problems: Vec<Problem>,
 }
@@ -138,15 +94,9 @@ impl Rejected {
     &self.problems
   }
 
-  /// Returns the problems that stop the save from being written.
+  /// Returns the problems that stop the edit.
   pub fn blocking(&self) -> impl Iterator<Item = &Problem> {
     self.problems.iter().filter(|p| p.is_blocking())
-  }
-
-  /// Returns the unchanged save.
-  #[must_use]
-  pub fn into_save(self) -> Save {
-    *self.save
   }
 }
 
@@ -163,48 +113,14 @@ impl fmt::Display for Rejected {
   }
 }
 
-impl fmt::Debug for Rejected {
-  /// Leaves out the save, which is thousands of numbers long.
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    f.debug_struct("Rejected")
-      .field("problems", &self.problems)
-      .finish_non_exhaustive()
-  }
-}
-
 impl std::error::Error for Rejected {}
 
 impl Save {
-  /// Checks the whole save, and returns it ready to write if nothing blocks it.
+  /// Lists what is wrong with the save.
   ///
-  /// Problems that were already in the save when it was opened become warnings,
-  /// so an unusual save can still be edited.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`Rejected`], which holds the save and its problems, if any
-  /// problem is [`problem::Severity::Block`].
-  pub fn check(self) -> Result<CheckedSave, Rejected> {
-    let save = Box::new(self);
-    let mut problems = save.problems();
-    if !problems.iter().any(Problem::is_blocking) {
-      match save.checked_bytes() {
-        Ok(bytes) => {
-          return Ok(CheckedSave {
-            save,
-            bytes,
-            warnings: problems,
-          });
-        }
-        Err(detail) => {
-          problems.push(rules::blocked(Rule::ReadsBack, "save", detail));
-        }
-      }
-    }
-    Err(Rejected { save, problems })
-  }
-
-  /// Lists what is wrong with the save, without trying to write it.
+  /// These are only warnings, because an edit that would cause anything worse is
+  /// refused. Problems that were already in the save when it was opened are
+  /// included, and don't stop edits.
   #[must_use]
   pub fn problems(&self) -> Vec<Problem> {
     let loaded = match self.as_loaded() {
@@ -237,53 +153,37 @@ impl Save {
     problems
   }
 
-  /// Applies one offered fix.
-  ///
-  /// Does nothing if the unit it was offered for no longer exists.
-  pub fn apply_fix(&mut self, fix: &Fix) {
-    let (Action::Unequip(id)
-    | Action::LearnSkill(id, _)
-    | Action::ClearSkillSlot(id, _)
-    | Action::SetLevel(id, _)
-    | Action::SetCurrentHp(id, _)) = fix.action;
-    let units = self.roster.groups_mut().group_mut(id.group);
-    let Some(unit) = units.get_mut(id.index) else {
-      return;
-    };
-    // The check that follows reports the problem again if a setter refuses.
-    let _ = match fix.action {
-      Action::Unequip(_) => {
-        unit.unequip();
-        Ok(())
-      }
-      Action::LearnSkill(_, skill) => {
-        unit.learn_skill(skill);
-        Ok(())
-      }
-      Action::ClearSkillSlot(_, slot) => {
-        unit.set_skill(slot, roster::Skill::None)
-      }
-      Action::SetLevel(_, level) => unit.set_level(level),
-      Action::SetCurrentHp(_, hp) => unit.set_current_hp(hp),
-    };
-  }
-
   /// Returns the save as it was when it was opened.
   fn as_loaded(&self) -> Result<Self, String> {
     Self::from_parts(self.loaded_preview, self.loaded_payload.clone())
       .map_err(|err| format!("the opened save can't be read again: {err}"))
   }
 
-  /// Serializes the save, and checks that the bytes hold every value in it.
-  fn checked_bytes(&self) -> Result<Vec<u8>, String> {
-    let bytes = self
-      .to_bytes()
-      .map_err(|err| format!("it can't be packed: {err}"))?;
-    let written = Self::from_bytes(&bytes)
+  /// Checks the whole save, and returns the payload that stores it.
+  ///
+  /// The payload is read again, so an edit that can't be stored is refused even
+  /// if it breaks no rule.
+  pub(crate) fn checked_payload(&self) -> Result<Vec<u8>, Rejected> {
+    let mut problems = self.problems();
+    if !problems.iter().any(Problem::is_blocking) {
+      match self.stored_payload() {
+        Ok(payload) => return Ok(payload),
+        Err(detail) => {
+          problems.push(rules::blocked(Rule::ReadsBack, "save", detail));
+        }
+      }
+    }
+    Err(Rejected { problems })
+  }
+
+  /// Serializes the payload, and checks that it holds every value in the save.
+  fn stored_payload(&self) -> Result<Vec<u8>, String> {
+    let payload = self.payload_bytes();
+    let stored = Self::from_parts(self.preview, payload.clone())
       .map_err(|err| format!("it can't be opened again: {err}"))?;
-    match self.first_difference(&written) {
+    match self.first_difference(&stored) {
       Some(part) => Err(format!("{part} would not be stored correctly")),
-      None => Ok(bytes),
+      None => Ok(payload),
     }
   }
 

@@ -175,7 +175,7 @@ fn open_save_path(
         mode: format!("{:?}", slot_data.preview().mode()),
         play_time: slot_data.preview().play_time().to_string(),
         gold: slot_data.gold(),
-        unit_count: slot_data.roster.len(),
+        unit_count: slot_data.roster().len(),
       });
       session.loaded_slots[idx] = Some(slot_data);
     }
@@ -200,12 +200,34 @@ fn get_roster(
 
   Ok(
     slot
-      .roster
+      .roster()
       .iter()
       .enumerate()
       .map(|(idx, u)| map_unit_to_dto(idx, u))
       .collect(),
   )
+}
+
+/// Makes one edit to a unit, and returns the unit as it is then.
+///
+/// A refused edit changes nothing, and its reasons are shown to the person.
+fn edit_unit(
+  state: &AppState,
+  slot_index: usize,
+  unit_index: usize,
+  edit: awakening::UnitEdit,
+) -> Result<UnitDto, String> {
+  let mut session = state.0.lock().map_err(|e| e.to_string())?;
+  let slot = session
+    .loaded_slots
+    .get_mut(slot_index)
+    .and_then(|s| s.as_mut())
+    .ok_or_else(|| "Slot not loaded".to_string())?;
+  let unit = awakening::check::UnitId::camp(unit_index);
+  slot
+    .apply(&awakening::Edit::Unit(unit, edit))
+    .map_err(|e| e.to_string())?;
+  Ok(map_unit_to_dto(unit_index, &slot.roster()[unit_index]))
 }
 
 #[tauri::command]
@@ -216,23 +238,11 @@ fn mutate_unit_stat(
   stat_index: usize,
   value: u8,
 ) -> Result<UnitDto, String> {
-  let mut session = state.0.lock().map_err(|e| e.to_string())?;
-  let slot = session
-    .loaded_slots
-    .get_mut(slot_index)
-    .and_then(|s| s.as_mut())
-    .ok_or_else(|| "Slot not loaded".to_string())?;
-
-  let unit = slot
-    .roster
-    .get_mut(unit_index)
-    .ok_or_else(|| "Unit out of bounds".to_string())?;
-
-  unit
-    .set_growth(stat_index, value)
-    .map_err(|e| e.to_string())?;
-
-  Ok(map_unit_to_dto(unit_index, unit))
+  let kind = roster::StatKind::ALL
+    .get(stat_index)
+    .ok_or_else(|| "Stat out of bounds".to_string())?;
+  let edit = awakening::UnitEdit::Growth(*kind, value);
+  edit_unit(&state, slot_index, unit_index, edit)
 }
 
 #[tauri::command]
@@ -242,22 +252,8 @@ fn learn_unit_skill(
   unit_index: usize,
   skill_id: u16,
 ) -> Result<UnitDto, String> {
-  let mut session = state.0.lock().map_err(|e| e.to_string())?;
-  let slot = session
-    .loaded_slots
-    .get_mut(slot_index)
-    .and_then(|s| s.as_mut())
-    .ok_or_else(|| "Slot not loaded".to_string())?;
-
-  let unit = slot
-    .roster
-    .get_mut(unit_index)
-    .ok_or_else(|| "Unit out of bounds".to_string())?;
-
-  let skill = roster::Skill::from_id(skill_id);
-  unit.learn_skill(skill);
-
-  Ok(map_unit_to_dto(unit_index, unit))
+  let edit = awakening::UnitEdit::Learn(roster::Skill::from_id(skill_id));
+  edit_unit(&state, slot_index, unit_index, edit)
 }
 
 #[tauri::command]
@@ -267,22 +263,8 @@ fn unlearn_unit_skill(
   unit_index: usize,
   skill_id: u16,
 ) -> Result<UnitDto, String> {
-  let mut session = state.0.lock().map_err(|e| e.to_string())?;
-  let slot = session
-    .loaded_slots
-    .get_mut(slot_index)
-    .and_then(|s| s.as_mut())
-    .ok_or_else(|| "Slot not loaded".to_string())?;
-
-  let unit = slot
-    .roster
-    .get_mut(unit_index)
-    .ok_or_else(|| "Unit out of bounds".to_string())?;
-
-  let skill = roster::Skill::from_id(skill_id);
-  unit.unlearn_skill(skill);
-
-  Ok(map_unit_to_dto(unit_index, unit))
+  let edit = awakening::UnitEdit::Forget(roster::Skill::from_id(skill_id));
+  edit_unit(&state, slot_index, unit_index, edit)
 }
 
 #[tauri::command]
@@ -293,22 +275,11 @@ fn equip_unit_skill(
   slot_pos: usize,
   skill_id: u16,
 ) -> Result<UnitDto, String> {
-  let mut session = state.0.lock().map_err(|e| e.to_string())?;
-  let slot = session
-    .loaded_slots
-    .get_mut(slot_index)
-    .and_then(|s| s.as_mut())
-    .ok_or_else(|| "Slot not loaded".to_string())?;
-
-  let unit = slot
-    .roster
-    .get_mut(unit_index)
-    .ok_or_else(|| "Unit out of bounds".to_string())?;
-
-  let skill = roster::Skill::from_id(skill_id);
-  unit.set_skill(slot_pos, skill).map_err(|e| e.to_string())?;
-
-  Ok(map_unit_to_dto(unit_index, unit))
+  let edit = awakening::UnitEdit::Skill {
+    slot: slot_pos,
+    skill: roster::Skill::from_id(skill_id),
+  };
+  edit_unit(&state, slot_index, unit_index, edit)
 }
 
 #[tauri::command]
@@ -329,9 +300,8 @@ fn save_slot(
     .ok_or("Slot data not loaded")?;
 
   let filename = summary.filename.as_str();
-  let checked = slot.clone().check().map_err(|e| e.to_string())?;
   saveset
-    .save_slot(filename, &checked)
+    .save_slot(filename, slot)
     .map_err(|e| e.to_string())?;
   Ok("Slot saved successfully".to_string())
 }

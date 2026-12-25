@@ -98,7 +98,7 @@ impl StatFocus {
 }
 
 /// Owned domain representation of Robin's avatar customization.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AvatarCustomization {
   /// Avatar display name (up to 12 UTF-16 characters).
   pub name: String,
@@ -294,7 +294,7 @@ impl Save {
   ///   ineligible for the new gender.
   /// - Returns [`SaveError::Avatar`] if a changed attribute is out of range.
   /// - Returns [`SaveError::AvatarNotFound`] if Robin has no avatar record.
-  pub fn set_avatar_customization(
+  pub(crate) fn set_avatar_customization(
     &mut self,
     custom: &AvatarCustomization,
   ) -> Result<(), SaveError> {
@@ -326,12 +326,12 @@ impl Save {
       }
 
       if let Some(robin) =
-        self.roster.iter_mut().find(|u| u.character().is_robin())
+        self.roster.units_mut().find(|u| u.character().is_robin())
       {
         robin.set_gender(custom.gender).map_err(SaveError::from)?;
       }
       if let Some(morgan) =
-        self.roster.iter_mut().find(|u| u.character().is_morgan())
+        self.roster.units_mut().find(|u| u.character().is_morgan())
       {
         morgan.set_gender(morgan_gender).map_err(SaveError::from)?;
       }

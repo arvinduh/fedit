@@ -143,7 +143,7 @@ impl Stat {
   /// # Errors
   ///
   /// Returns [`Error::StatOutOfBounds`] if `target < base` or `target > 99`.
-  pub fn set_total(&mut self, target: u8) -> Result<(), Error> {
+  pub(crate) fn set_total(&mut self, target: u8) -> Result<(), Error> {
     if target < self.base || target > UNIVERSAL_STAT_CEILING {
       return Err(Error::StatOutOfBounds {
         stat: self.kind,
@@ -161,7 +161,7 @@ impl Stat {
   /// # Errors
   ///
   /// Returns [`Error::StatOutOfBounds`] if `base + growth > 99`.
-  pub fn set_growth(&mut self, growth: u8) -> Result<(), Error> {
+  pub(crate) fn set_growth(&mut self, growth: u8) -> Result<(), Error> {
     let total = u16::from(self.base) + u16::from(growth);
     if total > u16::from(UNIVERSAL_STAT_CEILING) {
       let bounded_val = u8::try_from(total.min(255)).unwrap_or(255);

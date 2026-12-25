@@ -1,11 +1,12 @@
-//! The rules behind [`Save::check`](crate::save::Save::check).
+//! The rules behind [`Save::apply`](crate::save::Save::apply).
 //!
 //! Each function looks at a whole save on its own terms. Telling new problems
 //! from those the save was opened with is up to the caller.
 
 use crate::problem;
+use crate::save::Edit;
 use crate::save::Save;
-use crate::save::check::Action;
+use crate::save::UnitEdit;
 use crate::save::check::Fix;
 use crate::save::check::Problem;
 use crate::save::check::Rule;
@@ -48,7 +49,7 @@ pub(super) fn find(save: &Save) -> Vec<Problem> {
   problems
 }
 
-/// Builds a problem that stops the save from being written.
+/// Builds a problem that stops an edit.
 pub(super) fn blocked(
   rule: Rule,
   subject: impl Into<String>,
@@ -76,15 +77,16 @@ fn warning(
   }
 }
 
-/// Adds a fix to a problem.
+/// Adds a change to a unit as a fix for a problem.
 fn with_fix(
   mut problem: Problem,
   description: impl Into<String>,
-  action: Action,
+  unit: UnitId,
+  edit: UnitEdit,
 ) -> Problem {
   problem.fixes.push(Fix {
     description: description.into(),
-    action,
+    edit: Edit::Unit(unit, edit),
   });
   problem
 }
@@ -256,7 +258,8 @@ fn items(save: &Save, unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
     problems.push(with_fix(
       blocked(Rule::EquippedItem, name, detail),
       "unequip it",
-      Action::Unequip(id),
+      id,
+      UnitEdit::Equip(None),
     ));
   }
   problems
@@ -347,7 +350,8 @@ fn level(unit: &Unit, id: UnitId, name: &str) -> Option<Problem> {
     with_fix(
       blocked(Rule::LevelLimit, name, detail),
       format!("lower it to {max}"),
-      Action::SetLevel(id, max),
+      id,
+      UnitEdit::Level(max),
     )
   })
 }
@@ -404,8 +408,8 @@ fn current_hp(
   } else {
     return None;
   };
-  let action = Action::SetCurrentHp(id, max);
-  Some(with_fix(problem, format!("set it to {max}"), action))
+  let edit = UnitEdit::CurrentHp(max);
+  Some(with_fix(problem, format!("set it to {max}"), id, edit))
 }
 
 /// Checks a unit's equipped skills.
@@ -416,17 +420,20 @@ fn skills(unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
     if skill.is_none() || matches!(skill, Skill::Unknown(_)) {
       continue;
     }
-    let clear = Action::ClearSkillSlot(id, slot);
+    let clear = UnitEdit::Skill {
+      slot,
+      skill: Skill::None,
+    };
     if equipped[..slot].contains(&skill) {
       let detail = format!("{} is equipped twice", skill.name());
       let problem = blocked(Rule::SkillOnce, name, detail);
-      problems.push(with_fix(problem, "remove the copy", clear));
+      problems.push(with_fix(problem, "remove the copy", id, clear));
     } else if !unit.has_learned(skill) {
       let detail = format!("{} is equipped but not learned", skill.name());
       let problem = blocked(Rule::SkillLearned, name, detail);
-      let learn = Action::LearnSkill(id, skill);
-      let problem = with_fix(problem, "learn it", learn);
-      problems.push(with_fix(problem, "unequip it", clear));
+      let learn = UnitEdit::Learn(skill);
+      let problem = with_fix(problem, "learn it", id, learn);
+      problems.push(with_fix(problem, "unequip it", id, clear));
     }
   }
   problems
@@ -446,7 +453,7 @@ mod tests {
 
   /// Returns the rules that a save breaks after `edit`.
   ///
-  /// Adding and removing units is disabled, so [`Save::check`] would report
+  /// Adding and removing units is disabled, so [`Save::problems`] would report
   /// that as well.
   fn broken_by(edit: impl FnOnce(&mut Vec<Unit>)) -> Vec<Rule> {
     let mut save = load();

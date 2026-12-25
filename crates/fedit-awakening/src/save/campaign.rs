@@ -1,6 +1,6 @@
 //! Campaign story progression, inventory economics, and social states.
 //!
-//! Owns story progression mutations, gold and renown economics, play time tracking,
+//! Owns the setters behind [`crate::Edit`] for story progression, gold and renown economics, play time tracking,
 //! chapter rollback validation, paralogue lifecycles, and child parentage resolution.
 
 use crate::save::Error;
@@ -15,6 +15,9 @@ use crate::save::utils::time::PlayTime;
 
 /// Distance from a story chapter number to the ID the save stores for it.
 const CHAPTER_ID_BASE: u16 = 2;
+
+/// Number of paralogues.
+pub(crate) const PARALOGUE_COUNT: u8 = 23;
 
 /// Name of the refused Lunatic+ edit.
 const LUNATIC_PLUS_EDIT: &str = "changing to or from Lunatic+";
@@ -31,7 +34,7 @@ impl Save {
   /// # Errors
   ///
   /// Returns [`Error::GoldOutOfBounds`] if `amount > MAX_GOLD`.
-  pub fn set_gold(&mut self, amount: u32) -> Result<(), Error> {
+  pub(crate) fn set_gold(&mut self, amount: u32) -> Result<(), Error> {
     if amount > header::user::MAX_GOLD {
       return Err(Error::GoldOutOfBounds {
         gold: amount,
@@ -49,8 +52,19 @@ impl Save {
   }
 
   /// Sets campaign renown points.
-  pub fn set_renown(&mut self, amount: u32) {
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Error::RenownOutOfBounds`] if `amount > MAX_RENOWN`.
+  pub(crate) fn set_renown(&mut self, amount: u32) -> Result<(), Error> {
+    if amount > header::user::MAX_RENOWN {
+      return Err(Error::RenownOutOfBounds {
+        renown: amount,
+        max: header::user::MAX_RENOWN,
+      });
+    }
     self.user_mut().set_renown(amount);
+    Ok(())
   }
 
   /// Returns total play time duration.
@@ -60,10 +74,18 @@ impl Save {
   }
 
   /// Updates total play time across preview header and campaign user block.
-  pub fn set_play_time(&mut self, time: PlayTime) {
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Error::PlayTimeOutOfBounds`] if `time > PlayTime::MAX`.
+  pub(crate) fn set_play_time(&mut self, time: PlayTime) -> Result<(), Error> {
+    if time > PlayTime::MAX {
+      return Err(Error::PlayTimeOutOfBounds { time });
+    }
     self.preview_mut().set_play_time(time);
     let secs = u32::try_from(time.as_secs()).unwrap_or(u32::MAX);
     self.user_mut().set_play_time(secs);
+    Ok(())
   }
 
   /// Updates unit status at `index` with Casual mode permadeath protection.
@@ -73,7 +95,7 @@ impl Save {
   /// Returns [`Error::CasualModePermadeathForbidden`] if trying to mark
   /// a unit as [`roster::UnitStatus::Dead`] in Casual mode,
   /// or [`Error::SlotOutOfBounds`] if `index >= self.roster.len()`.
-  pub fn set_unit_status(
+  pub(crate) fn set_unit_status(
     &mut self,
     index: usize,
     status: roster::UnitStatus,
@@ -101,10 +123,10 @@ impl Save {
   }
 
   /// Sets the save game mode, reviving any dead units if switching to Casual.
-  pub fn set_mode(&mut self, mode: GameMode) {
+  pub(crate) fn set_mode(&mut self, mode: GameMode) {
     self.preview_mut().set_mode(mode);
     if mode == GameMode::Casual {
-      for u in &mut self.roster {
+      for u in self.roster.units_mut() {
         if u.status() == roster::UnitStatus::Dead {
           u.revive();
         }
@@ -125,16 +147,15 @@ impl Save {
   ///
   /// - Returns [`Error::AnchorUnitProtected`] if attempting to deactivate Chrom or Robin.
   /// - Returns [`Error::SlotOutOfBounds`] if `index >= self.roster.len()`.
-  pub fn set_unit_active(
+  pub(crate) fn set_unit_active(
     &mut self,
     index: usize,
     active: bool,
   ) -> Result<(), Error> {
-    if index >= self.roster.len() {
-      return Err(roster::unit::Error::SlotOutOfBounds { slot: index }.into());
-    }
     let is_casual = self.preview().mode() == GameMode::Casual;
-    let unit = &mut self.roster[index];
+    let Some(unit) = self.roster.get_mut(index) else {
+      return Err(roster::unit::Error::SlotOutOfBounds { slot: index }.into());
+    };
     if active {
       unit.revive();
       Ok(())
@@ -168,7 +189,7 @@ impl Save {
   ///
   /// Returns [`Error::UnsupportedEdit`] if `difficulty` is Lunatic+ or the save
   /// is already Lunatic+, because its unlock flags are not decoded.
-  pub fn set_difficulty(
+  pub(crate) fn set_difficulty(
     &mut self,
     difficulty: header::Difficulty,
   ) -> Result<(), Error> {
@@ -201,7 +222,10 @@ impl Save {
   /// - Returns [`Error::ChapterOutOfBounds`] if `target_chapter > 26`.
   /// - Returns [`Error::DeadUnitRecruitmentConflict`] if reverting to or before
   ///   the recruitment chapter of any unit currently dead in the roster.
-  pub fn set_chapter(&mut self, target_chapter: u16) -> Result<(), Error> {
+  pub(crate) fn set_chapter(
+    &mut self,
+    target_chapter: u16,
+  ) -> Result<(), Error> {
     if target_chapter > 26 {
       return Err(Error::ChapterOutOfBounds {
         chapter: target_chapter,
@@ -233,7 +257,7 @@ impl Save {
     &self,
     paralogue: u8,
   ) -> Result<ParalogueState, Error> {
-    if paralogue == 0 || paralogue > 23 {
+    if paralogue == 0 || paralogue > PARALOGUE_COUNT {
       return Err(Error::ChapterOutOfBounds {
         chapter: u16::from(paralogue),
       });
@@ -268,12 +292,12 @@ impl Save {
   /// - Returns [`social::paralogue::Error::ChildInRosterParalogueConflict`] if
   ///   attempting to revert a completed paralogue to Locked or Unlocked while the
   ///   child unit is in the roster.
-  pub fn set_paralogue_state(
+  pub(crate) fn set_paralogue_state(
     &mut self,
     paralogue: u8,
     state: ParalogueState,
   ) -> Result<(), Error> {
-    if paralogue == 0 || paralogue > 23 {
+    if paralogue == 0 || paralogue > PARALOGUE_COUNT {
       return Err(Error::ChapterOutOfBounds {
         chapter: u16::from(paralogue),
       });
@@ -350,7 +374,7 @@ impl Save {
   ///
   /// - Returns [`social::paralogue::Error::NotAChildCharacter`] if the child has no variable parentage.
   /// - Returns [`social::support::Error`] if the characters cannot support or are already married.
-  pub fn set_child_father(
+  pub(crate) fn set_child_father(
     &mut self,
     child: roster::Character,
     father: roster::Character,

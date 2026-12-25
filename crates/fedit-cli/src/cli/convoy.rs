@@ -18,7 +18,7 @@ pub struct ConvoyArgs {
   pub file: path::PathBuf,
   /// Target convoy item identifier to mutate.
   #[arg(long, visible_alias = "slot", alias = "item-id")]
-  pub item: Option<usize>,
+  pub item: Option<u16>,
   /// New uses count for the target convoy item.
   #[arg(long)]
   pub uses: Option<u16>,
@@ -55,18 +55,19 @@ impl ConvoyArgs {
         fs::copy(&self.file, &bak)?;
         println!("Backup created at {}", bak.display());
       }
-      let mut s = awakening::Save::from_bytes(&fs::read(&self.file)?)?;
-      s.convoy.set_durability(target, uses).map_err(|e| {
-        io::Error::new(io::ErrorKind::InvalidInput, e.to_string())
-      })?;
-      write::check_and_write(s, &self.file, self.fix)?;
+      let slot = awakening::Save::from_bytes(&fs::read(&self.file)?)?;
+      let edit = awakening::Edit::Convoy {
+        item: awakening::convoy::ItemType::from_id(target),
+        uses,
+      };
+      write::edit_and_write(slot, &[edit], &self.file, self.fix)?;
       println!("Updated convoy item {target} uses to {uses}");
       return Ok(());
     }
     let slot = awakening::Save::from_bytes(&fs::read(&self.file)?)?;
     if self.json {
       let rows: Vec<serde_json::Value> = slot
-        .convoy
+        .convoy()
         .iter()
         .map(|it| {
           serde_json::json!({
@@ -81,7 +82,7 @@ impl ConvoyArgs {
     }
     println!("Item ID  Uses  Name");
     println!("-----------------------------------");
-    for it in &slot.convoy {
+    for it in slot.convoy() {
       println!(
         "{:7}   {:4}  {}",
         it.id(),

@@ -29,18 +29,16 @@ pub enum Error {
   /// Fire Emblem save campaign error occurred.
   #[error(transparent)]
   AwakeningSave(#[from] awakening::save::Error),
-  /// Save has problems that stop it from being written.
+  /// Edit was refused because it breaks a rule.
   #[error("{rejected}{}", if *.can_fix { FIX_HINT } else { "" })]
   Rejected {
-    /// The save and its problems.
+    /// The problems it would cause.
     rejected: awakening::Rejected,
     /// Whether `--fix` would help.
     can_fix: bool,
   },
   /// Play time argument was not a duration.
-  #[error(
-    "invalid play time '{input}': use hh:mm:ss or seconds, up to 999:59:59"
-  )]
+  #[error("invalid play time '{input}': use hh:mm:ss or seconds")]
   InvalidPlayTime {
     /// Argument as typed.
     input: String,

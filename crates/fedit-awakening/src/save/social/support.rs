@@ -183,7 +183,7 @@ impl SupportTable {
   /// - Returns [`Error::IncompatibleSupportPair`] if `a == b`.
   /// - Returns [`Error::AlreadyMarried`] if setting rank S and either unit
   ///   is already married to another character.
-  pub fn set_rank(
+  pub(crate) fn set_rank(
     &mut self,
     a: character::Character,
     b: character::Character,

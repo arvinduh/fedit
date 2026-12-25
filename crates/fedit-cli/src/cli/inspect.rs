@@ -58,7 +58,7 @@ impl InspectArgs {
       ("Mode:", p.mode().to_string()),
       ("Gold:", slot.gold().to_string()),
       ("Play Time:", p.play_time().to_string()),
-      ("Roster Count:", slot.roster.len().to_string()),
+      ("Roster Count:", slot.roster().len().to_string()),
       ("CRC-32:", "Valid".to_string()),
     ];
     for (k, v) in fields {

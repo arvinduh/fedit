@@ -182,7 +182,7 @@ impl Convoy {
   ///
   /// - Returns [`Error::SlotOutOfBounds`] if `item_id >= self.total_count`.
   /// - Returns [`Error::Item`] if durability exceeds maximum capacity.
-  pub fn set_durability(
+  pub(crate) fn set_durability(
     &mut self,
     item_id: usize,
     uses: u16,
@@ -212,22 +212,6 @@ impl Convoy {
       self.items.sort_by_key(|it| it.item_type().raw_id());
     }
     Ok(())
-  }
-
-  /// Adds a regular item to the convoy with specified uses.
-  ///
-  /// # Errors
-  ///
-  /// - Returns [`Error::SlotOutOfBounds`] if `item_type.raw_id() >= self.regular_count`.
-  /// - Returns [`Error::Item`] if durability overflows.
-  pub fn add_item(
-    &mut self,
-    item_type: ItemType,
-    uses: u16,
-  ) -> Result<usize, Error> {
-    let slot = usize::from(item_type.raw_id());
-    self.set_durability(slot, uses)?;
-    Ok(slot)
   }
 
   /// Returns an iterator over active items in convoy storage.
@@ -286,7 +270,7 @@ mod tests {
     assert_eq!(convoy[0].durability(), 40);
 
     // Add another item
-    assert!(convoy.add_item(ItemType::IronSword, 45).is_ok());
+    assert!(convoy.set_durability(2, 45).is_ok());
     assert_eq!(convoy.len(), 2);
     assert!(convoy.find_by_id(2).is_some());
   }

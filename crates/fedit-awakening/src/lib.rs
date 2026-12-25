@@ -13,10 +13,15 @@ pub mod problem;
 pub mod save;
 
 pub use global::GlobalSave;
-pub use save::CheckedSave;
+pub use save::Applied;
+pub use save::BattleEdit;
+pub use save::Edit;
+pub use save::ForgeEdit;
+pub use save::Forging;
 pub use save::PlayTime;
 pub use save::Rejected;
 pub use save::Save;
+pub use save::UnitEdit;
 pub use save::avatar;
 pub use save::check;
 pub use save::convoy;

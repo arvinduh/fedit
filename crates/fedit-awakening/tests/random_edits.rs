@@ -1,23 +1,33 @@
-//! Applies thousands of random edits, and asserts that each one is either
-//! refused or leaves a save that opens again and passes the check.
+//! Makes thousands of random edits, and asserts that each one is either refused
+//! without changing anything, or leaves a save that can be written.
 //!
 //! The structure of every written file is also checked here without using any
 //! of the code under test.
 
+use std::collections::BTreeSet;
 use std::thread;
 
 use fedit_awakening as awakening;
 use fedit_compress as compress;
 
+use awakening::BattleEdit;
+use awakening::Edit;
+use awakening::ForgeEdit;
+use awakening::Forging;
 use awakening::Save;
+use awakening::UnitEdit;
 use awakening::check::Rule;
+use awakening::check::UnitId;
 use awakening::convoy::Item;
+use awakening::convoy::ItemKind;
 use awakening::convoy::ItemType;
 use awakening::roster::Character;
 use awakening::roster::Class;
-use awakening::roster::Gender;
+use awakening::roster::Group;
 use awakening::roster::Skill;
+use awakening::roster::StatKind;
 use awakening::roster::UnitStatus;
+use awakening::save::Error;
 
 const SAVES: [&[u8]; 5] = [
   include_bytes!("fixtures/20200831-225628/Chapter0"),
@@ -27,8 +37,8 @@ const SAVES: [&[u8]; 5] = [
   include_bytes!("fixtures/20200831-225628/Map1"),
 ];
 
-/// Edits applied to each sample save.
-const EDITS: usize = 800;
+/// Edits tried on each sample save.
+const EDITS: usize = 1200;
 
 /// Accepted edits after which a sample save starts over.
 const MAX_STACKED: usize = 25;
@@ -71,6 +81,28 @@ impl Random {
     self.byte().cast_signed() / 8
   }
 
+  /// Returns one of the given values.
+  fn pick<T: Copy>(&mut self, values: &[T]) -> T {
+    values[self.below(values.len())]
+  }
+
+  fn tile(&mut self) -> [u8; 2] {
+    [self.byte() % 40, self.byte() % 40]
+  }
+
+  fn character(&mut self) -> Character {
+    Character::from_id(self.word() % 60)
+  }
+
+  fn forging(&mut self) -> Forging {
+    Forging {
+      name: self.name(),
+      might: self.signed(),
+      hit: self.signed(),
+      crit: 0,
+    }
+  }
+
   fn name(&mut self) -> String {
     let letters = ['A', 'z', 'é', 'ル', '🐉', ' ', '\0'];
     let len = self.below(22);
@@ -80,137 +112,284 @@ impl Random {
   }
 }
 
-/// An edit that [`edit`] tried.
-struct Edit {
-  /// Which arm of [`edit`] ran.
-  kind: usize,
-  /// Whether the setter accepted it.
-  accepted: bool,
-  /// Description for failure messages.
-  context: String,
+/// Edits that fedit makes, by the name that [`name`] gives them.
+const SUPPORTED: [&str; 28] = [
+  "gold",
+  "renown",
+  "play time",
+  "difficulty",
+  "avatar",
+  "convoy",
+  "class",
+  "level",
+  "exp",
+  "stat",
+  "growth",
+  "current HP",
+  "weapon exp",
+  "boots",
+  "battles",
+  "victories",
+  "learn",
+  "forget",
+  "skill",
+  "item",
+  "equip",
+  "new forge",
+  "carried forge",
+  "stored forge",
+  "give forge",
+  "change forge",
+  "remove forge",
+  "remove unused forges",
+];
+
+/// Edits that are always refused, unless they change nothing.
+const DISABLED: [&str; 10] = [
+  "mode",
+  "chapter",
+  "paralogue",
+  "support",
+  "father",
+  "add unit",
+  "remove unit",
+  "status",
+  "available",
+  "battle",
+];
+
+/// Names a kind of edit.
+///
+/// A new variant doesn't compile until it is named here. Add it to
+/// [`random_edit`] and to one of the two lists as well.
+fn name(edit: &Edit) -> &'static str {
+  match edit {
+    Edit::Gold(_) => "gold",
+    Edit::Renown(_) => "renown",
+    Edit::PlayTime(_) => "play time",
+    Edit::Difficulty(_) => "difficulty",
+    Edit::Mode(_) => "mode",
+    Edit::Chapter(_) => "chapter",
+    Edit::Paralogue { .. } => "paralogue",
+    Edit::Avatar(_) => "avatar",
+    Edit::Support { .. } => "support",
+    Edit::Father { .. } => "father",
+    Edit::AddUnit { .. } => "add unit",
+    Edit::RemoveUnit(_) => "remove unit",
+    Edit::Convoy { .. } => "convoy",
+    Edit::Battle(_) => "battle",
+    Edit::Unit(_, edit) => match edit {
+      UnitEdit::Class(_) => "class",
+      UnitEdit::Level(_) => "level",
+      UnitEdit::Exp(_) => "exp",
+      UnitEdit::Stat(..) => "stat",
+      UnitEdit::Growth(..) => "growth",
+      UnitEdit::CurrentHp(_) => "current HP",
+      UnitEdit::WeaponExp(..) => "weapon exp",
+      UnitEdit::Boots(_) => "boots",
+      UnitEdit::Battles(_) => "battles",
+      UnitEdit::Victories(_) => "victories",
+      UnitEdit::Learn(_) => "learn",
+      UnitEdit::Forget(_) => "forget",
+      UnitEdit::Skill { .. } => "skill",
+      UnitEdit::Item { .. } => "item",
+      UnitEdit::Equip(_) => "equip",
+      UnitEdit::Status(_) => "status",
+      UnitEdit::Available(_) => "available",
+    },
+    Edit::Forge(edit) => match edit {
+      ForgeEdit::New { .. } => "new forge",
+      ForgeEdit::Carried { .. } => "carried forge",
+      ForgeEdit::Stored { .. } => "stored forge",
+      ForgeEdit::Give { .. } => "give forge",
+      ForgeEdit::Change { .. } => "change forge",
+      ForgeEdit::Remove { .. } => "remove forge",
+      ForgeEdit::RemoveUnused => "remove unused forges",
+    },
+  }
 }
 
-/// Number of arms in [`edit`].
-const KINDS: usize = 34;
+/// Returns any edit, valid or not.
+fn random_edit(save: &Save, random: &mut Random) -> Edit {
+  match random.below(16) {
+    0 => campaign_edit(save, random),
+    1 => disabled_edit(save, random),
+    2..=5 => Edit::Forge(forge_edit(save, random)),
+    _ => Edit::Unit(unit_id(save, random), unit_edit(save, random)),
+  }
+}
 
-/// Arms of [`edit`] that only make disabled edits: changing the chapter,
-/// killing, adding and moving units.
-const NEVER_WRITTEN: [usize; 4] = [4, 31, 32, 33];
+/// Returns a unit that is mostly in the camp.
+fn unit_id(save: &Save, random: &mut Random) -> UnitId {
+  if random.below(20) == 0 {
+    let group = random.pick(&Group::ALL);
+    UnitId { group, index: 0 }
+  } else {
+    UnitId::camp(random.below(save.roster().len() + 1))
+  }
+}
 
-/// Applies one random edit. A setter may refuse it, which changes nothing.
-#[expect(clippy::too_many_lines, reason = "one arm per kind of edit")]
-fn edit(save: &mut Save, random: &mut Random) -> Edit {
-  let unit = random.below(save.roster.len());
-  let slot = random.below(6);
+fn campaign_edit(save: &Save, random: &mut Random) -> Edit {
   let (byte, word) = (random.byte(), random.word());
-  let kind = random.below(KINDS);
-  let accepted = match kind {
-    0 => save.set_gold(u32::from(word) * 40).is_ok(),
-    1 => {
-      save.set_renown(u32::from(word));
-      true
-    }
+  match random.below(6) {
+    0 => Edit::Gold(u32::from(word) * 40),
+    1 => Edit::Renown(u32::from(word) * 40),
     2 => {
-      let time = awakening::PlayTime::from_secs(u64::from(word) * 99);
-      save.set_play_time(time);
-      true
+      let secs = u64::from(word) * 99;
+      Edit::PlayTime(awakening::PlayTime::from_secs(secs))
     }
-    3 => {
-      let all = [
-        awakening::Difficulty::Normal,
-        awakening::Difficulty::Hard,
-        awakening::Difficulty::Lunatic,
-        awakening::Difficulty::LunaticPlus,
-      ];
-      save.set_difficulty(all[random.below(4)]).is_ok()
-    }
-    4 => save.set_chapter(word).is_ok(),
-    5 => {
+    3 => Edit::Difficulty(random.pick(&[
+      awakening::Difficulty::Normal,
+      awakening::Difficulty::Hard,
+      awakening::Difficulty::Lunatic,
+      awakening::Difficulty::LunaticPlus,
+    ])),
+    4 => Edit::Convoy {
+      item: ItemType::from_id(random.word() % 400),
+      uses: word,
+    },
+    _ => {
       let mut custom = save.avatar_customization().expect("read avatar");
       match random.below(5) {
         0 => custom.name = random.name(),
-        1 => custom.build = byte,
+        1 => custom.build = byte % 4,
         2 => custom.birthday_day = byte,
         3 => custom.asset = custom.flaw,
         _ => custom.gender = custom.gender.opposite(),
       }
-      save.set_avatar_customization(&custom).is_ok()
+      Edit::Avatar(custom)
     }
-    6 | 7 => save.roster[unit].set_level(byte % 48).is_ok(),
-    8 => save.roster[unit].set_exp(byte).is_ok(),
-    9 | 10 => {
-      let class = Class::from_id(byte % 90);
-      save.roster[unit].set_class(class).is_ok()
+  }
+}
+
+fn disabled_edit(save: &Save, random: &mut Random) -> Edit {
+  let index = random.below(save.roster().len());
+  let id = UnitId::camp(index);
+  let (a, b) = (random.character(), random.character());
+  let class = Class::from_id(random.byte() % 90);
+  let status = [UnitStatus::Dead, UnitStatus::Retreated];
+  match random.below(10) {
+    0 => Edit::Mode(awakening::GameMode::Classic),
+    1 => Edit::Chapter(random.word() % 30),
+    2 => Edit::Paralogue {
+      number: random.byte() % 25,
+      state: random.pick(&[
+        awakening::ParalogueState::Locked,
+        awakening::ParalogueState::Unlocked,
+        awakening::ParalogueState::Completed,
+      ]),
+    },
+    3 => Edit::Support {
+      a,
+      b,
+      rank: awakening::SupportRank::S,
+    },
+    4 => Edit::Father {
+      child: Character::Owain,
+      father: a,
+    },
+    5 => Edit::AddUnit {
+      character: a,
+      class,
+    },
+    6 => Edit::RemoveUnit(id),
+    7 => Edit::Unit(id, UnitEdit::Status(random.pick(&status))),
+    8 => Edit::Unit(id, UnitEdit::Available(false)),
+    _ => Edit::Battle(battle_edit(random)),
+  }
+}
+
+fn battle_edit(random: &mut Random) -> BattleEdit {
+  let (unit, to) = (random.below(5), random.tile());
+  let (character, class) = (random.character(), Class::Fighter);
+  match random.below(8) {
+    0 => BattleEdit::Deploy { unit, to },
+    1 => BattleEdit::Withdraw { unit },
+    2 => BattleEdit::Move { unit, to },
+    3 => BattleEdit::Defeat { unit },
+    4 => BattleEdit::AddEnemy {
+      character,
+      class,
+      to,
+    },
+    5 => BattleEdit::RemoveEnemy { unit },
+    6 => BattleEdit::AddAlly {
+      character,
+      class,
+      to,
+    },
+    _ => BattleEdit::RemoveAlly { unit },
+  }
+}
+
+fn forge_edit(save: &Save, random: &mut Random) -> ForgeEdit {
+  let unit = unit_id(save, random);
+  let (slot, position) = (random.below(6), random.below(4));
+  let forging = random.forging();
+  match random.below(9) {
+    0 | 1 => ForgeEdit::New {
+      base: ItemType::from_id(random.word() % 200),
+      forging,
+      uses: None,
+    },
+    2 => ForgeEdit::Carried {
+      unit,
+      slot,
+      forging,
+    },
+    3 => {
+      let stored = save.convoy().items();
+      let item = stored[random.below(stored.len())].item_type();
+      ForgeEdit::Stored { item, forging }
     }
-    11 | 12 => {
-      let skill = Skill::from_id(word % 120);
-      if random.below(2) == 0 {
-        save.roster[unit].learn_skill(skill);
-      }
-      save.roster[unit].set_skill(slot, skill).is_ok()
+    4 => ForgeEdit::Give {
+      unit,
+      slot,
+      position,
+      uses: Some(random.word()),
+    },
+    5 | 6 => ForgeEdit::Change { position, forging },
+    7 => ForgeEdit::Remove { position },
+    _ => ForgeEdit::RemoveUnused,
+  }
+}
+
+fn unit_edit(save: &Save, random: &mut Random) -> UnitEdit {
+  let slot = random.below(6);
+  let (byte, word) = (random.byte(), random.word());
+  let stat = random.pick(&StatKind::ALL);
+  let skill = Skill::from_id(word % 120);
+  match random.below(19) {
+    0 | 1 => UnitEdit::Class(Class::from_id(byte % 90)),
+    2 => UnitEdit::Level(byte % 48),
+    3 => UnitEdit::Exp(byte),
+    4 => UnitEdit::Stat(stat, byte),
+    5 => UnitEdit::Growth(stat, byte),
+    6 => UnitEdit::CurrentHp(byte),
+    7 => {
+      let kinds = [ItemKind::Sword, ItemKind::Staff, ItemKind::Seal];
+      UnitEdit::WeaponExp(random.pick(&kinds), byte)
     }
-    13 => {
-      save.roster[unit].learn_skill(Skill::from_id(word));
-      true
+    8 => UnitEdit::Boots(byte),
+    9 => UnitEdit::Battles(word),
+    10 => UnitEdit::Victories(word),
+    11 => UnitEdit::Learn(Skill::from_id(word)),
+    12 => {
+      let known = save.roster()[0].repertoire();
+      UnitEdit::Forget(known.get(slot).copied().unwrap_or(skill))
     }
-    14 => {
-      let known = save.roster[unit].repertoire().to_vec();
-      if let Some(&skill) = known.get(slot) {
-        save.roster[unit].unlearn_skill(skill);
-      }
-      true
+    13 | 14 => {
+      let known = save.roster()[0].repertoire();
+      let known = known.get(random.below(8)).copied();
+      let skill = known.unwrap_or(skill);
+      UnitEdit::Skill { slot, skill }
     }
-    15..=17 => {
+    15 | 16 => {
       let item = Item::new(ItemType::from_id(word % 400));
-      save.roster[unit].set_item(slot, item).is_ok()
+      let item = (random.below(4) > 0).then_some(item);
+      UnitEdit::Item { slot, item }
     }
-    18 => save.roster[unit].clear_item(slot).is_ok(),
-    19 => save.roster[unit].equip(slot).is_ok(),
-    20 => save.roster[unit].set_growth(slot, byte).is_ok(),
-    21 => save.roster[unit].hp.set_total(byte).is_ok(),
-    22 => save.roster[unit].set_current_hp(byte).is_ok(),
-    23 => save.roster[unit].set_weapon_rank(slot, byte).is_ok(),
-    24 => save.roster[unit].set_boots_movement(byte).is_ok(),
-    25 => {
-      save.roster[unit].set_battles(word);
-      save.roster[unit].set_victories(word);
-      true
-    }
-    26 => {
-      let item = usize::from(random.word() % 400);
-      save.convoy.set_durability(item, word).is_ok()
-    }
-    27 | 28 => {
-      let base = ItemType::from_id(word % 200);
-      let (might, hit) = (random.signed(), random.signed());
-      let name = random.name();
-      save
-        .forge_and_store(base, name, might, hit, 0, None)
-        .is_ok()
-    }
-    29 => {
-      let (might, hit) = (random.signed(), random.signed());
-      let name = random.name();
-      save
-        .forge_unit_weapon(unit, slot, name, might, hit, 0)
-        .is_ok()
-    }
-    30 => save.forges.remove_forge(slot).is_some(),
-    31 => save.roster[unit].set_status(UnitStatus::Dead).is_ok(),
-    32 => save
-      .roster
-      .add_unit(Character::from_id(word % 60), Class::Fighter)
-      .is_ok(),
-    _ => {
-      let gender = Gender::Male;
-      save.roster[unit].set_gender(gender).is_ok()
-        && save.roster[unit].set_coordinates(byte, 0).is_ok()
-    }
-  };
-  Edit {
-    kind,
-    accepted,
-    context: format!("edit {kind} of unit {unit} with {byte} and {word}"),
+    _ => UnitEdit::Equip((slot < 5).then_some(slot)),
   }
 }
 
@@ -253,50 +432,61 @@ fn assert_same_structure(original: &[u8], written: &[u8], context: &str) {
 }
 
 /// What happened to the edits of one sample save.
+#[derive(Default)]
 struct Outcome {
-  /// How often each arm of [`edit`] changed the written file.
-  written: [usize; KINDS],
+  /// Edits that were tried.
+  tried: BTreeSet<&'static str>,
+  /// Edits that changed the written file.
+  written: BTreeSet<&'static str>,
   /// Rules that refused an edit.
   broken: Vec<Rule>,
 }
 
-/// Applies random edits to one sample save, starting over now and then.
+/// Makes random edits to one sample save, starting over now and then.
 fn run(raw: &[u8], mut random: Random) -> Outcome {
-  let mut outcome = Outcome {
-    written: [0; KINDS],
-    broken: Vec::new(),
-  };
+  let mut outcome = Outcome::default();
   let original = Save::from_bytes(raw).expect("parse save");
   let mut save = original.clone();
-  let mut previous = raw.to_vec();
+  let mut bytes = raw.to_vec();
   let mut stacked = 0;
   for step in 0..EDITS {
-    let mut draft = save.clone();
-    let edit = edit(&mut draft, &mut random);
-    let context = format!("step {step}: {}", edit.context);
-    match draft.check() {
-      Ok(checked) => {
-        let bytes = checked.as_bytes().to_vec();
-        assert_same_structure(raw, &bytes, &context);
-        let reopened = Save::from_bytes(&bytes).expect("save opens again");
-        let again = reopened.check().expect("save passes again");
-        assert_eq!(again.as_bytes(), bytes, "{context}");
-        if edit.accepted && bytes != previous {
-          outcome.written[edit.kind] += 1;
+    let edit = random_edit(&save, &mut random);
+    let context = format!("step {step}: {edit:?}");
+    let before = save.clone();
+    outcome.tried.insert(name(&edit));
+    match save.apply(&edit) {
+      Ok(applied) => {
+        let blocked = applied
+          .warnings
+          .iter()
+          .any(awakening::check::Problem::is_blocking);
+        assert!(!blocked, "{context}: accepted with a blocking problem");
+        if save == before {
+          continue;
         }
-        previous = bytes;
-        save = checked.into_save();
+        // Whatever is accepted can be written: this never finds a problem that
+        // the edit wasn't refused for.
+        let written = save.to_bytes().expect(&context);
+        assert_same_structure(raw, &written, &context);
+        let reopened = Save::from_bytes(&written).expect("save opens again");
+        let again = reopened.to_bytes().expect("save is written again");
+        assert_eq!(again, written, "{context}");
+        if written != bytes {
+          outcome.written.insert(name(&edit));
+        }
+        bytes = written;
         stacked += 1;
       }
-      Err(rejected) => {
-        let rules: Vec<Rule> = rejected.blocking().map(|p| p.rule).collect();
-        assert!(!rules.is_empty(), "{context}");
-        outcome.broken.extend(rules);
+      Err(err) => {
+        assert!(save == before, "{context}: refused, but changed the save");
+        if let Error::Rejected(rejected) = err {
+          outcome.broken.extend(rejected.blocking().map(|p| p.rule));
+        }
       }
     }
     if stacked == MAX_STACKED {
       save = original.clone();
-      previous = raw.to_vec();
+      bytes = raw.to_vec();
       stacked = 0;
     }
   }
@@ -304,7 +494,7 @@ fn run(raw: &[u8], mut random: Random) -> Outcome {
 }
 
 #[test]
-fn test_random_edits_never_write_an_invalid_save() {
+fn test_random_edits_are_refused_or_safe() {
   let outcomes: Vec<Outcome> = thread::scope(|scope| {
     let runs: Vec<_> = (0x0FED_1700..)
       .zip(SAVES)
@@ -315,13 +505,18 @@ fn test_random_edits_never_write_an_invalid_save() {
       .map(|run| run.join().expect("no edit breaks a save"))
       .collect()
   });
+  let all = |names: fn(&Outcome) -> &BTreeSet<&'static str>| {
+    outcomes
+      .iter()
+      .flat_map(names)
+      .copied()
+      .collect::<BTreeSet<_>>()
+  };
 
   // Guards against a test that passes because nothing happened.
-  for kind in 0..KINDS {
-    let count: usize = outcomes.iter().map(|o| o.written[kind]).sum();
-    let expected = !NEVER_WRITTEN.contains(&kind);
-    assert_eq!(count > 0, expected, "edit {kind} was written {count} times");
-  }
+  let every: BTreeSet<_> = SUPPORTED.into_iter().chain(DISABLED).collect();
+  assert_eq!(all(|o| &o.tried), every, "every kind of edit is tried");
+  assert_eq!(all(|o| &o.written), BTreeSet::from(SUPPORTED));
   for rule in [
     Rule::DisabledEdit,
     Rule::ReadsBack,

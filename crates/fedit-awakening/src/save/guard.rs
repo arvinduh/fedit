@@ -1,10 +1,12 @@
 //! Edits that fedit can't store correctly yet.
 //!
-//! [`Save::check`] compares each save with the state it was opened in, so one
-//! list here covers every setter. An entry stays until the matching writer is
-//! corrected.
+//! [`Save::apply`] compares each edited copy with the state the save was opened
+//! in, so one list here covers every kind of edit. An entry stays until the
+//! matching writer is corrected.
 
+use crate::save::ParalogueState;
 use crate::save::Save;
+use crate::save::campaign::PARALOGUE_COUNT;
 use crate::save::roster;
 
 impl Save {
@@ -36,6 +38,10 @@ impl Save {
       (
         self.supports != loaded.supports,
         "changing supports or marriages",
+      ),
+      (
+        self.paralogues() != loaded.paralogues(),
+        "changing paralogues",
       ),
     ]
     .into_iter()
@@ -81,6 +87,14 @@ impl Save {
         let state = u.battle_state()?;
         Some([state.coordinates(), state.pair_up_coordinates()])
       })
+      .collect()
+  }
+
+  /// What each state means is not confirmed: no sample save has a completed
+  /// paralogue, however far the story is.
+  fn paralogues(&self) -> Vec<Option<ParalogueState>> {
+    (1..=PARALOGUE_COUNT)
+      .map(|number| self.paralogue_state(number).ok())
       .collect()
   }
 

@@ -11,16 +11,24 @@ mod bookmark;
 mod campaign;
 pub mod check;
 pub mod convoy;
+pub mod edit;
 mod forge;
 mod guard;
 pub mod header;
 pub mod roster;
 pub mod social;
+#[cfg(test)]
+mod tests;
 pub(crate) mod utils;
 
 pub use avatar::AvatarCustomization;
-pub use check::CheckedSave;
 pub use check::Rejected;
+pub use edit::Applied;
+pub use edit::BattleEdit;
+pub use edit::Edit;
+pub use edit::ForgeEdit;
+pub use edit::Forging;
+pub use edit::UnitEdit;
 pub use header::Difficulty;
 pub use header::GameMode;
 pub use roster::Roster;
@@ -47,6 +55,20 @@ pub enum Error {
     gold: u32,
     /// Maximum allowed gold amount.
     max: u32,
+  },
+  /// Campaign renown exceeded the maximum allowable limit.
+  #[error("renown {renown} exceeds maximum {max}")]
+  RenownOutOfBounds {
+    /// Provided renown.
+    renown: u32,
+    /// Maximum allowed renown.
+    max: u32,
+  },
+  /// Play time exceeded the longest one a save can be given.
+  #[error("play time {time} exceeds maximum {}", PlayTime::MAX)]
+  PlayTimeOutOfBounds {
+    /// Provided play time.
+    time: PlayTime,
   },
   /// Permanent death is not permitted in Casual game mode.
   #[error("cannot kill or mark unit dead in casual mode")]
@@ -87,6 +109,9 @@ pub enum Error {
     /// Which change was refused.
     edit: &'static str,
   },
+  /// The edit breaks a rule, or can't be stored.
+  #[error(transparent)]
+  Rejected(#[from] Rejected),
   /// Unit group / battle map operation error.
   #[error(transparent)]
   Group(#[from] roster::groups::Error),
@@ -114,42 +139,39 @@ pub enum Error {
   /// Paralogue lifecycle error.
   #[error(transparent)]
   Paralogue(#[from] social::paralogue::Error),
+  /// Packed save didn't open as the same save.
+  #[error("the packed save doesn't match the edited save")]
+  PackedIncorrectly,
   /// Container decompression or packing error.
   #[error(transparent)]
   Compress(#[from] fedit_compress::Error),
 }
 
-/// An uncompressed, editable Fire Emblem Awakening save.
+/// An uncompressed Fire Emblem Awakening save.
 ///
-/// A `Save` is a draft: it can hold a state the game never produces, and it has
-/// no public way to become bytes. [`Save::check`] turns it into a
-/// [`CheckedSave`], which does.
-///
-/// ```compile_fail,E0624
-/// fn write(draft: &fedit_awakening::Save) {
-///   draft.to_bytes();
-/// }
-/// ```
-#[derive(Clone, Debug)]
+/// A `Save` is never worse than the file it was opened from: [`Save::apply`] and
+/// its variants are the only way to change one, and they refuse an edit that
+/// breaks a rule or can't be stored.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Save {
   /// Raw 192-byte preview header buffer.
   preview: [u8; header::preview::PREVIEW_LEN],
   /// Decompressed EDNI save payload buffer.
   payload: Vec<u8>,
-  /// Preview header as loaded, which the check compares against.
+  /// Preview header as loaded, which edits are compared against.
   loaded_preview: [u8; header::preview::PREVIEW_LEN],
-  /// Payload as loaded, which the check compares against.
+  /// Payload as loaded, which edits are compared against.
   loaded_payload: Vec<u8>,
   /// Resolved subsystem block index table.
   index: header::edni::EdniIndex,
   /// Encapsulated unit roster.
-  pub roster: Roster,
+  roster: Roster,
   /// Refined and forged weapons table (IFER).
-  pub forges: convoy::ForgeTable,
+  forges: convoy::ForgeTable,
   /// Owned convoy storage items.
-  pub convoy: convoy::Convoy,
+  convoy: convoy::Convoy,
   /// Army-wide support tracking table.
-  pub supports: SupportTable,
+  supports: SupportTable,
 }
 
 impl Save {
@@ -204,18 +226,32 @@ impl Save {
     })
   }
 
-  /// Repacks the save slot into a compressed PMOC container.
+  /// Packs the save into the contents of a save file.
   ///
-  /// Dynamically resizes subsystem blocks and recalculates EDNI offset tables
-  /// when units or forged weapons are added or removed.
-  ///
-  /// Only [`Save::check`] may call this, because nothing here looks at whether
-  /// the save is valid.
+  /// Every edit was already checked when it was made. The check runs once more
+  /// here, and the packed file is opened again, so that a mistake in fedit stops
+  /// the write instead of reaching the file.
   ///
   /// # Errors
   ///
-  /// Fails on compression error.
-  fn to_bytes(&self) -> Result<Vec<u8>, Error> {
+  /// Returns [`Error::Rejected`] if the check fails, or [`Error::Compress`] if
+  /// the save can't be packed.
+  pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
+    let payload = self.checked_payload()?;
+    let bytes = fedit_compress::repack(&self.preview, &payload)?;
+    let packed = fedit_compress::unpack(&bytes)?;
+    if packed.preview == self.preview && packed.payload == payload {
+      Ok(bytes)
+    } else {
+      Err(Error::PackedIncorrectly)
+    }
+  }
+
+  /// Serializes the payload, without checking it.
+  ///
+  /// Resizes the unit and forge blocks when units or forged weapons were added
+  /// or removed, and moves the pointers to every later block.
+  fn payload_bytes(&self) -> Vec<u8> {
     let mut head = self.payload[..self.index.unit_offset].to_vec();
     let tinu_bytes = self.roster.to_bytes();
     let ifer_bytes = self.forges.to_bytes();
@@ -273,8 +309,7 @@ impl Save {
     payload.extend_from_slice(&nart_bytes);
     payload.extend_from_slice(&d62_bytes);
     payload.extend_from_slice(tsve_bytes);
-
-    Ok(fedit_compress::repack(&self.preview, &payload)?)
+    payload
   }
 
   /// Returns a borrowed view over the preview header.
@@ -303,6 +338,12 @@ impl Save {
     )
   }
 
+  /// Returns the units in the camp.
+  #[must_use]
+  pub fn roster(&self) -> &Roster {
+    &self.roster
+  }
+
   /// Returns a reference to the forged weapons table.
   #[must_use]
   pub fn forges(&self) -> &convoy::ForgeTable {
@@ -313,6 +354,12 @@ impl Save {
   #[must_use]
   pub fn convoy(&self) -> &convoy::Convoy {
     &self.convoy
+  }
+
+  /// Returns the support ranks.
+  #[must_use]
+  pub fn supports(&self) -> &SupportTable {
+    &self.supports
   }
 
   /// Returns a reference to all unit groups across the save file.
@@ -348,14 +395,6 @@ impl Save {
   /// Returns an iterator over all player units across deployed battle units and reserve camp roster.
   pub fn all_player_units(&self) -> impl Iterator<Item = &roster::Unit> {
     self.roster.groups().blue().iter().chain(self.roster.iter())
-  }
-
-  /// Finds a unit in the roster by character name (case-insensitive).
-  pub fn find_unit_by_name_mut(
-    &mut self,
-    name: &str,
-  ) -> Option<&mut roster::Unit> {
-    self.roster.find_by_name_mut(name)
   }
 
   /// Finds a unit in the roster by character name (case-insensitive).

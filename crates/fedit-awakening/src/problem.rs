@@ -1,35 +1,35 @@
 //! Problems found in a save, and the fixes offered for them.
 //!
 //! These types name nothing from Awakening. The rules a game checks and the
-//! actions that fix them are type parameters, so another game can supply its
+//! edits that fix a problem are type parameters, so another game can supply its
 //! own.
 
 use std::fmt;
 
-/// Whether a problem stops a save from being written.
+/// Whether a problem stops the edit that causes it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Severity {
-  /// The save can't be written until the problem is gone.
+  /// The edit is refused.
   Block,
-  /// The save can be written, but the person should know.
+  /// The edit is made, but the person should know.
   Warn,
 }
 
-/// A change that would remove a problem.
+/// An edit that would solve a problem.
 ///
 /// Fixes are only ever offered. Nothing applies one without being told to.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Fix<A> {
+pub struct Fix<E> {
   /// What the fix does, in words.
   pub description: String,
-  /// The change itself.
-  pub action: A,
+  /// The edit itself.
+  pub edit: E,
 }
 
 /// Something wrong with a save.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Problem<R, A> {
-  /// Whether the problem stops the save from being written.
+pub struct Problem<R, E> {
+  /// Whether the problem stops the edit.
   pub severity: Severity,
   /// The rule that was broken.
   pub rule: R,
@@ -38,12 +38,12 @@ pub struct Problem<R, A> {
   /// What is wrong there.
   pub detail: String,
   /// Fixes for the problem, best first. Empty if there are none.
-  pub fixes: Vec<Fix<A>>,
+  pub fixes: Vec<Fix<E>>,
   /// Whether the save already had this problem when it was opened.
   pub existing: bool,
 }
 
-impl<R: PartialEq, A> Problem<R, A> {
+impl<R: PartialEq, E> Problem<R, E> {
   /// Returns whether both describe the same fault in the same place.
   #[must_use]
   pub fn is_same_fault(&self, other: &Self) -> bool {
@@ -53,15 +53,15 @@ impl<R: PartialEq, A> Problem<R, A> {
   }
 }
 
-impl<R, A> Problem<R, A> {
-  /// Returns whether the problem stops the save from being written.
+impl<R, E> Problem<R, E> {
+  /// Returns whether the problem stops the edit.
   #[must_use]
   pub fn is_blocking(&self) -> bool {
     self.severity == Severity::Block
   }
 }
 
-impl<R, A> fmt::Display for Problem<R, A> {
+impl<R, E> fmt::Display for Problem<R, E> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     write!(f, "{}: {}", self.subject, self.detail)
   }
