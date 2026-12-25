@@ -38,11 +38,11 @@ pub enum Error {
   #[error(transparent)]
   AwakeningSave(#[from] awakening::save::Error),
 
-  /// Fates chapter save could not be read.
+  /// Fates chapter save could not be read or edited.
   #[error(transparent)]
   Fates(#[from] fedit_fates::Error),
 
-  /// Echoes chapter save could not be read.
+  /// Echoes chapter save could not be read or edited.
   #[error(transparent)]
   Echoes(#[from] fedit_echoes::Error),
 
@@ -58,9 +58,9 @@ pub enum Error {
   #[error("this is not a save from a known game")]
   UnknownGame,
 
-  /// Save belongs to a game whose saves can't be edited yet.
-  #[error("fedit can only view {game} saves so far, not edit them")]
-  ViewOnly {
+  /// Save belongs to a game that this doesn't work for yet.
+  #[error("this doesn't work for {game} saves yet, only for Awakening")]
+  OnlyAwakening {
     /// Game the save belongs to.
     game: fedit_save::Game,
   },

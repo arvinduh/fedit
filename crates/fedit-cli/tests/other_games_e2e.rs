@@ -1,4 +1,4 @@
-//! End-to-end tests for viewing Fates and Echoes saves.
+//! End-to-end tests for viewing and editing Fates and Echoes saves.
 //!
 //! The saves come from the builders that the readers' own tests use.
 
@@ -65,22 +65,15 @@ impl SaveOnDisk {
     serde_json::from_str(&text).expect("output is JSON")
   }
 
-  /// Checks that every edit is refused and leaves nothing behind.
-  fn refuses_edits(&self, game: &str) {
+  /// Checks that a command is refused for a reason, and leaves nothing behind.
+  fn refuses(&self, command: &str, options: &[&str], reason: &str) {
     let original = fs::read(&self.file).expect("read the save");
-    for (command, options) in [
-      ("edit", &["--gold", "5", "--backup"][..]),
-      ("unit", &["--index", "0", "--hp", "5", "--backup"]),
-      ("convoy", &["--item", "1", "--uses", "5", "--backup"]),
-    ] {
-      let refused = self.run(command, options).expect_err("edit is refused");
-      let reason = format!("can only view {game} saves");
-      assert!(refused.contains(&reason), "{command}: {refused}");
-    }
+    let refused = self.run(command, options).expect_err("edit is refused");
+    assert!(refused.contains(reason), "{command} {options:?}: {refused}");
     assert_eq!(
       fs::read(&self.file).expect("read the save"),
       original,
-      "save is unchanged"
+      "{command} {options:?}: the save is unchanged"
     );
     let files = fs::read_dir(&self.dir).expect("list the directory");
     assert_eq!(files.count(), 1, "no backup of a save that wasn't edited");
@@ -246,9 +239,127 @@ fn views_an_echoes_save() {
 }
 
 #[test]
-fn refuses_to_edit_other_games() {
-  fates_save("fedit_edit_fates_test").refuses_edits("Fire Emblem Fates");
-  echoes_save("fedit_edit_echoes_test").refuses_edits("Fire Emblem Echoes");
+fn edits_a_fates_save() {
+  let save = fates_save("fedit_edit_fates_test");
+  let original = fs::read(&save.file).expect("read the save");
+  let options = ["--gold", "777", "--difficulty", "normal"];
+  save.view("edit", &[&options[..], &["--mode", "phoenix"]].concat());
+  assert_has(&save.view("inspect", &[]), &["777", "Normal", "Phoenix"]);
+
+  let brave_sword = ["--slot", "0", "--forge", "7"];
+  let skills = ["--equip-skills", ""];
+  let options = [&["--name", "tester", "--level", "20", "--exp", "0"][..]];
+  let options = [&options.concat()[..], &brave_sword, &skills].concat();
+  let printed = save.view("unit", &options);
+  assert_has(&printed, &["Updated Tester"]);
+  let unit = &save.json("roster")[0];
+  assert_eq!(unit["level"], 20, "level");
+  assert_eq!(unit["exp"], 0, "EXP");
+  assert_eq!(unit["items"][0]["slot"], 0, "slot of the weapon");
+  assert_eq!(unit["items"][0]["forge_or_uses"], 7, "forge level");
+  assert_eq!(unit["items"][0]["equipped"], true, "it stays equipped");
+  let none = serde_json::json!([]);
+  assert_eq!(unit["equipped_skills"], none, "no skills are equipped");
+
+  let skill = fedit_fates::Skill::ALL[0].name();
+  let typed = skill.to_lowercase();
+  save.view("unit", &["--index", "0", "--equip-skills", &typed]);
+  let equipped = &save.json("roster")[0]["equipped_skills"];
+  assert_eq!(*equipped, serde_json::json!([skill]), "skill by its name");
+
+  for _ in 0..3 {
+    save.view("restore", &[]);
+  }
+  assert_eq!(
+    fs::read(&save.file).expect("read the save"),
+    original,
+    "every edit can be taken back"
+  );
+}
+
+#[test]
+fn edits_an_echoes_save() {
+  let save = echoes_save("fedit_edit_echoes_test");
+  let options = ["--difficulty", "normal", "--silver", "9999", "--backup"];
+  let printed = save.view("edit", &options);
+  assert_has(&printed, &["Backup created"]);
+  assert!(save.file.with_extension("bak").exists(), "backup is there");
+  assert_has(
+    &save.view("inspect", &[]),
+    &["Normal", "1 gold, 9999 silver"],
+  );
+  save.view("edit", &["--gold", "999"]);
+  assert_has(&save.view("inspect", &[]), &["999 gold, 9999 silver"]);
+
+  let options = ["--name", "celica", "--level", "20", "--exp", "99"];
+  assert_has(&save.view("unit", &options), &["Updated Celica"]);
+  let unit = &save.json("roster")[1];
+  assert_eq!((&unit["level"], &unit["exp"]), (&20.into(), &99.into()));
+}
+
+#[test]
+fn refuses_edits_that_break_a_rule() {
+  let save = fates_save("fedit_break_fates_test");
+  save.refuses("edit", &["--gold", "1000000"], "more than the limit");
+  save.refuses("edit", &["--mode", "phoenix", "--backup"], "Phoenix");
+  let highest = ["--index", "0", "--level", "20"];
+  save.refuses("unit", &highest, "Add --fix");
+  save.refuses("unit", &["--index", "0", "--exp", "100"], "Add --fix");
+  save.refuses(
+    "unit",
+    &["--index", "0", "--equip-skills", "Aptitude, Aptitude"],
+    "Aptitude",
+  );
+  let forge = |level| ["--index", "0", "--slot", "0", "--forge", level];
+  save.refuses("unit", &forge("8"), "Brave Sword");
+  let printed = save.view("unit", &[&highest[..], &["--fix"]].concat());
+  assert_has(&printed, &["Fixed Tester", "Updated Tester"]);
+
+  let save = echoes_save("fedit_break_echoes_test");
+  save.refuses("edit", &["--gold", "70000", "--backup"], "Add --fix");
+  save.refuses("unit", &["--index", "0", "--level", "21"], "Add --fix");
+}
+
+#[test]
+fn refuses_options_that_a_game_does_not_have() {
+  let index = ["--index", "0"];
+  let save = fates_save("fedit_option_fates_test");
+  let game = "work for Fire Emblem Fates saves";
+  for options in [
+    &["--silver", "5"][..],
+    &["--gold", "5", "--avatar-name", "Bob"],
+    &["--difficulty", "lunatic-plus"],
+    &["--unlock-paralogue", "1"],
+    &["--play-time", "90"],
+  ] {
+    save.refuses("edit", options, game);
+  }
+  save.refuses("unit", &[&index[..], &["--hp", "5"]].concat(), "'--hp'");
+  save.refuses("convoy", &["--item", "1", "--uses", "5", "--backup"], game);
+  save.refuses("supports", &[], game);
+
+  let save = echoes_save("fedit_option_echoes_test");
+  save.refuses("edit", &["--mode", "classic"], "'--mode'");
+  let lunatic = ["--difficulty", "lunatic"];
+  save.refuses("edit", &lunatic, "'--difficulty lunatic'");
+  let forge = ["--slot", "0", "--forge", "1"];
+  save.refuses("unit", &[&index[..], &forge].concat(), "'--forge'");
+  save.refuses("convoy", &["--item", "1", "--uses", "5"], "for Awakening");
+}
+
+#[test]
+fn asks_which_unit_to_edit() {
+  let unit = echoes::Unit::default();
+  let save = echoes::Save {
+    groups: vec![(0, vec![unit.clone()]), (3, vec![unit])],
+    ..Default::default()
+  };
+  let save = SaveOnDisk::new("fedit_same_name_test", &save.container());
+  let name = save.json("roster")[1]["name"].clone();
+  let named = ["--name", name.as_str().expect("name is text")];
+  save.view("unit", &named);
+  let edit = [&named[..], &["--level", "2"]].concat();
+  save.refuses("unit", &edit, "Pick one with --index: 0, 1");
 }
 
 #[test]

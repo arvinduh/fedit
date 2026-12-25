@@ -40,5 +40,5 @@ pub use save_file::SaveFile;
 pub use saveset::SaveSet;
 pub use saveset::SlotKind;
 pub use saveset::SlotSummary;
-pub use write::write_global;
+pub use write::Packable;
 pub use write::write_save;

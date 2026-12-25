@@ -285,12 +285,12 @@ impl SaveSet {
   /// # Errors
   ///
   /// Returns [`error::Error::SlotNotFound`] if `Global` is not in this save set,
-  /// or any error from [`write::write_global`].
+  /// or any error from [`write::write_save`].
   pub fn save_global(
     &self,
     global: &awakening::GlobalSave,
   ) -> Result<(), error::Error> {
-    write::write_global(global, &self.slot_path("Global")?)?;
+    write::write_save(global, &self.slot_path("Global")?)?;
     Ok(())
   }
 

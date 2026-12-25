@@ -10,9 +10,74 @@ use std::io::Write;
 use std::path;
 use std::time;
 
+use awakening;
+use fedit_echoes;
+use fedit_fates;
+
 use crate::backup;
 use crate::error;
 use crate::manifest;
+
+/// A save, of any game, that can be written to a file.
+pub trait Packable {
+  /// Checks the save and packs it into the contents of a file.
+  ///
+  /// # Errors
+  ///
+  /// Fails if the save breaks a rule of its game, or can't be packed.
+  fn pack(&self) -> Result<Vec<u8>, error::Error>;
+
+  /// Checks that the contents of a file open as a save of this kind.
+  ///
+  /// # Errors
+  ///
+  /// Fails with the reason if they don't.
+  fn verify(file: &[u8]) -> Result<(), error::Error>;
+}
+
+impl Packable for awakening::Save {
+  fn pack(&self) -> Result<Vec<u8>, error::Error> {
+    Ok(self.to_bytes()?)
+  }
+
+  fn verify(file: &[u8]) -> Result<(), error::Error> {
+    Self::from_bytes(file)?;
+    Ok(())
+  }
+}
+
+impl Packable for awakening::GlobalSave {
+  fn pack(&self) -> Result<Vec<u8>, error::Error> {
+    Ok(self.to_bytes()?)
+  }
+
+  fn verify(file: &[u8]) -> Result<(), error::Error> {
+    Self::from_bytes(file)?;
+    Ok(())
+  }
+}
+
+impl Packable for fedit_fates::ChapterSave {
+  fn pack(&self) -> Result<Vec<u8>, error::Error> {
+    Ok(self.to_file()?)
+  }
+
+  fn verify(file: &[u8]) -> Result<(), error::Error> {
+    Self::from_file(file)?;
+    Ok(())
+  }
+}
+
+impl Packable for fedit_echoes::ChapterSave {
+  fn pack(&self) -> Result<Vec<u8>, error::Error> {
+    Ok(self.to_file()?)
+  }
+
+  fn verify(file: &[u8]) -> Result<(), error::Error> {
+    Self::from_file(file)?;
+    Ok(())
+  }
+}
 
 /// Writes a save to `target`, replacing any file there.
 ///
@@ -22,32 +87,11 @@ use crate::manifest;
 ///
 /// Returns [`error::Error`] if packing, the backup or the write fails, or if
 /// the written file doesn't read back.
-pub fn write_save(
-  save: &awakening::Save,
+pub fn write_save<S: Packable>(
+  save: &S,
   target: &path::Path,
 ) -> Result<Option<manifest::Snapshot>, error::Error> {
-  replace(target, &save.to_bytes()?, |written| {
-    awakening::Save::from_bytes(written)?;
-    Ok(())
-  })
-}
-
-/// Writes the `Global` save to `target`, replacing any file there.
-///
-/// Returns the backup of the replaced file, or `None` if there was no file.
-///
-/// # Errors
-///
-/// Returns [`error::Error`] if packing, the backup or the write fails, or if
-/// the written file doesn't read back.
-pub fn write_global(
-  global: &awakening::GlobalSave,
-  target: &path::Path,
-) -> Result<Option<manifest::Snapshot>, error::Error> {
-  replace(target, &global.to_bytes()?, |written| {
-    awakening::GlobalSave::from_bytes(written)?;
-    Ok(())
-  })
+  replace(target, &save.pack()?, S::verify)
 }
 
 /// Backs up `target`, then swaps in `bytes` once they pass `verify` on disk.
@@ -156,10 +200,7 @@ mod tests {
     let dir = test_dir("keeps_original");
     let target = dir.join("Chapter0");
     fs::write(&target, b"old").expect("write original");
-    let result = swap_in(&target, b"not a save", |written| {
-      awakening::Save::from_bytes(written)?;
-      Ok(())
-    });
+    let result = swap_in(&target, b"not a save", awakening::Save::verify);
     assert!(result.is_err(), "bad contents are refused");
     assert_eq!(fs::read(&target).expect("read target"), b"old");
     assert_eq!(
