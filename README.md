@@ -210,32 +210,38 @@ cargo run -p fedit-cli -- unpack Chapter0 -o payload.bin -p preview.bin --json
 cargo run -p fedit-cli -- repack payload.bin -p preview.bin -o repacked.sav
 ```
 
-### Launch Desktop Graphical Interface
+### Launch the Desktop App
 
-Launch the Tauri desktop UI to visually inspect and edit campaign saves:
+The desktop app edits _Awakening_ saves. It can't open _Fates_ or _Echoes_ saves
+yet. Build its interface once, and again after changing it, then start the app:
 
 ```bash
-# Launch empty interface (use Open Folder / Open File in toolbar)
+npm ci --prefix crates/fedit-gui/ui
+npm run build --prefix crates/fedit-gui/ui
 cargo run -p fedit-gui
 ```
 
-### Visual Assets & Custom Sprites
+Open the folder that holds `Chapter0`, `Global` and the other save files.
+Nothing is written until you press Save, which backs up each file before changing
+it. `fedit restore` brings a file back.
 
-The desktop application resolves visual assets from either a portable local
-`./assets/` folder (adjacent to the executable or repository root) or the system
-data directory (`%LOCALAPPDATA%\fedit\assets` on Windows,
+### Add the Game's Pictures
+
+`fedit` ships without the game's art. Without it, the app shows each unit's
+initial and plain icons for items. To add your own pictures, choose their folder
+under Save, "The game's pictures", or put them in `./assets/` or the system data
+directory (`%LOCALAPPDATA%\fedit\assets` on Windows,
 `~/.local/share/fedit/assets` on Linux,
-`~/Library/Application Support/fedit/assets` on macOS):
+`~/Library/Application Support/fedit/assets` on macOS). Each one can be a `.gif` or
+a `.png`:
 
-- `assets/portraits/{slug}.png`: Character portrait avatars (e.g. `chrom.png`).
-- `assets/skills/{slug}.png`: Skill badges (e.g. `aether.png`, `hp_plus_5.png`).
-- `assets/items/{slug}.png`: Weapon and item icons (e.g. `falchion.png`,
-  `sword.png`).
-- `assets/sprites/{slug}_{m|f}.png`: Class map sprites (e.g. `lord_m.png`),
-  recolored dynamically with the character's or Avatar's custom hair RGB.
-
-If assets are not present on disk, the interface gracefully falls back to
-clean vector initials badges and category glyphs.
+- `sprites/{class}_{character}`: A character's map sprite in a class (e.g.
+  `great_lord_chrom.gif`), or `sprites/{class}_{m|f}` for anyone in it.
+- `portraits/{character}`: The large picture on a unit's page (e.g. `chrom.png`).
+- `faces/{character}`: The small picture in lists.
+- `items/{item}`: An item's icon (e.g. `falchion.png`), or `items/{kind}` for
+  every item of a kind (e.g. `sword.png`).
+- `skills/{skill}`: A skill's icon (e.g. `aether.png`, `hp_plus_5.png`).
 
 ## Workspace Architecture
 
@@ -252,8 +258,10 @@ clean vector initials badges and category glyphs.
 - `crates/fedit-fates`: The same for FE14 chapter saves.
 - `crates/fedit-echoes`: The same for FE15 chapter saves.
 - `crates/fedit-cli`: Subcommand CLI host and atomic file persistence.
-- `crates/fedit-gui`: Desktop graphical interface built on Tauri v2 and Svelte 5
-  with Material 3 Expressive motion and typography.
+- `crates/fedit-app`: What the desktop app does, without its window: the open
+  folder, changes with undo, and what each screen shows.
+- `crates/fedit-gui`: The desktop app's window and screens, built on Tauri v2 and
+  Svelte 5.
 - `docs/game-crates.md`: Names and behavior that the three games' crates share.
 - `docs/invariants.md`: _Awakening_'s invariants, data constraints, and domain
   rules.

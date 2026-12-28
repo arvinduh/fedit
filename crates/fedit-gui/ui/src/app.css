@@ -1,0 +1,65 @@
+@font-face { font-family: "Inter Variable"; font-weight: 100 900; font-display: swap; src: url("@fontsource-variable/inter/files/inter-latin-opsz-normal.woff2") format("woff2"); }
+
+/* Every color comes from the character's own: the room, the paper, the ink and
+   the accent are the same hue at different strengths. */
+@property --tint { syntax: "<color>"; inherits: true; initial-value: #3a4f95; }
+:root {
+  color-scheme: light dark;
+  --tint: #3a4f95;
+  transition: --tint 0.7s cubic-bezier(0.2, 0, 0, 1);
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --out: cubic-bezier(0.16, 1, 0.3, 1);
+  --spring: linear(0, 0.269, 0.49, 0.662, 0.791, 0.883, 0.945, 0.985, 1.009, 1.022, 1.027, 1.027, 1.024, 1.02, 1.016, 1.013, 1.009, 1.006, 1.004, 1.003, 1.002, 1.001, 1, 1, 1);
+}
+body {
+  --room: light-dark(oklch(from var(--tint) 0.945 min(c * 0.2, 0.026) h), oklch(from var(--tint) 0.2 min(c * 0.3, 0.032) h));
+  --glow: light-dark(oklch(from var(--tint) 0.985 min(c * 0.08, 0.01) h), oklch(from var(--tint) 0.34 min(c * 0.5, 0.06) h));
+  --deep: light-dark(oklch(from var(--tint) 0.87 min(c * 0.42, 0.055) h), oklch(from var(--tint) 0.16 min(c * 0.3, 0.03) h));
+  --paper: light-dark(oklch(from var(--tint) 0.996 min(c * 0.02, 0.002) h), oklch(from var(--tint) 0.245 min(c * 0.2, 0.02) h));
+  --well: light-dark(oklch(from var(--tint) 0.966 min(c * 0.1, 0.012) h), oklch(from var(--tint) 0.285 min(c * 0.22, 0.024) h));
+  --line: light-dark(oklch(from var(--tint) 0.915 min(c * 0.1, 0.012) h), oklch(from var(--tint) 0.35 min(c * 0.2, 0.022) h));
+  --ink: light-dark(oklch(from var(--tint) 0.23 min(c * 0.3, 0.035) h), oklch(from var(--tint) 0.955 min(c * 0.06, 0.008) h));
+  --ink-2: light-dark(oklch(from var(--tint) 0.49 min(c * 0.25, 0.03) h), oklch(from var(--tint) 0.76 min(c * 0.15, 0.02) h));
+  --mark: light-dark(oklch(from var(--tint) 0.47 min(max(c, 0.09), 0.16) h), oklch(from var(--tint) 0.78 min(max(c, 0.09), 0.13) h));
+  --mark-2: light-dark(oklch(from var(--tint) 0.88 min(c * 0.4, 0.05) h), oklch(from var(--tint) 0.42 min(c * 0.6, 0.07) h));
+  --bad: light-dark(#b3261e, #ff9d94);
+  --shade: light-dark(oklch(from var(--tint) 0.42 min(c * 0.6, 0.07) h / 0.16), rgb(0 0 0 / 0.45));
+  --lift: 0 0 0 0.5px light-dark(oklch(from var(--tint) 0.5 0.04 h / 0.14), rgb(255 255 255 / 0.07)), 0 1px 2px var(--shade), 0 18px 48px -16px var(--shade);
+}
+/* Older system webviews can't work out those colors, so they get Chrom's. */
+@supports not (color: light-dark(oklch(from red l c h), red)) {
+  body {
+    --room: #e6ebf8; --glow: #f8faff; --deep: #c9d4f0; --paper: #fdfdff; --well: #f1f4fb; --line: #dfe3ee; --ink: #161b2c; --ink-2: #565d74; --mark: #3a4f95; --mark-2: #c7d3f6; --bad: #b3261e; --shade: rgb(44 60 120 / 0.16);
+    --lift: 0 0 0 0.5px rgb(44 60 120 / 0.14), 0 1px 2px var(--shade), 0 18px 48px -16px var(--shade);
+  }
+  @media (prefers-color-scheme: dark) {
+    body { --room: #10141f; --glow: #2a3454; --deep: #0b0e17; --paper: #1c202b; --well: #252a38; --line: #363c4c; --ink: #eff1f7; --ink-2: #aab0c2; --mark: #9db2f5; --mark-2: #3b4875; --bad: #ff9d94; --shade: rgb(0 0 0 / 0.45); }
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; min-width: 0; }
+html, body, #app { height: 100%; }
+body {
+  background: var(--room); color: var(--ink); overflow: hidden; overscroll-behavior: none;
+  font: 14px/1.4 "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-feature-settings: "cv11", "ss01"; letter-spacing: -0.006em; font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;
+}
+button, input, select { font: inherit; font-feature-settings: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; border-radius: 0; }
+button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; text-align: left; }
+input { outline: 0; caret-color: var(--mark); }
+input::selection { background: var(--mark-2); }
+::placeholder { color: var(--ink-2); opacity: 1; }
+:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; border-radius: 6px; }
+input:focus-visible { outline: 0; }
+h1 { font-weight: 650; letter-spacing: -0.04em; line-height: 1; }
+h2 { font-size: 13px; font-weight: 600; letter-spacing: -0.01em; }
+.quiet { font-size: 13px; color: var(--ink-2); transition: color 0.12s; }
+button.quiet:hover { color: var(--ink); }
+.num { font-variant-numeric: tabular-nums; }
+.sr { position: absolute; clip-path: inset(50%); }
+@keyframes appear { from { opacity: 0; } }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+
+@media (pointer: coarse) { input, select { font-size: 16px !important; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0ms !important; animation: none !important; } }
