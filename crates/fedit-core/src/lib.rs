@@ -5,8 +5,6 @@
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
-pub use awakening;
-
 pub mod assets;
 pub mod backup;
 pub mod error;

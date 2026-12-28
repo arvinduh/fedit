@@ -90,12 +90,12 @@ pub struct WeaponExp {
 
 /// An item a unit is carrying.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CarriedItem {
+pub struct HeldItem {
   /// Slot bytes.
   bytes: [u8; 5],
 }
 
-impl CarriedItem {
+impl HeldItem {
   /// Returns which item it is.
   #[must_use]
   pub const fn item(&self) -> item::ItemId {
@@ -442,9 +442,9 @@ impl Unit {
 
   /// Returns its carried items, with `None` for an empty slot.
   #[must_use]
-  pub fn inventory(&self) -> [Option<CarriedItem>; INVENTORY_LEN] {
+  pub fn inventory(&self) -> [Option<HeldItem>; INVENTORY_LEN] {
     self.inventory.map(|bytes| {
-      let carried = CarriedItem { bytes };
+      let carried = HeldItem { bytes };
       (carried.item() != item::ItemId(0)).then_some(carried)
     })
   }

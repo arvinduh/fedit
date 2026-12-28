@@ -2,27 +2,31 @@
 
 use std::slice;
 
-use fedit_awakening as awakening;
 use fedit_compress as compress;
 
-use awakening::BattleEdit;
-use awakening::Edit;
-use awakening::ForgeEdit;
-use awakening::Forging;
-use awakening::Save;
-use awakening::UnitEdit;
-use awakening::avatar::Rgb;
-use awakening::avatar::StatFocus;
-use awakening::check::Rule;
-use awakening::check::UnitId;
-use awakening::convoy::ItemType;
-use awakening::roster::Character;
-use awakening::roster::Class;
-use awakening::roster::Gender;
-use awakening::roster::Group;
-use awakening::roster::StatKind;
-use awakening::roster::UnitStatus;
-use awakening::save::Error;
+use fedit_awakening::BattleEdit;
+use fedit_awakening::Character;
+use fedit_awakening::Class;
+use fedit_awakening::ConvoyEdit;
+use fedit_awakening::Difficulty;
+use fedit_awakening::Edit;
+use fedit_awakening::Error;
+use fedit_awakening::Forging;
+use fedit_awakening::Group;
+use fedit_awakening::Item;
+use fedit_awakening::Mode;
+use fedit_awakening::ParalogueState;
+use fedit_awakening::PlayTime;
+use fedit_awakening::Rule;
+use fedit_awakening::Save;
+use fedit_awakening::StatKind;
+use fedit_awakening::SupportRank;
+use fedit_awakening::UnitEdit;
+use fedit_awakening::UnitId;
+use fedit_awakening::avatar::Rgb;
+use fedit_awakening::avatar::StatFocus;
+use fedit_awakening::roster::Gender;
+use fedit_awakening::roster::UnitStatus;
 
 const GLOBAL: &[u8] = include_bytes!("fixtures/20200831-225628/Global");
 const CHAPTER0: &[u8] = include_bytes!("fixtures/20200831-225628/Chapter0");
@@ -36,11 +40,9 @@ fn load(raw: &[u8]) -> Save {
 }
 
 fn index_of(save: &Save, character: Character) -> usize {
-  save
-    .roster()
-    .iter()
-    .position(|u| u.character() == character)
-    .expect("character in roster")
+  let id = save.find(character).expect("character in the army");
+  assert_eq!(id.group, Group::Camp, "{character} is in the camp");
+  id.index
 }
 
 /// Returns a save's file contents.
@@ -97,7 +99,8 @@ fn test_no_edit_write_preserves_every_byte() {
     assert!(before == after, "{name} changed without an edit");
   }
 
-  let global = awakening::GlobalSave::from_bytes(GLOBAL).expect("parse global");
+  let global =
+    fedit_awakening::GlobalSave::from_bytes(GLOBAL).expect("parse global");
   let written = global.to_bytes().expect("write global");
   assert_eq!(
     compress::unpack(GLOBAL).expect("unpack original"),
@@ -108,44 +111,47 @@ fn test_no_edit_write_preserves_every_byte() {
 #[test]
 fn test_supported_edits_are_written() {
   let mut save = load(MAP1);
-  save.edit(|draft| draft.set_gold(1234)).expect("set gold");
   save
-    .edit(|draft| draft.unit(UnitId::camp(0))?.set_level(5))
-    .expect("set level");
+    .edit(|draft| {
+      draft.set_gold(1234);
+      draft.unit(UnitId::camp(0))?.set_level(5);
+      Ok(())
+    })
+    .expect("set gold and level");
   let reloaded = load(&write(&save));
   assert_eq!(reloaded.gold(), 1234);
-  assert_eq!(reloaded.roster()[0].level(), 5);
+  assert_eq!(reloaded.group(Group::Camp)[0].level(), 5);
 }
 
 #[test]
 fn test_campaign_edits_refused() {
-  let mode = Edit::Mode(awakening::GameMode::Classic);
+  let mode = Edit::Mode(Mode::Classic);
   assert_refused(MAP1, "changing the game mode during a battle", &mode);
   assert_refused(CHAPTER0, "changing the chapter", &Edit::Chapter(12));
   for (raw, number, state, expected) in [
     (
       CHAPTER0,
       1,
-      awakening::ParalogueState::Completed,
+      ParalogueState::Completed,
       "completing a paralogue",
     ),
     (
       CHAPTER0,
       18,
-      awakening::ParalogueState::Unlocked,
+      ParalogueState::Unlocked,
       "changing SpotPass paralogues",
     ),
     (
       MAP1,
       1,
-      awakening::ParalogueState::Locked,
+      ParalogueState::Locked,
       "changing paralogues during a battle",
     ),
   ] {
     let paralogue = Edit::Paralogue { number, state };
     assert_refused(raw, expected, &paralogue);
   }
-  let difficulty = Edit::Difficulty(awakening::Difficulty::LunaticPlus);
+  let difficulty = Edit::Difficulty(Difficulty::LunaticPlus);
   assert!(
     load(CHAPTER0)
       .edit(|draft| draft.make(&difficulty))
@@ -155,7 +161,7 @@ fn test_campaign_edits_refused() {
 
 #[test]
 fn test_avatar_gender_edits_refused() {
-  let mut custom = load(CHAPTER0).avatar_customization().expect("read avatar");
+  let mut custom = load(CHAPTER0).avatar().expect("read avatar");
   custom.gender = Gender::Male;
   let expected = "changing the avatar's gender";
   assert_refused(CHAPTER0, expected, &Edit::Avatar(custom));
@@ -180,7 +186,7 @@ fn test_chroms_marriage_is_settled_after_chapter_11() {
     b,
     rank,
   };
-  let (none, s) = (awakening::SupportRank::None, awakening::SupportRank::S);
+  let (none, s) = (SupportRank::None, SupportRank::S);
   let expected = "changing Chrom's marriage after chapter 11";
   assert_refused(CHAPTER0, expected, &support(Character::RobinF, none));
   assert_refused(CHAPTER0, expected, &support(Character::Sumia, s));
@@ -202,11 +208,10 @@ fn test_chroms_marriage_is_settled_after_chapter_11() {
 #[test]
 fn test_unit_membership_edits_refused() {
   let expected = "adding, removing or replacing units";
-  let frederick = load(MAP1)
-    .deployed_units()
-    .iter()
-    .position(|u| u.character() == Character::Frederick)
-    .expect("Frederick deployed");
+  let frederick = load(MAP1).find(Character::Frederick);
+  let frederick = frederick.expect("Frederick is in the army");
+  assert_eq!(frederick.group, Group::Deployed, "on the map");
+  let frederick = frederick.index;
   let to = [31, 31];
   for (raw, edit) in [
     (
@@ -244,7 +249,7 @@ fn test_battle_map_edits_refused() {
   for group in [Group::Deployed, Group::Enemy] {
     let mut save = load(MAP1);
     let id = UnitId { group, index: 0 };
-    let result = save.edit(|draft| draft.unit(id)?.set_level(5));
+    let result = save.edit(|draft| draft.unit(id).map(drop));
     assert!(matches!(result, Err(Error::UnsupportedEdit { .. })));
   }
 }
@@ -277,7 +282,7 @@ fn changed_bytes(raw: &[u8], edit: &Edit) -> Vec<usize> {
 
 #[test]
 fn test_play_time_is_stored_in_frames() {
-  let time = awakening::PlayTime::from_secs(45_296);
+  let time = PlayTime::from_secs(45_296);
   let edit = Edit::PlayTime(time);
   let mut save = load(CHAPTER0);
   save.edit(|draft| draft.make(&edit)).expect("set play time");
@@ -295,10 +300,9 @@ fn test_play_time_is_stored_in_frames() {
 
 #[test]
 fn test_difficulty_changes_only_its_two_bytes() {
-  for (raw, difficulty) in [
-    (CHAPTER0, awakening::Difficulty::Normal),
-    (MAP0, awakening::Difficulty::Lunatic),
-  ] {
+  for (raw, difficulty) in
+    [(CHAPTER0, Difficulty::Normal), (MAP0, Difficulty::Lunatic)]
+  {
     let edit = Edit::Difficulty(difficulty);
     let changed = changed_bytes(raw, &edit);
     let bytes = unpacked(raw);
@@ -320,7 +324,7 @@ fn test_difficulty_changes_only_its_two_bytes() {
 
 #[test]
 fn test_mode_changes_only_its_two_bytes() {
-  let classic = Edit::Mode(awakening::GameMode::Classic);
+  let classic = Edit::Mode(Mode::Classic);
   let bytes = unpacked(CHAPTER0);
   let user = block(&bytes, *b"RESU");
   let changed = changed_bytes(CHAPTER0, &classic);
@@ -330,7 +334,7 @@ fn test_mode_changes_only_its_two_bytes() {
 
   let mut save = load(CHAPTER0);
   save.edit(|draft| draft.make(&classic)).expect("set mode");
-  let casual = Edit::Mode(awakening::GameMode::Casual);
+  let casual = Edit::Mode(Mode::Casual);
   save
     .edit(|draft| draft.make(&casual))
     .expect("set mode back");
@@ -341,17 +345,14 @@ fn test_mode_changes_only_its_two_bytes() {
 fn test_paralogue_changes_only_its_state() {
   let lock = Edit::Paralogue {
     number: 1,
-    state: awakening::ParalogueState::Locked,
+    state: ParalogueState::Locked,
   };
   assert_eq!(changed_bytes(CHAPTER0, &lock).len(), 1);
 }
 
 #[test]
 fn test_removing_convoy_item_empties_only_its_slot() {
-  let remove = Edit::Convoy {
-    item: ItemType::from_id(1),
-    uses: 0,
-  };
+  let remove = Edit::Convoy(ConvoyEdit::Remove(Item::BronzeSword));
   let changed = changed_bytes(CHAPTER0, &remove);
   let slot = block(&unpacked(CHAPTER0), *b"NART") + 7 + 2;
   assert_eq!(changed, [slot], "48 uses fit the low byte");
@@ -360,8 +361,8 @@ fn test_removing_convoy_item_empties_only_its_slot() {
 #[test]
 fn test_forging_convoy_item_moves_it() {
   let mut save = load(CHAPTER0);
-  let forge = Edit::Forge(ForgeEdit::Stored {
-    item: ItemType::from_id(2),
+  let forge = Edit::Convoy(ConvoyEdit::Forge {
+    item: Item::from_id(2),
     forging: forging("Copy"),
   });
   save.edit(|draft| draft.make(&forge)).expect("forge weapon");
@@ -374,7 +375,7 @@ fn test_forging_convoy_item_moves_it() {
 #[test]
 fn test_avatar_changes_only_its_record_and_header_name() {
   for raw in [CHAPTER0, MAP1] {
-    let mut custom = load(raw).avatar_customization().expect("read avatar");
+    let mut custom = load(raw).avatar().expect("read avatar");
     custom.name = "Morgan".to_string();
     custom.build = 2;
     custom.hair_color = Rgb::new(1, 2, 3);
@@ -393,7 +394,7 @@ fn test_avatar_changes_only_its_record_and_header_name() {
     save.edit(|draft| draft.make(&edit)).expect("set avatar");
     let reloaded = load(&write(&save));
     assert_eq!(reloaded.preview().avatar_name(), "Morgan");
-    assert_eq!(reloaded.avatar_customization().expect("read"), custom);
+    assert_eq!(reloaded.avatar().expect("read"), custom);
   }
 }
 
@@ -410,12 +411,12 @@ fn avatar_record(bytes: &[u8]) -> usize {
 fn test_asset_and_flaw_change_two_bytes_and_the_stats() {
   let original = load(CHAPTER0);
   let robin = index_of(&original, Character::RobinF);
-  let mut custom = original.avatar_customization().expect("read avatar");
+  let mut custom = original.avatar().expect("read avatar");
   let record = avatar_record(&unpacked(CHAPTER0));
   let stored = &unpacked(CHAPTER0)[record + 26..record + 28];
   assert!(stored.iter().all(|raw| (1..=8).contains(raw)));
   let neutral = |kind: StatKind| {
-    let stat = original.roster()[robin].stat(kind);
+    let stat = original.group(Group::Camp)[robin].stat(kind);
     let index = StatKind::ALL.iter().position(|k| *k == kind);
     let index = index.expect("one of eight stats");
     let base = stat.base().cast_signed();
@@ -433,14 +434,15 @@ fn test_asset_and_flaw_change_two_bytes_and_the_stats() {
     .expect("set asset and flaw");
   let bytes = unpacked(&write(&save));
   assert_eq!(bytes[record + 26..record + 28], [6, 1]);
-  let unit = &save.roster()[robin];
+  let unit = &save.group(Group::Camp)[robin];
   assert_eq!(unit.hp.base().cast_signed(), hp - 3);
   assert_eq!(unit.luck.base().cast_signed(), luck + 4);
   assert_eq!(unit.current_hp(), unit.max_hp());
-  assert_eq!(unit.growths(), original.roster()[robin].growths());
+  assert_eq!(unit.growths(), original.group(Group::Camp)[robin].growths());
   // Lucina is Robin's child here, and her record repeats both.
   let reloaded = load(&write(&save));
-  let lucina = &reloaded.roster()[index_of(&reloaded, Character::Lucina)];
+  let lucina =
+    &reloaded.group(Group::Camp)[index_of(&reloaded, Character::Lucina)];
   let mother = lucina.parents().expect("Lucina's parents").mother;
   assert_eq!(mother.character, Character::RobinF);
   assert_eq!((mother.asset, mother.flaw), (custom.asset, custom.flaw));
@@ -452,7 +454,7 @@ fn test_asset_and_flaw_change_two_bytes_and_the_stats() {
 #[test]
 fn test_out_of_range_avatar_values_rejected() {
   let mut save = load(CHAPTER0);
-  let current = save.avatar_customization().expect("read avatar");
+  let current = save.avatar().expect("read avatar");
   let mut cases = vec![current; 5];
   cases[0].name = String::new();
   cases[1].name = "ThirteenChars".to_string();
@@ -471,8 +473,8 @@ fn test_forging_in_battle_save_moves_later_blocks() {
   let mut save = load(MAP1);
   let forges = save.forges().len();
   let items = save.convoy().len();
-  let forge = Edit::Forge(ForgeEdit::New {
-    base: ItemType::IronSword,
+  let forge = Edit::Convoy(ConvoyEdit::AddForged {
+    base: Item::IronSword,
     forging: forging("New"),
     uses: None,
   });

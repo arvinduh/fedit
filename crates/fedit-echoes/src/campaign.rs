@@ -5,13 +5,13 @@
 //! they are.
 
 use std::fmt;
-use std::time;
 
 use fedit_save;
 use fedit_save::text;
 
 use crate::army;
 use crate::error;
+use crate::save::Save;
 
 /// Tag of the campaign block.
 pub(crate) const TAG: fedit_save::Tag = fedit_save::Tag(*b"2RSU");
@@ -123,7 +123,7 @@ impl fmt::Display for Marks {
 /// Holds every byte of the block once: values with a known meaning under their
 /// names, and the bytes between them as they are.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Campaign {
+pub(crate) struct Campaign {
   /// Play time in frames.
   frames: u32,
   /// Bytes after the play time.
@@ -311,43 +311,43 @@ impl Campaign {
   pub(crate) const fn set_joint_marks(&mut self, marks: Marks) {
     self.joint_marks = marks;
   }
+}
 
-  /// Returns the play time.
-  ///
-  /// The game counts frames, at 60 a second.
+impl Save {
+  /// Returns how long the playthrough has taken.
   #[must_use]
-  pub const fn play_time(&self) -> time::Duration {
-    time::Duration::from_secs(self.frames as u64 / 60)
+  pub const fn play_time(&self) -> fedit_save::PlayTime {
+    fedit_save::PlayTime::from_frames(self.campaign.frames)
   }
 
   /// Returns the difficulty setting.
   #[must_use]
   pub const fn difficulty(&self) -> Difficulty {
-    self.difficulty
+    self.campaign.difficulty
   }
 
   /// Returns the army being played.
   #[must_use]
-  pub const fn army(&self) -> army::Army {
-    self.army
+  pub const fn current_army(&self) -> army::Army {
+    self.campaign.army
   }
 
   /// Returns the act the story is in, where 6 comes after the main story.
   #[must_use]
   pub const fn act(&self) -> u8 {
-    self.act
+    self.campaign.act
   }
 
   /// Returns how many turns the whole campaign has taken.
   #[must_use]
   pub const fn turns(&self) -> u16 {
-    self.turns
+    self.campaign.turns
   }
 
   /// Returns how many turns this act has taken.
   #[must_use]
   pub const fn act_turns(&self) -> u16 {
-    self.act_turns
+    self.campaign.act_turns
   }
 
   /// Returns the month as the save numbers it.
@@ -355,13 +355,13 @@ impl Campaign {
   /// The first month of a year appears to be 0.
   #[must_use]
   pub const fn month(&self) -> u8 {
-    self.month
+    self.campaign.month
   }
 
   /// Returns the year of the Valentian calendar, such as 401.
   #[must_use]
   pub const fn year(&self) -> u16 {
-    self.year
+    self.campaign.year
   }
 
   /// Returns the money both armies share once they have joined.
@@ -369,7 +369,7 @@ impl Campaign {
   /// It is nothing until then.
   #[must_use]
   pub const fn joint_marks(&self) -> Marks {
-    self.joint_marks
+    self.campaign.joint_marks
   }
 
   /// Returns whether both armies are known to share a purse by now.
@@ -378,7 +378,8 @@ impl Campaign {
   /// only counts once there is money in the purse.
   #[must_use]
   pub fn has_joint_purse(&self) -> bool {
-    self.act >= JOINT_ACT || self.joint_marks != Marks::default()
+    self.campaign.act >= JOINT_ACT
+      || self.campaign.joint_marks != Marks::default()
   }
 
   /// Returns the money each army had of its own before they joined.
@@ -386,19 +387,19 @@ impl Campaign {
   /// Public saves don't settle which is Alm's and which is Celica's.
   #[must_use]
   pub const fn army_marks(&self) -> [Marks; 2] {
-    self.army_marks
+    self.campaign.army_marks
   }
 
   /// Returns the name the player goes by, which can be empty.
   #[must_use]
   pub fn player_name(&self) -> String {
-    self.player_name.to_string()
+    self.campaign.player_name.to_string()
   }
 
   /// Returns the message shown to other players, which can be empty.
   #[must_use]
   pub fn greeting(&self) -> String {
-    self.greeting.to_string()
+    self.campaign.greeting.to_string()
   }
 }
 

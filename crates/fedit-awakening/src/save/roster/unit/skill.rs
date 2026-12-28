@@ -8,8 +8,6 @@ use std::fmt;
 /// Strongly typed skill enumeration for Fire Emblem: Awakening.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Skill {
-  /// Empty or unassigned skill slot.
-  None,
   /// HP +5.
   HpPlus5,
   /// Strength +2.
@@ -221,7 +219,6 @@ impl Skill {
   )]
   pub(crate) const fn from_raw(raw: u16) -> Self {
     match raw {
-      0 => Self::None,
       0x01 => Self::HpPlus5,
       0x02 => Self::StrengthPlus2,
       0x03 => Self::MagicPlus2,
@@ -345,7 +342,6 @@ impl Skill {
   )]
   pub(crate) const fn raw_id(self) -> u16 {
     match self {
-      Self::None => 0,
       Self::HpPlus5 => 0x01,
       Self::StrengthPlus2 => 0x02,
       Self::MagicPlus2 => 0x03,
@@ -457,7 +453,6 @@ impl Skill {
   )]
   pub const fn name(self) -> &'static str {
     match self {
-      Self::None => "None",
       Self::HpPlus5 => "HP +5",
       Self::StrengthPlus2 => "Strength +2",
       Self::MagicPlus2 => "Magic +2",
@@ -560,12 +555,6 @@ impl Skill {
       Self::Unknown(_) => "Unknown Skill",
     }
   }
-
-  /// Returns true if this skill represents an empty slot.
-  #[must_use]
-  pub const fn is_none(self) -> bool {
-    matches!(self, Self::None)
-  }
 }
 
 impl fmt::Display for Skill {
@@ -583,14 +572,9 @@ mod tests {
 
   #[test]
   fn test_skill_roundtrip_and_properties() {
-    assert_eq!(Skill::from_raw(0), Skill::None);
-    assert_eq!(Skill::None.raw_id(), 0);
-    assert!(Skill::None.is_none());
-
     assert_eq!(Skill::from_raw(0x48), Skill::Aether);
     assert_eq!(Skill::Aether.raw_id(), 0x48);
     assert_eq!(Skill::Aether.name(), "Aether");
-    assert!(!Skill::Aether.is_none());
 
     assert_eq!(Skill::from_raw(0x54), Skill::Galeforce);
     assert_eq!(Skill::Galeforce.raw_id(), 0x54);

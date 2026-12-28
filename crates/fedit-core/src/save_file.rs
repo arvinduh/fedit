@@ -3,7 +3,7 @@
 //! Owns telling the games apart and handing the file to the right crate, so
 //! callers never have to guess. Files of an unknown game are refused.
 
-use awakening;
+use fedit_awakening;
 use fedit_compress;
 use fedit_echoes;
 use fedit_fates;
@@ -15,13 +15,13 @@ use crate::error;
 #[derive(Debug)]
 pub enum SaveFile {
   /// Awakening chapter or battle save.
-  Awakening(Box<awakening::Save>),
+  Awakening(Box<fedit_awakening::Save>),
   /// Awakening `Global` file.
-  AwakeningGlobal(Box<awakening::GlobalSave>),
+  AwakeningGlobal(Box<fedit_awakening::GlobalSave>),
   /// Fates chapter save.
-  Fates(Box<fedit_fates::ChapterSave>),
+  Fates(Box<fedit_fates::Save>),
   /// Echoes chapter save.
-  Echoes(Box<fedit_echoes::ChapterSave>),
+  Echoes(Box<fedit_echoes::Save>),
 }
 
 impl SaveFile {
@@ -41,18 +41,19 @@ impl SaveFile {
       fedit_save::Game::detect(&index).ok_or(error::Error::UnknownGame)?;
     Ok(match (game, container.kind) {
       (fedit_save::Game::Awakening, fedit_compress::ContainerKind::Global) => {
-        let global = awakening::GlobalSave::from_bytes(file)?;
+        let global = fedit_awakening::GlobalSave::from_bytes(file)?;
         Self::AwakeningGlobal(Box::new(global))
       }
       (fedit_save::Game::Awakening, fedit_compress::ContainerKind::Slot) => {
-        Self::Awakening(Box::new(awakening::Save::from_bytes(file)?))
+        let save = fedit_awakening::Save::from_container(&container)?;
+        Self::Awakening(Box::new(save))
       }
       (fedit_save::Game::Fates, _) => {
-        let save = fedit_fates::ChapterSave::from_container(container)?;
+        let save = fedit_fates::Save::from_container(&container)?;
         Self::Fates(Box::new(save))
       }
       (fedit_save::Game::Echoes, _) => {
-        let save = fedit_echoes::ChapterSave::from_container(container)?;
+        let save = fedit_echoes::Save::from_container(&container)?;
         Self::Echoes(Box::new(save))
       }
     })
@@ -75,7 +76,7 @@ impl SaveFile {
   /// # Errors
   ///
   /// Fails if the save is from another game, or if this is a `Global` file.
-  pub fn into_awakening(self) -> Result<awakening::Save, error::Error> {
+  pub fn into_awakening(self) -> Result<fedit_awakening::Save, error::Error> {
     match self {
       Self::Awakening(save) => Ok(*save),
       Self::AwakeningGlobal(_) => Err(error::Error::NotSlotSave),

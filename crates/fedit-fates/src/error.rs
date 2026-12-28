@@ -58,6 +58,15 @@ pub enum Error {
     /// Value found.
     value: u8,
   },
+  /// Two lists of units are for the same group.
+  #[error("the group {group} is in the save twice")]
+  RepeatedGroup {
+    /// The group.
+    group: roster::Group,
+  },
+  /// Writing the save without a change would give another file.
+  #[error("the save holds something fedit doesn't understand")]
+  Unaccounted,
   /// The edit breaks a rule, or can't be stored.
   #[error(transparent)]
   Rejected(#[from] check::Rejected),
@@ -76,9 +85,9 @@ pub enum Error {
     count: usize,
   },
   /// An edit was for a unit that isn't in the save.
-  #[error("there is no unit {}", .id.0)]
+  #[error("there is no unit at {id}")]
   NoSuchUnit {
-    /// Place the unit was looked for.
+    /// Where the unit was looked for.
     id: roster::UnitId,
   },
   /// An edit would equip skill 0, which stands for an empty slot.

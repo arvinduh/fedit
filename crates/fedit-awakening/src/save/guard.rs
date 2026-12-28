@@ -4,6 +4,7 @@
 //! in, so one list here covers every kind of edit. An entry stays until the
 //! matching writer is corrected.
 
+use crate::save::Difficulty;
 use crate::save::ParalogueState;
 use crate::save::Save;
 use crate::save::roster;
@@ -21,12 +22,19 @@ impl Save {
   pub(crate) fn disabled_edits(&self, loaded: &Self) -> Vec<&'static str> {
     [
       (
-        self.preview().mode() != loaded.preview().mode() && self.is_bookmark(),
+        self.difficulty() != loaded.difficulty()
+          && [self, loaded]
+            .iter()
+            .any(|save| save.difficulty() == Difficulty::LunaticPlus),
+        "changing to or from Lunatic+",
+      ),
+      (
+        self.mode() != loaded.mode() && self.is_bookmark(),
         "changing the game mode during a battle",
       ),
       (
-        self.preview().mode() != loaded.preview().mode()
-          && !self.dead_units().is_empty(),
+        self.mode() != loaded.mode()
+          && !self.group(roster::Group::Fallen).is_empty(),
         "changing the game mode while units have fallen",
       ),
       (self.chapter() != loaded.chapter(), "changing the chapter"),
@@ -78,7 +86,7 @@ impl Save {
 
   /// Gender also depends on the class, Morgan and supports.
   fn avatar_gender_changed(&self, loaded: &Self) -> bool {
-    let gender = |s: &Self| s.avatar_customization().ok().map(|a| a.gender);
+    let gender = |s: &Self| s.avatar().ok().map(|a| a.gender);
     let avatars = |s: &Self| -> Vec<u16> {
       s.all_units()
         .filter(|u| u.character().is_robin())
@@ -91,9 +99,9 @@ impl Save {
   /// A unit's group stands for its status, and moving it to another group is
   /// not decoded.
   fn unit_status_lost(&self) -> bool {
-    let mode = self.preview().mode();
+    let mode = self.mode();
     roster::Group::ALL.into_iter().any(|group| {
-      let mut units = self.groups().group(group).iter();
+      let mut units = self.group(group).iter();
       units.any(|u| u.status() != group.status(mode, u.character()))
     })
   }
@@ -101,21 +109,16 @@ impl Save {
   /// The rest of a new unit's record is not decoded.
   fn unit_ids(&self) -> [Vec<u16>; 6] {
     roster::Group::ALL.map(|group| {
-      let units = self.groups().group(group);
+      let units = self.group(group);
       units.iter().map(roster::Unit::raw_id).collect()
     })
   }
 
   /// The size and terrain of the battle map are not decoded, nor is what marks
   /// two units on one tile as a pair.
-  fn unit_positions(&self) -> Vec<Option<[[u8; 2]; 2]>> {
-    self
-      .all_units()
-      .map(|u| {
-        let state = u.battle_state()?;
-        Some([state.coordinates(), state.pair_up_coordinates()])
-      })
-      .collect()
+  fn unit_positions(&self) -> Vec<[Option<(u8, u8)>; 2]> {
+    let positions = |u: &roster::Unit| [u.position(), u.partner_position()];
+    self.all_units().map(positions).collect()
   }
 
   /// Returns whether `test` holds for a paralogue whose state changed, given its
@@ -136,6 +139,6 @@ impl Save {
   pub(crate) fn all_units(&self) -> impl Iterator<Item = &roster::Unit> {
     roster::Group::ALL
       .into_iter()
-      .flat_map(|group| self.groups().group(group))
+      .flat_map(|group| self.group(group))
   }
 }

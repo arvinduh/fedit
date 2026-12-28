@@ -16,6 +16,8 @@ models, save file serialization, unit mutation, and game state transitions.
 - **Nothing silent:** An edit changes only what it names. Follow-up changes, such
   as unequipping a weapon, are offered as fixes. Each fix is an `Edit`, which is
   a change as a value, so it can be shown first and made with `Draft::make`.
+- **Shared with the other games:** `docs/game-crates.md` lists what works the same
+  way in the crates for Fates and Echoes.
 
 ## 1. Character & Biological Gender Invariants
 
@@ -110,10 +112,16 @@ models, save file serialization, unit mutation, and game state transitions.
   Defense, Resistance) are bounded between 0 and 80.
 - **Stat Growths:** Points gained from leveling are stored as a signed byte.
   Einherjar can have negative ones, but edits can't create them.
-- **Play Time:** Stored as frames, 60 for each second.
+- **Level And Experience:** Levels start at 1 and stop at 20, or at 30 for classes
+  that can't promote. Experience stops at 99.
+- **Movement:** Boots add up to 91, so that even the fastest class stays below 100.
+- **Gold And Renown:** Up to 999,999 each.
+- **Play Time:** Stored as frames, 60 for each second, up to 999:59:59.
+- **Values Past A Limit:** A save that has one still opens. An edit can't add one,
+  and the closest allowed value is offered as a fix.
 - **Army Size:** The game's limit isn't known. Real saves hold up to 55 units, and
   the file has room for 255 in each group.
 - **Weapon Ranks:** Weapon proficiency exp is bounded between 0 and 90, which is
   rank A.
-- **Item Durability:** Uses byte is masked to 12 bits (`0..=4095`). Values
-  exceeding 4095 return `Error::DurabilityOverflow`.
+- **Item Durability:** Uses are stored in 12 bits, so more than 4095 return
+  `ItemError::TooManyUses`.

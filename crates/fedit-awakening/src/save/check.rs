@@ -8,8 +8,8 @@ use fedit_save::problem;
 
 use crate::save::Edit;
 use crate::save::Save;
-use crate::save::blocks;
 use crate::save::roster;
+use crate::save::roster::UnitId;
 
 mod rules;
 mod supports;
@@ -21,6 +21,14 @@ pub enum Rule {
   DisabledEdit,
   /// The save reads back exactly as it was written.
   ReadsBack,
+  /// The file select header says the same as the campaign.
+  HeaderMatches,
+  /// The gold is an amount the game lets the player hold.
+  GoldLimit,
+  /// The renown is an amount the game counts to.
+  RenownLimit,
+  /// The play time is one the game can show.
+  PlayTimeLimit,
   /// Edits only use classes, skills and items that fedit knows.
   KnownId,
   /// Chrom and exactly one Robin are in the army.
@@ -37,6 +45,10 @@ pub enum Rule {
   ClassUsual,
   /// The level is one the class can reach.
   LevelLimit,
+  /// The experience is below that of the next level.
+  ExpLimit,
+  /// The bonus from Boots doesn't take movement past its limit.
+  BootsLimit,
   /// Stats are within the class's caps.
   StatCap,
   /// Current HP is between 1 and the maximum.
@@ -61,30 +73,12 @@ pub enum Rule {
   SkillLearned,
   /// No skill is equipped twice.
   SkillOnce,
+  /// Empty skill slots come after the filled ones.
+  SkillGap,
   /// Forged items refer to a weapon in the forge table.
   ForgeExists,
   /// The forge table's entries are valid.
   ForgeTable,
-}
-
-/// Where a unit is in a save.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct UnitId {
-  /// The unit's group.
-  pub group: roster::Group,
-  /// The unit's position in the group, from 0.
-  pub index: usize,
-}
-
-impl UnitId {
-  /// Identifies a unit in the camp.
-  #[must_use]
-  pub const fn camp(index: usize) -> Self {
-    Self {
-      group: roster::Group::Camp,
-      index,
-    }
-  }
 }
 
 /// A problem in an Awakening save.
@@ -96,99 +90,72 @@ pub type Fix = problem::Fix<Edit>;
 /// An edit that was refused, with the problems it would have caused.
 pub type Rejected = problem::Rejected<Rule, Edit>;
 
-impl Save {
-  /// Lists what is wrong with the save.
-  ///
-  /// These are only warnings, because an edit that would cause anything worse is
-  /// refused. Problems that were already in the save when it was opened are
-  /// included, and don't stop edits.
-  #[must_use]
-  pub fn problems(&self) -> Vec<Problem> {
-    let loaded = match self.as_loaded() {
-      Ok(loaded) => loaded,
-      Err(detail) => {
-        return vec![Problem::block(Rule::ReadsBack, "save", detail)];
-      }
-    };
-    let existing = rules::find(&loaded);
-    let mut problems: Vec<Problem> = self
-      .disabled_edits(&loaded)
-      .into_iter()
-      .map(|edit| {
-        let detail = format!("{edit} is disabled until fedit can store it");
-        Problem::block(Rule::DisabledEdit, "save", detail)
-      })
-      .collect();
-    let mut found = rules::find(self);
-    // Data fedit doesn't know is kept as it is, so it's only a problem when an
-    // edit adds it.
-    found.retain(|problem| {
-      let is_old = existing.iter().any(|old| old.is_same_fault(problem));
-      problem.rule != Rule::KnownId || !is_old
-    });
-    problem::mark_existing(&mut found, &existing);
-    problems.extend(found);
-    problems
-  }
+/// Lists what is wrong with a save, and which of it was there when it was
+/// opened.
+pub(super) fn problems(save: &Save) -> Vec<Problem> {
+  let mut problems = rules::find(save);
+  // A save that was just read has nothing to be compared with.
+  let Some(opened) = &save.opened else {
+    return problems;
+  };
+  let existing = rules::find(opened);
+  // Data fedit doesn't know is kept as it is, so it's only a problem when an
+  // edit adds it.
+  problems.retain(|problem| {
+    let is_old = existing.iter().any(|old| old.is_same_fault(problem));
+    problem.rule != Rule::KnownId || !is_old
+  });
+  problem::mark_existing(&mut problems, &existing);
+  let disabled = save.disabled_edits(opened).into_iter().map(|edit| {
+    let detail = format!("{edit} is disabled until fedit can store it");
+    Problem::block(Rule::DisabledEdit, "save", detail)
+  });
+  disabled.chain(problems).collect()
+}
 
-  /// Returns the save as it was when it was opened.
-  fn as_loaded(&self) -> Result<Self, String> {
-    Self::from_parts(self.loaded_preview, self.loaded_payload.clone())
-      .map_err(|err| format!("the opened save can't be read again: {err}"))
+/// Writes a save, reads it again, and checks that it holds the same values.
+pub(super) fn read_back(save: &Save) -> Result<(), String> {
+  let container = save.container();
+  let container =
+    container.map_err(|err| format!("it can't be stored: {err}"))?;
+  let stored = Save::read(&container);
+  let stored =
+    stored.map_err(|err| format!("it can't be read again: {err}"))?;
+  match first_difference(save, &stored) {
+    Some(part) => Err(format!("{part} would not be stored correctly")),
+    None => Ok(()),
   }
+}
 
-  /// Serializes the payload, and checks that it holds every value in the save.
-  pub(super) fn stored_correctly(&self) -> Result<(), String> {
-    let payload = self
-      .payload_bytes()
-      .map_err(|err| format!("it can't be stored: {err}"))?;
-    let stored = Self::from_parts(self.preview, payload)
-      .map_err(|err| format!("it can't be opened again: {err}"))?;
-    match self.first_difference(&stored) {
-      Some(part) => Err(format!("{part} would not be stored correctly")),
-      None => Ok(()),
-    }
-  }
-
-  /// Names the first part whose values differ between two saves.
-  fn first_difference(&self, other: &Self) -> Option<String> {
-    if self.preview != other.preview {
-      return Some("the header".to_string());
-    }
-    let tags = |save: &Self| {
-      let tags = save.blocks.blocks().map(|block| block.tag());
-      tags.collect::<Vec<_>>()
-    };
-    if tags(self) != tags(other) {
-      return Some("the list of blocks".to_string());
-    }
-    let changed = self.blocks.blocks().find(|block| {
-      let tag = block.tag();
-      !blocks::REBUILT.contains(&tag) && other.blocks.get(tag) != Some(*block)
-    });
-    if let Some(block) = changed {
-      return Some(format!("block {}", block.tag()));
-    }
-    for group in roster::Group::ALL {
-      let ours = self.groups().group(group);
-      let theirs = other.groups().group(group);
-      if ours.len() != theirs.len() {
-        return Some(format!("the {group} units"));
-      }
-      if let Some(index) =
-        ours.iter().zip(theirs).position(|(a, b)| !a.same_values(b))
-      {
-        return Some(rules::unit_name(self, UnitId { group, index }));
-      }
-    }
+/// Names the first part whose values differ between two saves.
+fn first_difference(save: &Save, other: &Save) -> Option<String> {
+  let parts = [
+    ("the header", save.preview == other.preview),
+    ("the campaign", save.campaign == other.campaign),
+    ("the progress of a map", save.maps == other.maps),
     // The table also keeps the entry count it was opened with, which is
     // replaced when it's written.
-    if self.forges.iter().ne(other.forges.iter()) {
-      return Some("the forge table".to_string());
-    }
-    if self.convoy != other.convoy {
-      return Some("the convoy".to_string());
-    }
-    None
+    (
+      "a forged weapon",
+      save.forges.iter().eq(other.forges.iter()),
+    ),
+    ("the convoy", save.convoy == other.convoy),
+    (
+      "another block",
+      save.frame.blocks().eq(other.frame.blocks()),
+    ),
+  ];
+  if let Some((part, _)) = parts.iter().find(|(_, is_same)| !is_same) {
+    return Some((*part).to_string());
   }
+  roster::Group::ALL.into_iter().find_map(|group| {
+    let (ours, theirs) = (save.group(group), other.group(group));
+    if ours.len() != theirs.len() {
+      return Some(format!("the group {group}"));
+    }
+    let mut pairs = ours.iter().zip(theirs);
+    let index = pairs.position(|(a, b)| !a.same_values(b))?;
+    let id = UnitId { group, index };
+    Some(format!("{} ({id})", ours[index].name()))
+  })
 }

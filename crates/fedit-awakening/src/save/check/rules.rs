@@ -4,11 +4,12 @@
 //! from those the save was opened with is up to the caller.
 
 use crate::save::Edit;
+use crate::save::PlayTime;
 use crate::save::Save;
 use crate::save::UnitEdit;
+use crate::save::campaign;
 use crate::save::check::Problem;
 use crate::save::check::Rule;
-use crate::save::check::UnitId;
 use crate::save::check::supports;
 use crate::save::convoy;
 use crate::save::roster;
@@ -17,6 +18,14 @@ use crate::save::roster::Class;
 use crate::save::roster::Group;
 use crate::save::roster::Skill;
 use crate::save::roster::Unit;
+use crate::save::roster::UnitId;
+
+/// Highest experience a unit can have before it gains a level.
+const MAX_EXP: u8 = 99;
+
+/// Most movement that Boots can add, for which even the fastest class stays
+/// below 100.
+const MAX_BOOTS: u8 = 91;
 
 /// Weapon experience at rank A, the highest rank.
 const MAX_WEAPON_EXP: u8 = 90;
@@ -26,23 +35,26 @@ const TONIC_HP: u8 = 5;
 
 /// Finds everything wrong with a save.
 pub(super) fn find(save: &Save) -> Vec<Problem> {
-  let mut problems = Vec::new();
+  let mut problems = campaign(save);
   problems.extend(army(save));
   problems.extend(forge_table(save));
   problems.extend(convoy_items(save));
   problems.extend(supports::find(save));
   for group in Group::ALL {
-    for (index, unit) in save.groups().group(group).iter().enumerate() {
+    for (index, unit) in save.group(group).iter().enumerate() {
       let id = UnitId { group, index };
-      let name = unit_name(save, id);
+      // Units can share a name, so the place has to be part of it.
+      let name = format!("{} ({id})", unit.name());
       problems.extend(items(save, unit, id, &name));
       problems.extend(unknown_ids(unit, &name));
-      problems.extend(weapon_ranks(unit, &name));
       // Enemies and allies follow rules of their own, such as extra HP on
       // higher difficulties.
       if group.is_army() {
         problems.extend(class(unit, &name));
         problems.extend(level(unit, id, &name));
+        problems.extend(exp(unit, id, &name));
+        problems.extend(weapon_exp(unit, id, &name));
+        problems.extend(boots(unit, id, &name));
         problems.extend(stats(unit, &name));
         problems.extend(current_hp(save, unit, id, &name));
         problems.extend(skills(unit, id, &name));
@@ -62,20 +74,51 @@ fn with_fix(
   problem.with_fix(description, Edit::Unit(unit, edit))
 }
 
-/// Names a unit by character and place, since enemies share one name.
-pub(super) fn unit_name(save: &Save, id: UnitId) -> String {
-  let name = save
-    .groups()
-    .group(id.group)
-    .get(id.index)
-    .map_or("Unknown".into(), Unit::display_name);
-  format!("{name} ({} unit {})", id.group, id.index)
+/// Checks what belongs to the whole playthrough.
+fn campaign(save: &Save) -> Vec<Problem> {
+  let mut problems = Vec::new();
+  for (value, edit) in save.preview().differences(save) {
+    let detail = format!("the {value} differs from the campaign's");
+    let problem = Problem::block(Rule::HeaderMatches, "header", detail);
+    problems.push(problem.with_fix("use the campaign's", edit));
+  }
+  let limits = [
+    (
+      Rule::GoldLimit,
+      "gold",
+      save.gold(),
+      campaign::MAX_GOLD,
+      Edit::Gold(campaign::MAX_GOLD),
+    ),
+    (
+      Rule::RenownLimit,
+      "renown",
+      save.renown(),
+      campaign::MAX_RENOWN,
+      Edit::Renown(campaign::MAX_RENOWN),
+    ),
+  ];
+  for (rule, subject, amount, max, edit) in limits {
+    if amount > max {
+      let detail = format!("{amount} is more than the limit of {max}");
+      let problem = Problem::block(rule, subject, detail);
+      problems.push(problem.with_fix(format!("set it to {max}"), edit));
+    }
+  }
+  let (time, max) = (save.play_time(), PlayTime::MAX);
+  if time > max {
+    let detail = format!("{time} is more than the limit of {max}");
+    let problem = Problem::block(Rule::PlayTimeLimit, "play time", detail);
+    problems
+      .push(problem.with_fix(format!("set it to {max}"), Edit::PlayTime(max)));
+  }
+  problems
 }
 
 /// Checks who is in the army.
 fn army(save: &Save) -> Vec<Problem> {
   let army: Vec<Character> =
-    save.groups().army().map(Unit::character).collect();
+    save.roster.groups().army().map(Unit::character).collect();
   let mut problems = Vec::new();
   if !army.contains(&Character::Chrom) {
     problems.push(Problem::block(Rule::StoryUnits, "army", "Chrom is missing"));
@@ -87,14 +130,10 @@ fn army(save: &Save) -> Vec<Problem> {
   }
   let max = roster::MAX_ROSTER_CAPACITY;
   for group in Group::ALL {
-    let count = save.groups().group(group).len();
+    let count = save.group(group).len();
     if count > max {
       let detail = format!("{count} units is more than the limit of {max}");
-      problems.push(Problem::block(
-        Rule::ArmySize,
-        format!("{group} units"),
-        detail,
-      ));
+      problems.push(Problem::block(Rule::ArmySize, group.to_string(), detail));
     }
   }
 
@@ -147,7 +186,7 @@ fn forge_table(save: &Save) -> Vec<Problem> {
     if save.forges.iter().take(index).any(same_position) {
       report(name.clone(), "its position is already taken".to_string());
     }
-    let base = convoy::ItemType::from_id(forge.weapon_id());
+    let base = convoy::Item::from_id(forge.weapon_id());
     if !base.is_forgeable() {
       report(name.clone(), format!("{base} can't be forged"));
     }
@@ -169,7 +208,7 @@ fn forge_table(save: &Save) -> Vec<Problem> {
 /// What an item id in a save stands for.
 enum ItemRef {
   /// An item of a known type, or a forged weapon made from one.
-  Known(convoy::ItemType),
+  Known(convoy::Item),
   /// A forged weapon that isn't in the forge table.
   MissingForge(usize),
   /// An id fedit doesn't know.
@@ -177,7 +216,7 @@ enum ItemRef {
 }
 
 /// Looks up an item, following forged weapons to what they were made from.
-fn resolve(save: &Save, item: convoy::Item) -> ItemRef {
+fn resolve(save: &Save, item: convoy::HeldItem) -> ItemRef {
   let id = usize::from(item.id());
   if (save.convoy.regular_count()..save.convoy.total_count()).contains(&id) {
     let position = id - save.convoy.regular_count();
@@ -185,17 +224,21 @@ fn resolve(save: &Save, item: convoy::Item) -> ItemRef {
       .forges
       .get(position)
       .map_or(ItemRef::MissingForge(position), |forge| {
-        ItemRef::Known(convoy::ItemType::from_id(forge.weapon_id()))
+        ItemRef::Known(convoy::Item::from_id(forge.weapon_id()))
       });
   }
-  match item.item_type() {
-    convoy::ItemType::Unknown(_) => ItemRef::Unknown,
+  match item.item() {
+    convoy::Item::Unknown(_) => ItemRef::Unknown,
     known => ItemRef::Known(known),
   }
 }
 
 /// Checks that an item id stands for something.
-fn item_id(save: &Save, item: convoy::Item, subject: &str) -> Option<Problem> {
+fn item_id(
+  save: &Save,
+  item: convoy::HeldItem,
+  subject: &str,
+) -> Option<Problem> {
   match resolve(save, item) {
     ItemRef::Known(_) => None,
     ItemRef::MissingForge(position) => {
@@ -228,20 +271,36 @@ fn items(save: &Save, unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
     .flatten()
     .filter_map(|item| item_id(save, *item, name))
     .collect();
-  if let Some(item) = unit.equipped_slot().and_then(|slot| unit.item(slot))
-    && let ItemRef::Known(base) = resolve(save, *item)
-    && !unit.class().can_use(base.kind())
-    && !matches!(unit.class(), Class::Unknown(_))
-  {
-    let detail = format!("a {} can't use the equipped {base}", unit.class());
-    problems.push(with_fix(
+  let equipped = unit.equipped_slot().and_then(|slot| unit.item(slot));
+  let detail = equipped.and_then(|item| match resolve(save, *item) {
+    ItemRef::Known(base) if can_equip(unit.class(), base) => None,
+    ItemRef::Known(base) => {
+      Some(format!("a {} can't use the equipped {base}", unit.class()))
+    }
+    ItemRef::Unknown => {
+      let item = item.id();
+      Some(format!(
+        "item {item} is equipped, and fedit doesn't know what it is"
+      ))
+    }
+    // This is a problem of its own already.
+    ItemRef::MissingForge(_) => None,
+  });
+  problems.extend(detail.map(|detail| {
+    with_fix(
       Problem::block(Rule::EquippedItem, name, detail),
       "unequip it",
       id,
       UnitEdit::Equip(None),
-    ));
-  }
+    )
+  }));
   problems
+}
+
+/// Returns whether a class can equip an item, as far as fedit knows.
+fn can_equip(class: Class, item: convoy::Item) -> bool {
+  let is_known = !matches!(class, Class::Unknown(_));
+  item.is_equippable() && (!is_known || class.can_use(item.kind()))
 }
 
 /// Checks a unit's class and skills for ids fedit doesn't know.
@@ -251,7 +310,8 @@ fn unknown_ids(unit: &Unit, name: &str) -> Vec<Problem> {
     let detail = format!("has class {id}, which fedit doesn't know");
     problems.push(Problem::block(Rule::KnownId, name, detail));
   }
-  for skill in unit.skills().iter().chain(unit.repertoire()) {
+  let equipped = unit.equipped_skills().into_iter().flatten();
+  for skill in equipped.chain(unit.learned_skills().iter().copied()) {
     if let Skill::Unknown(id) = skill {
       let detail = format!("has skill {id}, which fedit doesn't know");
       problems.push(Problem::block(Rule::KnownId, name, detail));
@@ -261,18 +321,35 @@ fn unknown_ids(unit: &Unit, name: &str) -> Vec<Problem> {
 }
 
 /// Checks a unit's weapon experience.
-fn weapon_ranks(unit: &Unit, name: &str) -> Vec<Problem> {
-  unit
-    .weapon_ranks()
-    .iter()
-    .filter(|&&exp| exp > MAX_WEAPON_EXP)
-    .map(|exp| {
-      let detail = format!(
-        "{exp} weapon experience is above the limit of {MAX_WEAPON_EXP}"
-      );
-      Problem::block(Rule::WeaponRank, name, detail)
-    })
-    .collect()
+fn weapon_exp(unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
+  let max = MAX_WEAPON_EXP;
+  let all = roster::WEAPON_KINDS.into_iter().zip(*unit.weapon_exp());
+  let too_high = all.filter(|&(_, exp)| exp > max).map(|(kind, exp)| {
+    let detail =
+      format!("{exp} {kind:?} experience is more than the limit of {max}");
+    with_fix(
+      Problem::block(Rule::WeaponRank, name, detail),
+      format!("set it to {max}"),
+      id,
+      UnitEdit::WeaponExp(kind, max),
+    )
+  });
+  too_high.collect()
+}
+
+/// Checks a unit's extra movement.
+fn boots(unit: &Unit, id: UnitId, name: &str) -> Option<Problem> {
+  let (bonus, max) = (unit.boots(), MAX_BOOTS);
+  (bonus > max).then(|| {
+    let detail =
+      format!("{bonus} extra movement is more than the limit of {max}");
+    with_fix(
+      Problem::block(Rule::BootsLimit, name, detail),
+      format!("set it to {max}"),
+      id,
+      UnitEdit::Boots(max),
+    )
+  })
 }
 
 /// Checks that a unit can have its class.
@@ -319,25 +396,45 @@ fn is_usual(class: Class, character: Character) -> bool {
 
 /// Checks a unit's level against its class.
 fn level(unit: &Unit, id: UnitId, name: &str) -> Option<Problem> {
-  let max = unit.class().max_level()?;
-  (unit.level() > max).then(|| {
-    let detail = format!(
-      "level {} is above the {} limit of {max}",
-      unit.level(),
-      unit.class()
-    );
+  let (level, class) = (unit.level(), unit.class());
+  let limit = class.max_level().unwrap_or(roster::MAX_LEVEL);
+  let target = level.clamp(1, limit);
+  if level == target {
+    return None;
+  }
+  let detail = if level == 0 {
+    "level 0 is below the lowest level".to_string()
+  } else {
+    format!("level {level} is above the limit of {limit} for {class}")
+  };
+  Some(with_fix(
+    Problem::block(Rule::LevelLimit, name, detail),
+    format!("set the level to {target}"),
+    id,
+    UnitEdit::Level(target),
+  ))
+}
+
+/// Checks a unit's experience.
+fn exp(unit: &Unit, id: UnitId, name: &str) -> Option<Problem> {
+  let (exp, max) = (unit.exp(), MAX_EXP);
+  (exp > max).then(|| {
     with_fix(
-      Problem::block(Rule::LevelLimit, name, detail),
-      format!("lower it to {max}"),
+      Problem::block(
+        Rule::ExpLimit,
+        name,
+        format!("{exp} EXP is more than the limit of {max}"),
+      ),
+      format!("set the EXP to {max}"),
       id,
-      UnitEdit::Level(max),
+      UnitEdit::Exp(max),
     )
   })
 }
 
 /// Checks a unit's stats against the caps of its class.
 fn stats(unit: &Unit, name: &str) -> Vec<Problem> {
-  let bonus = if unit.skills().contains(&Skill::LimitBreaker) {
+  let bonus = if unit.equipped_skills().contains(&Some(Skill::LimitBreaker)) {
     10
   } else {
     0
@@ -398,27 +495,43 @@ fn current_hp(
 
 /// Checks a unit's equipped skills.
 fn skills(unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
+  let slots = unit.equipped_skills();
+  let equipped: Vec<Skill> = slots.into_iter().flatten().collect();
+  let mut once = equipped.clone();
+  let mut seen = Vec::new();
+  once.retain(|skill| {
+    let is_new = !seen.contains(skill);
+    seen.push(*skill);
+    is_new
+  });
   let mut problems = Vec::new();
-  let equipped = unit.skills();
-  for (slot, skill) in equipped.into_iter().enumerate() {
-    if skill.is_none() || matches!(skill, Skill::Unknown(_)) {
+  if once != equipped {
+    let mut left = equipped.iter().enumerate();
+    let twice = left.find(|(slot, skill)| equipped[..*slot].contains(skill));
+    let skill = twice.map_or("a skill", |(_, skill)| skill.name());
+    let detail = format!("{skill} is equipped twice");
+    let problem = Problem::block(Rule::SkillOnce, name, detail);
+    let edit = UnitEdit::Skills(once.clone());
+    problems.push(with_fix(problem, "keep each skill once", id, edit));
+  }
+  let gap = slots.iter().skip_while(|slot| slot.is_some());
+  if gap.flatten().next().is_some() {
+    let detail = "an empty skill slot comes before a filled one";
+    let problem = Problem::block(Rule::SkillGap, name, detail);
+    let edit = UnitEdit::Skills(once.clone());
+    problems.push(with_fix(problem, "close the gap", id, edit));
+  }
+  for skill in &once {
+    if matches!(skill, Skill::Unknown(_)) || unit.has_learned(*skill) {
       continue;
     }
-    let clear = UnitEdit::Skill {
-      slot,
-      skill: Skill::None,
-    };
-    if equipped[..slot].contains(&skill) {
-      let detail = format!("{} is equipped twice", skill.name());
-      let problem = Problem::block(Rule::SkillOnce, name, detail);
-      problems.push(with_fix(problem, "remove the copy", id, clear));
-    } else if !unit.has_learned(skill) {
-      let detail = format!("{} is equipped but not learned", skill.name());
-      let problem = Problem::block(Rule::SkillLearned, name, detail);
-      let learn = UnitEdit::Learn(skill);
-      let problem = with_fix(problem, "learn it", id, learn);
-      problems.push(with_fix(problem, "unequip it", id, clear));
-    }
+    let detail = format!("{} is equipped but not learned", skill.name());
+    let problem = Problem::block(Rule::SkillLearned, name, detail);
+    let learn = UnitEdit::Learn(*skill);
+    let problem = with_fix(problem, "learn it", id, learn);
+    let others = once.iter().copied().filter(|other| other != skill);
+    let without = UnitEdit::Skills(others.collect());
+    problems.push(with_fix(problem, "unequip it", id, without));
   }
   problems
 }

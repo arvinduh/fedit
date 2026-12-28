@@ -10,7 +10,7 @@ use std::io::Write;
 use std::path;
 use std::time;
 
-use awakening;
+use fedit_awakening;
 use fedit_echoes;
 use fedit_fates;
 
@@ -35,7 +35,7 @@ pub trait Packable {
   fn verify(file: &[u8]) -> Result<(), error::Error>;
 }
 
-impl Packable for awakening::Save {
+impl Packable for fedit_awakening::Save {
   fn pack(&self) -> Result<Vec<u8>, error::Error> {
     Ok(self.to_bytes()?)
   }
@@ -46,7 +46,7 @@ impl Packable for awakening::Save {
   }
 }
 
-impl Packable for awakening::GlobalSave {
+impl Packable for fedit_awakening::GlobalSave {
   fn pack(&self) -> Result<Vec<u8>, error::Error> {
     Ok(self.to_bytes()?)
   }
@@ -57,24 +57,24 @@ impl Packable for awakening::GlobalSave {
   }
 }
 
-impl Packable for fedit_fates::ChapterSave {
+impl Packable for fedit_fates::Save {
   fn pack(&self) -> Result<Vec<u8>, error::Error> {
-    Ok(self.to_file()?)
+    Ok(self.to_bytes()?)
   }
 
   fn verify(file: &[u8]) -> Result<(), error::Error> {
-    Self::from_file(file)?;
+    Self::from_bytes(file)?;
     Ok(())
   }
 }
 
-impl Packable for fedit_echoes::ChapterSave {
+impl Packable for fedit_echoes::Save {
   fn pack(&self) -> Result<Vec<u8>, error::Error> {
-    Ok(self.to_file()?)
+    Ok(self.to_bytes()?)
   }
 
   fn verify(file: &[u8]) -> Result<(), error::Error> {
-    Self::from_file(file)?;
+    Self::from_bytes(file)?;
     Ok(())
   }
 }
@@ -200,7 +200,7 @@ mod tests {
     let dir = test_dir("keeps_original");
     let target = dir.join("Chapter0");
     fs::write(&target, b"old").expect("write original");
-    let result = swap_in(&target, b"not a save", awakening::Save::verify);
+    let result = swap_in(&target, b"not a save", fedit_awakening::Save::verify);
     assert!(result.is_err(), "bad contents are refused");
     assert_eq!(fs::read(&target).expect("read target"), b"old");
     assert_eq!(

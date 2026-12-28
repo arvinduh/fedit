@@ -5,7 +5,7 @@
 use std::io;
 use std::path;
 
-use awakening;
+use fedit_awakening;
 use fedit_compress;
 use fedit_echoes;
 use fedit_fates;
@@ -30,13 +30,9 @@ pub enum Error {
   #[error("Manifest format error: {0}")]
   Json(#[from] serde_json::Error),
 
-  /// Fire Emblem save domain or format error.
+  /// Awakening save could not be read or edited.
   #[error(transparent)]
-  Awakening(#[from] awakening::Error),
-
-  /// Fire Emblem save campaign error.
-  #[error(transparent)]
-  AwakeningSave(#[from] awakening::save::Error),
+  Awakening(#[from] fedit_awakening::Error),
 
   /// Fates chapter save could not be read or edited.
   #[error(transparent)]
@@ -78,7 +74,7 @@ pub enum Error {
 
   /// Fire Emblem global save error.
   #[error(transparent)]
-  AwakeningGlobal(#[from] awakening::global::Error),
+  AwakeningGlobal(#[from] fedit_awakening::global::Error),
 
   /// Save set directory not found or not a directory.
   #[error("Path '{path}' is not a valid directory")]

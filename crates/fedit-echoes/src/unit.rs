@@ -184,6 +184,12 @@ impl Unit {
     self.main[EXP] = exp;
   }
 
+  /// Returns the name the player knows it by, which is the character's.
+  #[must_use]
+  pub fn name(&self) -> String {
+    self.character().to_string()
+  }
+
   /// Returns which character it is.
   #[must_use]
   pub fn character(&self) -> character::CharacterId {
@@ -274,7 +280,7 @@ impl Unit {
   /// The game lets a unit hold one item, and the second slot is empty in every
   /// public save.
   #[must_use]
-  pub const fn items(&self) -> &[Option<held::HeldItem>; 2] {
+  pub const fn inventory(&self) -> &[Option<held::HeldItem>; 2] {
     &self.items
   }
 

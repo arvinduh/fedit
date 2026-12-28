@@ -4,10 +4,10 @@
 //! bookmark saves (Map0/Map1), guarding chapter bosses, recruitment targets,
 //! and story anchors.
 
+use crate::save::BATTLE_MAP;
 use crate::save::Error;
+use crate::save::Mode;
 use crate::save::Save;
-use crate::save::blocks;
-use crate::save::header::config::GameMode;
 use crate::save::roster;
 
 impl Save {
@@ -17,25 +17,7 @@ impl Save {
   /// save made after a chapter can still list those that fought in it.
   #[must_use]
   pub fn is_bookmark(&self) -> bool {
-    self.blocks.get(blocks::BATTLE_MAP).is_some()
-  }
-
-  /// Returns read-only deployed player combatants on the active battle grid.
-  #[must_use]
-  pub fn bookmark_deployed_units(&self) -> &[roster::Unit] {
-    self.roster.groups().blue()
-  }
-
-  /// Returns read-only enemy combatants on the active battle grid.
-  #[must_use]
-  pub fn bookmark_enemy_units(&self) -> &[roster::Unit] {
-    self.roster.groups().red()
-  }
-
-  /// Returns read-only allied/partner combatants on the active battle grid.
-  #[must_use]
-  pub fn bookmark_ally_units(&self) -> &[roster::Unit] {
-    self.roster.groups().green()
+    self.other_blocks().any(|(tag, _)| tag == BATTLE_MAP)
   }
 
   /// Deploys a unit from camp reserves onto the battle grid in a bookmark save.
@@ -191,7 +173,7 @@ impl Save {
     if !self.is_bookmark() {
       return Err(Error::NotABookmarkSave);
     }
-    let is_casual = self.preview().mode() == GameMode::Casual;
+    let is_casual = self.mode() == Mode::Casual;
     self
       .roster
       .groups_mut()

@@ -2,14 +2,16 @@
 //!
 //! Owns the partitioning of all six character groups stored in the save file:
 //! Group 0 (Blue deployed), Group 1 (Red enemies), Group 2 (Green allies),
-//! Group 3 (Main campaign reserves), Group 4 (Dead units), and Group 5 (Other).
+//! Group 3 (Main campaign reserves), Group 4 (fallen units), and Group 5 (Other).
 
-use crate::save::header::config;
+use std::fmt;
+
+use crate::save::campaign;
 use crate::save::roster::unit;
 
 /// Encapsulated unit collections across all six TINU group partitions.
 #[derive(Clone, Debug, PartialEq)]
-pub struct UnitGroups {
+pub(crate) struct UnitGroups {
   /// Group 0: Deployed player combatants on battle maps, or after a chapter.
   pub(crate) blue: Vec<unit::Unit>,
   /// Group 1: Enemy combatants on battle maps.
@@ -19,7 +21,7 @@ pub struct UnitGroups {
   /// Group 3: Main campaign army roster (camp and reserves).
   pub(crate) main: Vec<unit::Unit>,
   /// Group 4: Fallen units, which only retreated in Casual mode.
-  pub(crate) dead: Vec<unit::Unit>,
+  pub(crate) fallen: Vec<unit::Unit>,
   /// Group 5: Other mission combatants.
   pub(crate) other: Vec<unit::Unit>,
   /// Preserved TINU block header bytes (5 bytes: `b"TINU"` + version).
@@ -28,8 +30,8 @@ pub struct UnitGroups {
   pub(crate) footer: Vec<u8>,
 }
 
-/// Identifies one of the six unit groups in a save.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Where units are.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Group {
   /// Player units on the battle map, or that fought in the last chapter.
   Deployed,
@@ -40,7 +42,7 @@ pub enum Group {
   /// Player units that aren't on the battle map.
   Camp,
   /// Player units that died, or retreated in Casual mode.
-  Dead,
+  Fallen,
   /// Units whose role isn't known.
   Other,
 }
@@ -52,7 +54,7 @@ impl Group {
     Self::Enemy,
     Self::Ally,
     Self::Camp,
-    Self::Dead,
+    Self::Fallen,
     Self::Other,
   ];
 
@@ -69,44 +71,70 @@ impl Group {
   #[must_use]
   pub(crate) const fn status(
     self,
-    mode: config::GameMode,
+    mode: campaign::Mode,
     character: unit::Character,
   ) -> unit::UnitStatus {
     match (self, mode) {
-      (Self::Dead, config::GameMode::Classic)
+      (Self::Fallen, campaign::Mode::Classic)
         if !character.is_story_anchor() =>
       {
         unit::UnitStatus::Dead
       }
-      (Self::Dead, _) => unit::UnitStatus::Retreated,
+      (Self::Fallen, _) => unit::UnitStatus::Retreated,
       _ => unit::UnitStatus::Active,
     }
   }
 }
 
-impl std::fmt::Display for Group {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    f.write_str(match self {
-      Self::Deployed => "deployed",
-      Self::Enemy => "enemy",
-      Self::Ally => "ally",
-      Self::Camp => "camp",
-      Self::Dead => "dead",
-      Self::Other => "other",
+impl fmt::Display for Group {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(match self {
+      Self::Deployed => "Deployed",
+      Self::Enemy => "Enemy",
+      Self::Ally => "Ally",
+      Self::Camp => "Camp",
+      Self::Fallen => "Fallen",
+      Self::Other => "Other",
     })
+  }
+}
+
+/// Where a unit is in a save.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct UnitId {
+  /// The unit's group.
+  pub group: Group,
+  /// The unit's place in the group, from 0.
+  pub index: usize,
+}
+
+impl UnitId {
+  /// Identifies a unit in the camp.
+  #[must_use]
+  pub const fn camp(index: usize) -> Self {
+    Self {
+      group: Group::Camp,
+      index,
+    }
+  }
+}
+
+impl fmt::Display for UnitId {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    write!(f, "{}, unit {}", self.group, self.index)
   }
 }
 
 impl UnitGroups {
   /// Returns the units of one group.
   #[must_use]
-  pub fn group(&self, group: Group) -> &[unit::Unit] {
+  pub(crate) fn group(&self, group: Group) -> &[unit::Unit] {
     match group {
       Group::Deployed => &self.blue,
       Group::Enemy => &self.red,
       Group::Ally => &self.green,
       Group::Camp => &self.main,
-      Group::Dead => &self.dead,
+      Group::Fallen => &self.fallen,
       Group::Other => &self.other,
     }
   }
@@ -118,7 +146,7 @@ impl UnitGroups {
       Group::Enemy => &mut self.red,
       Group::Ally => &mut self.green,
       Group::Camp => &mut self.main,
-      Group::Dead => &mut self.dead,
+      Group::Fallen => &mut self.fallen,
       Group::Other => &mut self.other,
     }
   }
@@ -128,14 +156,10 @@ impl UnitGroups {
   /// # Errors
   ///
   /// Returns [`unit::Error`] if the magic is invalid or a unit record is corrupt.
-  #[expect(
-    clippy::too_many_lines,
-    reason = "Comprehensive 6-group binary decoder matching Java reference layout"
-  )]
-  pub fn from_bytes(
+  pub(crate) fn from_bytes(
     raw: &[u8],
     is_west: bool,
-    mode: config::GameMode,
+    mode: campaign::Mode,
   ) -> Result<Self, unit::Error> {
     if raw.len() < 5 || &raw[0..4] != b"TINU" {
       return Err(unit::Error::InvalidByteLength {
@@ -205,31 +229,7 @@ impl UnitGroups {
           let unit_slice = &raw[offset..offset + total_len];
           let mut unit = unit::Unit::from_bytes(unit_slice, offset)?;
           unit.set_group_status(group.status(mode, unit.character()));
-          if is_battle_group {
-            let hp = if unit_slice.len() > 20 {
-              unit_slice[20]
-            } else {
-              0
-            };
-            let boots = if unit_slice.len() > 21 {
-              unit_slice[21]
-            } else {
-              0
-            };
-            let c1 = if unit_slice.len() >= 24 {
-              [unit_slice[22], unit_slice[23]]
-            } else {
-              [0, 0]
-            };
-            let c2 = if unit_slice.len() >= 26 {
-              [unit_slice[24], unit_slice[25]]
-            } else {
-              [0, 0]
-            };
-            unit.set_battle_state(Some(unit::battle::BattleState::new(
-              hp, boots, c1, c2,
-            )));
-          }
+          unit.set_on_map(is_battle_group);
           groups[prefix as usize].push(unit);
           offset += total_len;
         }
@@ -242,13 +242,13 @@ impl UnitGroups {
       Vec::new()
     };
 
-    let [blue, red, green, main, dead, other] = groups;
+    let [blue, red, green, main, fallen, other] = groups;
     Ok(Self {
       blue,
       red,
       green,
       main,
-      dead,
+      fallen,
       other,
       header,
       footer,
@@ -265,7 +265,7 @@ impl UnitGroups {
       &self.red,
       &self.green,
       &self.main,
-      &self.dead,
+      &self.fallen,
       &self.other,
     ];
     for (i, grp) in all_groups.iter().enumerate() {
@@ -283,11 +283,11 @@ impl UnitGroups {
 
   /// Checks if the given battle grid tile coordinates are occupied by any combatant.
   #[must_use]
-  pub fn is_tile_occupied(&self, coords: [u8; 2]) -> bool {
+  pub(crate) fn is_tile_occupied(&self, coords: [u8; 2]) -> bool {
     let check = |units: &[unit::Unit]| {
       units
         .iter()
-        .any(|u| u.battle_state().is_some_and(|bs| bs.coordinates == coords))
+        .any(|u| u.position() == Some((coords[0], coords[1])))
     };
     check(&self.blue)
       || check(&self.red)
@@ -312,47 +312,11 @@ impl UnitGroups {
       &mut self.red,
       &mut self.green,
       &mut self.main,
-      &mut self.dead,
+      &mut self.fallen,
       &mut self.other,
     ]
     .into_iter()
     .flatten()
-  }
-
-  /// Returns a slice of deployed player combatants on battle maps.
-  #[must_use]
-  pub fn blue(&self) -> &[unit::Unit] {
-    &self.blue
-  }
-
-  /// Returns a slice of enemy combatants on battle maps.
-  #[must_use]
-  pub fn red(&self) -> &[unit::Unit] {
-    &self.red
-  }
-
-  /// Returns a slice of allied/partner combatants on battle maps.
-  #[must_use]
-  pub fn green(&self) -> &[unit::Unit] {
-    &self.green
-  }
-
-  /// Returns a slice of main campaign army units.
-  #[must_use]
-  pub fn main(&self) -> &[unit::Unit] {
-    &self.main
-  }
-
-  /// Returns a slice of fallen units, which only retreated in Casual mode.
-  #[must_use]
-  pub fn dead(&self) -> &[unit::Unit] {
-    &self.dead
-  }
-
-  /// Returns a slice of other mission combatants.
-  #[must_use]
-  pub fn other(&self) -> &[unit::Unit] {
-    &self.other
   }
 
   /// Deploys a unit from camp reserves onto the battle grid in a bookmark save.
@@ -386,13 +350,7 @@ impl UnitGroups {
       });
     }
     let mut u = self.main[roster_idx].clone();
-    let hp = u.hp.total();
-    u.set_battle_state(Some(unit::battle::BattleState::new(
-      hp,
-      0,
-      coordinates,
-      [0, 0],
-    )));
+    u.put_on_map(coordinates);
     self.blue.push(u);
     Ok(())
   }
@@ -450,10 +408,7 @@ impl UnitGroups {
         y: coordinates[1],
       });
     }
-    let u = &mut self.blue[blue_idx];
-    if let Some(bs) = u.battle_state_mut() {
-      bs.coordinates = coordinates;
-    }
+    self.blue[blue_idx].put_on_map(coordinates);
     Ok(())
   }
 
@@ -482,13 +437,7 @@ impl UnitGroups {
       });
     }
     let mut u = unit::Unit::new(character, class, 0);
-    let hp = u.hp.total();
-    u.set_battle_state(Some(unit::battle::BattleState::new(
-      hp,
-      0,
-      coordinates,
-      [0, 0],
-    )));
+    u.put_on_map(coordinates);
     self.red.push(u);
     Ok(self.red.len() - 1)
   }
@@ -543,13 +492,7 @@ impl UnitGroups {
       });
     }
     let mut u = unit::Unit::new(character, class, 0);
-    let hp = u.hp.total();
-    u.set_battle_state(Some(unit::battle::BattleState::new(
-      hp,
-      0,
-      coordinates,
-      [0, 0],
-    )));
+    u.put_on_map(coordinates);
     self.green.push(u);
     Ok(self.green.len() - 1)
   }
@@ -597,13 +540,9 @@ impl UnitGroups {
       return Err(Error::CannotKillStoryAnchor { character: char_id });
     }
     let mut fallen = self.blue.remove(blue_idx);
-    if is_casual {
-      // In Casual mode, unit retreats to reserves
-      fallen.set_battle_state(None);
-    } else {
-      // In Classic mode, unit is marked dead
-      fallen.set_battle_state(None);
-      self.dead.push(fallen);
+    fallen.set_on_map(false);
+    if !is_casual {
+      self.fallen.push(fallen);
     }
     Ok(())
   }

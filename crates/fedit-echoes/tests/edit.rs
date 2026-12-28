@@ -6,15 +6,16 @@
 use std::slice;
 
 use fedit_compress;
-use fedit_echoes::ChapterSave;
 use fedit_echoes::Character;
+use fedit_echoes::Difficulty;
 use fedit_echoes::Edit;
 use fedit_echoes::Error;
+use fedit_echoes::Group;
+use fedit_echoes::Marks;
+use fedit_echoes::Rule;
+use fedit_echoes::Save;
 use fedit_echoes::UnitEdit;
-use fedit_echoes::campaign::Difficulty;
-use fedit_echoes::campaign::Marks;
-use fedit_echoes::check::Rule;
-use fedit_echoes::roster::UnitId;
+use fedit_echoes::UnitId;
 
 mod synthetic;
 
@@ -67,13 +68,30 @@ fn sample() -> synthetic::Save {
 }
 
 /// Opens a save.
-fn open(save: &synthetic::Save) -> ChapterSave {
-  ChapterSave::from_container(save.container()).expect("synthetic save opens")
+fn open(save: &synthetic::Save) -> Save {
+  Save::from_container(&save.container()).expect("synthetic save opens")
 }
+
+/// The units of the sample, in file order, and one that isn't there.
+const UNITS: [UnitId; 4] = [
+  UnitId {
+    group: Group::Deployed,
+    index: 0,
+  },
+  UnitId::camp(0),
+  UnitId {
+    group: Group::Other(9),
+    index: 0,
+  },
+  MISSING,
+];
+
+/// A place with no unit in the sample.
+const MISSING: UnitId = UnitId::camp(1);
 
 /// Returns an edit to a unit.
 fn unit(place: usize, edit: UnitEdit) -> Edit {
-  Edit::Unit(UnitId(place), edit)
+  Edit::Unit(UNITS[place], edit)
 }
 
 /// Returns an edit to the shared purse.
@@ -83,7 +101,7 @@ fn purse(gold: u16, silver: u16) -> Edit {
 
 /// Returns the rules that a refused edit breaks, and checks that it changed
 /// nothing.
-fn broken_rules(save: &mut ChapterSave, edits: &[Edit]) -> Vec<Rule> {
+fn broken_rules(save: &mut Save, edits: &[Edit]) -> Vec<Rule> {
   let before = save.clone();
   let result = save.edit(|draft| draft.make_all(edits));
   assert!(*save == before, "a refused edit changes nothing: {edits:?}");
@@ -128,7 +146,7 @@ fn a_save_without_edits_is_written_as_it_was() {
   let save = open(&sample());
   assert_eq!(save.problems(), [], "the sample follows every rule");
   assert_eq!(save.container().expect("save builds"), built, "same bytes");
-  let packed = save.to_file().expect("save packs");
+  let packed = save.to_bytes().expect("save packs");
   let unpacked = fedit_compress::unpack(&packed).expect("file unpacks");
   assert_eq!(unpacked, built, "same bytes after packing");
 }
@@ -162,7 +180,7 @@ fn each_edit_changes_only_what_it_names() {
       &save.container().expect("save builds"),
     );
     assert_eq!(found, expected, "{edit:?}");
-    let reopened = ChapterSave::from_file(&save.to_file().expect("save packs"));
+    let reopened = Save::from_bytes(&save.to_bytes().expect("save packs"));
     let reopened = reopened.expect("edited save opens");
     assert_eq!(
       reopened.container().expect("save builds"),
@@ -184,11 +202,11 @@ fn edited_values_read_back() {
   save
     .edit(|draft| draft.make_all(&edits))
     .expect("edits are allowed");
-  let campaign = save.campaign();
-  assert_eq!(campaign.difficulty(), Difficulty::Normal, "difficulty");
-  let marks = campaign.joint_marks();
+  assert_eq!(save.difficulty(), Difficulty::Normal, "difficulty");
+  let marks = save.joint_marks();
   assert_eq!((marks.gold, marks.silver), (0, 7), "shared purse");
-  let levels: Vec<_> = save.units().map(|u| (u.level(), u.exp())).collect();
+  let levels: Vec<_> =
+    save.units().map(|(_, u)| (u.level(), u.exp())).collect();
   assert_eq!(levels, [(10, 50), (3, 99), (20, 4)], "levels and EXP");
 }
 
@@ -204,7 +222,7 @@ fn units_are_found_by_character() {
     ..Default::default()
   });
   let found = save.find(Character::Celica).expect("there is one");
-  assert_eq!(found, UnitId(1), "place among all units");
+  assert_eq!(found, UnitId::camp(1), "place in its group");
   let several = save.find(Character::Alm);
   assert!(
     matches!(several, Err(Error::SeveralUnits { count: 2, .. })),
@@ -223,7 +241,7 @@ fn a_draft_changes_everything_in_one_step() {
   let applied = save.edit(|draft| {
     draft.set_difficulty(Difficulty::Normal);
     draft.set_joint_marks(Marks { gold: 1, silver: 2 })?;
-    let mut first = draft.unit(UnitId(0))?;
+    let mut first = draft.unit(UNITS[0])?;
     first.set_level(first.level() + 1);
     first.set_exp(0);
     assert_eq!((first.level(), first.exp()), (11, 0), "changes so far");
@@ -245,7 +263,7 @@ fn a_draft_changes_everything_in_one_step() {
   let before = save.clone();
   let refused = save.edit(|draft| {
     draft.set_difficulty(Difficulty::Hard);
-    draft.unit(UnitId(0))?.set_level(21);
+    draft.unit(UNITS[0])?.set_level(21);
     Ok(())
   });
   assert!(
@@ -281,7 +299,7 @@ fn edits_without_a_place_are_refused() {
   let before = save.clone();
   let missing = save.edit(|draft| draft.make(&unit(3, UnitEdit::Level(5))));
   assert!(
-    matches!(missing, Err(Error::NoSuchUnit { id: UnitId(3) })),
+    matches!(missing, Err(Error::NoSuchUnit { id: MISSING })),
     "there are three units: {missing:?}"
   );
   assert!(save == before, "nothing changed");
@@ -318,7 +336,7 @@ fn problems_from_before_do_not_stop_edits() {
   built.groups[0].1[0].level = 99;
   let mut container = built.container();
   container.preview[0x0F] = 0;
-  let mut save = ChapterSave::from_container(container).expect("save opens");
+  let mut save = Save::from_container(&container).expect("save opens");
   let rules: Vec<Rule> = save.problems().iter().map(|p| p.rule).collect();
   let expected = [Rule::HeaderMatches, Rule::MarksLimit, Rule::LevelLimit];
   assert_eq!(rules, expected, "everything is listed");

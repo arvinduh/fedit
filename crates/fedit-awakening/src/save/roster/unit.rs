@@ -3,7 +3,6 @@
 //! Owns character entry models in the TINU roster block, coordinating combat stats,
 //! equipment, skills, and biological gender resolution.
 
-use std::borrow;
 use std::iter;
 use std::ops;
 
@@ -12,7 +11,6 @@ use thiserror;
 use crate::save::avatar;
 use crate::save::convoy::item;
 
-pub(crate) mod battle;
 pub(crate) mod character;
 pub(crate) mod class;
 pub(crate) mod parents;
@@ -20,10 +18,10 @@ pub(crate) mod skill;
 pub(crate) mod stat;
 pub(crate) mod status;
 
-pub use battle::BattleState;
 pub use character::Character;
 pub use character::Gender;
 pub use class::Class;
+pub use class::MAX_LEVEL;
 pub use parents::Parent;
 pub use parents::Parents;
 pub use skill::Skill;
@@ -33,21 +31,26 @@ pub use stat::StatKind;
 pub use status::Availability;
 pub use status::UnitStatus;
 
+/// Number of inventory slots.
+pub const INVENTORY_LEN: usize = 5;
+
+/// Number of slots for equipped skills.
+pub const EQUIPPED_SKILLS_LEN: usize = 5;
+
+/// Kinds of weapons that units gain experience with, in the order of
+/// [`Unit::weapon_exp`].
+pub const WEAPON_KINDS: [item::ItemKind; 6] = [
+  item::ItemKind::Sword,
+  item::ItemKind::Lance,
+  item::ItemKind::Axe,
+  item::ItemKind::Bow,
+  item::ItemKind::Tome,
+  item::ItemKind::Staff,
+];
+
 /// Errors that can occur when mutating unit attributes or inventory.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
-  /// Level value was out of bounds [1..=30].
-  #[error("level {level} is out of bounds [1..=30]")]
-  LevelOutOfBounds {
-    /// Provided level.
-    level: u8,
-  },
-  /// Exp value was out of bounds [0..=99].
-  #[error("exp {exp} is out of bounds [0..=99]")]
-  ExpOutOfBounds {
-    /// Provided exp.
-    exp: u8,
-  },
   /// Units have no rank for the kind of item.
   #[error("there is no weapon rank for '{kind:?}'")]
   NoWeaponRank {
@@ -62,20 +65,6 @@ pub enum Error {
     /// Biological gender.
     gender: Gender,
   },
-  /// Item cannot be equipped because it is not a weapon or staff.
-  #[error("cannot equip non-weapon item '{item_type}'")]
-  CannotEquipNonWeapon {
-    /// Attempted item type.
-    item_type: item::ItemType,
-  },
-  /// Class does not possess weapon proficiency for the target item.
-  #[error("class '{class}' cannot equip weapon of kind '{kind:?}'")]
-  ClassCannotEquip {
-    /// Incompatible class.
-    class: Class,
-    /// Weapon category.
-    kind: item::ItemKind,
-  },
   /// Target inventory slot index was out of bounds (0..5).
   #[error("unit slot {slot} is out of bounds")]
   SlotOutOfBounds {
@@ -88,12 +77,21 @@ pub enum Error {
     /// Empty slot index.
     slot: usize,
   },
-  /// Target skill slot index was out of bounds (0..5).
-  #[error("skill slot {slot} is out of bounds")]
-  SkillSlotOutOfBounds {
-    /// Out of bounds slot index.
-    slot: usize,
+  /// Every inventory slot holds something.
+  #[error("{unit} carries as many items as there are slots")]
+  InventoryFull {
+    /// Name of the unit.
+    unit: String,
   },
+  /// More skills were given than there are slots.
+  #[error("{count} skills don't fit in {EQUIPPED_SKILLS_LEN} slots")]
+  TooManySkills {
+    /// Number of skills.
+    count: usize,
+  },
+  /// Skill 0 stands for an empty slot.
+  #[error("skill 0 is an empty slot, so it can't be equipped")]
+  NotASkill,
   /// Story anchor character cannot be removed or killed.
   #[error("story anchor unit '{character}' cannot be removed or killed")]
   AnchorUnitProtected {
@@ -103,14 +101,6 @@ pub enum Error {
   /// Combat stat error.
   #[error(transparent)]
   Stat(#[from] stat::Error),
-  /// Boots movement bonus exceeded the safe maximum.
-  #[error("boots bonus {value} exceeds safe maximum {max}")]
-  BootsBonusOutOfBounds {
-    /// Provided boots bonus.
-    value: u8,
-    /// Maximum allowed.
-    max: u8,
-  },
   /// Unit byte slice length was invalid.
   #[error("invalid unit byte length: expected {expected}, got {actual}")]
   InvalidByteLength {
@@ -153,22 +143,30 @@ pub struct Unit {
   pub defense: Stat,
   /// Magical resistance attribute.
   pub resistance: Stat,
-  /// Boots permanent movement bonus attribute stored at offset 0x15.
-  boots_movement: u8,
-  /// Weapon proficiency ranks (Sword, Lance, Axe, Bow, Tome, Staff).
-  weapon_ranks: [u8; 6],
+  /// Current hit points.
+  current_hp: u8,
+  /// Permanent movement bonus from Boots.
+  boots: u8,
+  /// Tile on the battle map.
+  position: [u8; 2],
+  /// Tile of the unit it is paired up with.
+  partner_position: [u8; 2],
+  /// Whether the unit is in a group that is on the battle map.
+  is_on_map: bool,
+  /// Experience with each of the [`WEAPON_KINDS`].
+  weapon_exp: [u8; 6],
   /// Total battles fought by this unit.
   battles: u16,
   /// Total victories won by this unit.
   victories: u16,
   /// Personal inventory equipment slots (up to 5 items).
-  inventory: [Option<item::Item>; 5],
+  inventory: [Option<item::HeldItem>; 5],
   /// Index of the currently equipped weapon slot (0..5), or None if unarmed.
   equipped_slot: Option<usize>,
-  /// Equipped skills (up to 5 skills).
-  skills: [Skill; 5],
-  /// Learned skill repertoire.
-  repertoire: Vec<Skill>,
+  /// Equipped skills.
+  equipped_skills: [Option<Skill>; EQUIPPED_SKILLS_LEN],
+  /// Learned skills.
+  learned_skills: Vec<Skill>,
   /// Support points, in the order of the unit's own list of partners.
   ///
   /// The game leaves out the zeros at the end.
@@ -179,8 +177,6 @@ pub struct Unit {
   status: UnitStatus,
   /// Byte offset of this unit entry within the TINU block.
   offset: usize,
-  /// Active mid-map battle state, if deployed on a combat grid.
-  battle_state: Option<BattleState>,
   /// Backing raw bytes for lossless roundtrip preservation.
   raw_bytes: Vec<u8>,
 }
@@ -239,19 +235,22 @@ impl Unit {
       luck,
       defense,
       resistance,
-      boots_movement: 0,
-      weapon_ranks: [0; 6],
+      current_hp: 0,
+      boots: 0,
+      position: [0; 2],
+      partner_position: [0; 2],
+      is_on_map: false,
+      weapon_exp: [0; 6],
       battles: 0,
       victories: 0,
       inventory: [None, None, None, None, None],
       equipped_slot: None,
-      skills: [Skill::None; 5],
-      repertoire: Vec::new(),
+      equipped_skills: [None; EQUIPPED_SKILLS_LEN],
+      learned_skills: Vec::new(),
       supports: Vec::new(),
       parents: None,
       status: UnitStatus::Active,
       offset,
-      battle_state: None,
       raw_bytes: {
         let mut v = vec![0u8; 187];
         for slot in 0..5 {
@@ -261,6 +260,7 @@ impl Unit {
       },
     };
     unit.rebase_stats();
+    unit.current_hp = unit.max_hp();
     unit
   }
 
@@ -288,12 +288,12 @@ impl Unit {
     growths.copy_from_slice(&raw[10..18]);
     let growths = growths.map(u8::cast_signed);
 
-    let level = raw[18].max(1);
+    let level = raw[18];
     let exp = raw[19];
     let current_hp = raw[20];
-    let boots_movement = raw[21];
-    let coords1 = [raw[22], raw[23]];
-    let coords2 = [raw[24], raw[25]];
+    let boots = raw[21];
+    let position = [raw[22], raw[23]];
+    let partner_position = [raw[24], raw[25]];
 
     let mut inventory = [None, None, None, None, None];
     let mut equipped_slot = None;
@@ -304,8 +304,8 @@ impl Unit {
         if id != 0 && id != 0xFFFF {
           let raw_uses = u16::from_le_bytes([raw[off + 3], raw[off + 4]]);
           let uses = raw_uses & 0x0FFF;
-          let item_type = item::ItemType::from_raw(id);
-          if let Ok(it) = item::Item::with_durability(item_type, uses) {
+          let item = item::Item::from_raw(id);
+          if let Ok(it) = item::HeldItem::with_uses(item, uses) {
             *inv_slot = Some(it);
           }
           if (raw_uses & 0x1000) != 0 {
@@ -315,17 +315,15 @@ impl Unit {
       }
     }
 
-    let mut skills = [Skill::None; 5];
-    for (slot, skill_slot) in skills.iter_mut().enumerate() {
+    let mut equipped_skills = [None; EQUIPPED_SKILLS_LEN];
+    for (slot, skill_slot) in equipped_skills.iter_mut().enumerate() {
       let off = 51 + slot * 2;
-      if off + 2 <= raw.len() {
-        *skill_slot =
-          Skill::from_raw(u16::from_le_bytes([raw[off], raw[off + 1]]));
-      }
+      let id = u16::from_le_bytes([raw[off], raw[off + 1]]);
+      *skill_slot = (id != 0).then(|| Skill::from_raw(id));
     }
 
-    let mut weapon_ranks = [0u8; 6];
-    weapon_ranks.copy_from_slice(&raw[61..67]);
+    let mut weapon_exp = [0u8; 6];
+    weapon_exp.copy_from_slice(&raw[61..67]);
 
     let support_size = usize::from(raw.get(67).copied().unwrap_or(0));
     let supports = raw
@@ -341,7 +339,7 @@ impl Unit {
     let skill_off = flags_off + 0x2A;
     let end_off = skill_off + 0xD;
 
-    let mut repertoire = Vec::new();
+    let mut learned_skills = Vec::new();
     if skill_off + 0xD <= raw.len() {
       let skill_bytes = &raw[skill_off..skill_off + 0xD];
       for sk_id in 1..=0x66 {
@@ -351,7 +349,7 @@ impl Unit {
           && (skill_bytes[byte_idx] & (1 << bit_idx)) != 0
           && let Ok(sk_u16) = u16::try_from(sk_id)
         {
-          repertoire.push(Skill::from_raw(sk_u16));
+          learned_skills.push(Skill::from_raw(sk_u16));
         }
       }
     }
@@ -366,13 +364,6 @@ impl Unit {
     } else {
       0
     };
-
-    let battle_state = Some(BattleState::new(
-      current_hp,
-      boots_movement,
-      coords1,
-      coords2,
-    ));
 
     let [hp, strength, magic, skill, speed, luck, defense, resistance] =
       Self::grown_stats(growths);
@@ -390,19 +381,22 @@ impl Unit {
       luck,
       defense,
       resistance,
-      boots_movement,
-      weapon_ranks,
+      current_hp,
+      boots,
+      position,
+      partner_position,
+      is_on_map: false,
+      weapon_exp,
       battles,
       victories,
       inventory,
       equipped_slot,
-      skills,
-      repertoire,
+      equipped_skills,
+      learned_skills,
       supports,
       parents: None,
       status: UnitStatus::Active,
       offset,
-      battle_state,
       raw_bytes: raw.to_vec(),
     };
     unit.gender = unit.stored_gender();
@@ -582,7 +576,7 @@ impl Unit {
   /// Points above the class's cap don't count, and a skill can add to it.
   #[must_use]
   pub fn max_hp(&self) -> u8 {
-    let bonus = if self.skills.contains(&Skill::HpPlus5) {
+    let bonus = if self.equipped_skills.contains(&Some(Skill::HpPlus5)) {
       5
     } else {
       0
@@ -615,22 +609,17 @@ impl Unit {
     self.class.raw_id(self.gender)
   }
 
-  /// Returns the canonical character display name.
-  #[must_use]
-  pub fn name(&self) -> &'static str {
-    self.character.name()
-  }
-
   /// Returns the unit's own name if it was made from an avatar, or else that of
   /// its character.
   #[must_use]
-  pub fn display_name(&self) -> borrow::Cow<'static, str> {
-    if self.character.is_unique() {
-      return self.name().into();
-    }
-    self
-      .avatar()
-      .map_or_else(|| self.name().into(), |avatar| avatar.name.into())
+  pub fn name(&self) -> String {
+    let own = || self.avatar().map(|avatar| avatar.name);
+    let own = if self.character.is_unique() {
+      None
+    } else {
+      own()
+    };
+    own.unwrap_or_else(|| self.character.name().to_string())
   }
 
   /// Returns true if this unit is an essential story anchor.
@@ -781,27 +770,21 @@ impl Unit {
     ]
   }
 
-  /// Total movement tiles (class base + boots bonus).
+  /// Returns how many tiles the unit can move, with the bonus from Boots.
   #[must_use]
   pub fn movement(&self) -> u8 {
-    self
-      .class
-      .base_movement()
-      .saturating_add(self.boots_movement)
+    self.class.base_movement().saturating_add(self.boots)
   }
 
-  /// Permanent movement bonus granted by Boots (stored at offset 0x15).
+  /// Returns the permanent movement bonus from Boots.
   #[must_use]
-  pub const fn boots_movement(&self) -> u8 {
-    self.boots_movement
+  pub const fn boots(&self) -> u8 {
+    self.boots
   }
 
-  /// Stores a boots bonus in both places that hold it.
-  fn store_boots_movement(&mut self, bonus: u8) {
-    self.boots_movement = bonus;
-    if let Some(bs) = &mut self.battle_state {
-      bs.boots_movement = bonus;
-    }
+  /// Sets the permanent movement bonus from Boots.
+  pub(crate) const fn set_boots(&mut self, bonus: u8) {
+    self.boots = bonus;
   }
 
   /// Returns whether two units hold the same values, wherever they were read
@@ -812,26 +795,10 @@ impl Unit {
       let mut unit = unit.clone();
       unit.raw_bytes.clear();
       unit.offset = 0;
-      unit.repertoire.sort_by_key(|skill| skill.raw_id());
+      unit.learned_skills.sort_by_key(|skill| skill.raw_id());
       unit
     };
     values(self) == values(other)
-  }
-
-  /// Sets the boots movement bonus directly with safe ceiling bounds.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`Error::BootsBonusOutOfBounds`] if `bonus > 91`.
-  pub(crate) fn set_boots_movement(&mut self, bonus: u8) -> Result<(), Error> {
-    if bonus > stat::MAX_SAFE_BOOTS_BONUS {
-      return Err(Error::BootsBonusOutOfBounds {
-        value: bonus,
-        max: stat::MAX_SAFE_BOOTS_BONUS,
-      });
-    }
-    self.store_boots_movement(bonus);
-    Ok(())
   }
 
   /// Calculates the displayed combat rating.
@@ -849,10 +816,10 @@ impl Unit {
       + u16::from(self.movement())
   }
 
-  /// Returns the weapon proficiency ranks.
+  /// Returns the experience with each of the [`WEAPON_KINDS`].
   #[must_use]
-  pub const fn weapon_ranks(&self) -> &[u8; 6] {
-    &self.weapon_ranks
+  pub const fn weapon_exp(&self) -> &[u8; 6] {
+    &self.weapon_exp
   }
 
   /// Returns total battles fought by this unit.
@@ -877,99 +844,85 @@ impl Unit {
     self.victories = victories;
   }
 
-  /// Returns character experience level (1..=30).
+  /// Returns the level.
   #[must_use]
   pub const fn level(&self) -> u8 {
     self.level
   }
 
-  /// Sets experience level with bounds checking `[1..=30]`.
-  ///
-  /// Most classes stop at 20: see [`Class::max_level`].
-  ///
-  /// # Errors
-  ///
-  /// Returns [`Error::LevelOutOfBounds`] if `level` is outside `[1, 30]`.
-  pub(crate) fn set_level(&mut self, level: u8) -> Result<(), Error> {
-    if level == 0 || level > class::MAX_LEVEL {
-      return Err(Error::LevelOutOfBounds { level });
-    }
+  /// Sets the level.
+  pub(crate) const fn set_level(&mut self, level: u8) {
     self.level = level;
-    Ok(())
   }
 
-  /// Returns current level experience progress (0..=99).
+  /// Returns the experience towards the next level.
   #[must_use]
   pub const fn exp(&self) -> u8 {
     self.exp
   }
 
-  /// Sets level experience progress with bounds checking `[0..=99]`.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`Error::ExpOutOfBounds`] if `exp > 99`.
-  pub(crate) fn set_exp(&mut self, exp: u8) -> Result<(), Error> {
-    if exp > 99 {
-      return Err(Error::ExpOutOfBounds { exp });
-    }
+  /// Sets the experience towards the next level.
+  pub(crate) const fn set_exp(&mut self, exp: u8) {
     self.exp = exp;
-    Ok(())
   }
 
-  /// Returns equipped skills.
+  /// Returns the equipped skills, where `None` is an empty slot.
   #[must_use]
-  pub const fn skills(&self) -> [Skill; 5] {
-    self.skills
+  pub const fn equipped_skills(&self) -> [Option<Skill>; EQUIPPED_SKILLS_LEN] {
+    self.equipped_skills
   }
 
-  /// Sets the skill at the specified slot index (0..5).
+  /// Replaces the equipped skills.
   ///
-  /// The skill must also be learned: [`crate::Save::edit`] refuses to equip one
-  /// that isn't.
+  /// They must also be learned: [`crate::Save::edit`] refuses to equip one that
+  /// isn't.
   ///
   /// # Errors
   ///
-  /// Returns [`Error::SkillSlotOutOfBounds`] if `slot >= 5`.
-  pub(crate) fn set_skill(
+  /// Fails if there are more than slots, or if one stands for an empty slot.
+  pub(crate) fn set_equipped_skills(
     &mut self,
-    slot: usize,
-    skill: Skill,
+    skills: &[Skill],
   ) -> Result<(), Error> {
-    if slot >= 5 {
-      return Err(Error::SkillSlotOutOfBounds { slot });
+    if skills.iter().any(|skill| skill.id() == 0) {
+      return Err(Error::NotASkill);
     }
-    self.skills[slot] = skill;
+    let count = skills.len();
+    if count > EQUIPPED_SKILLS_LEN {
+      return Err(Error::TooManySkills { count });
+    }
+    self.equipped_skills =
+      std::array::from_fn(|slot| skills.get(slot).copied());
     Ok(())
   }
 
-  /// Returns the learned skill repertoire.
+  /// Returns the learned skills.
   #[must_use]
-  pub fn repertoire(&self) -> &[Skill] {
-    &self.repertoire
+  pub fn learned_skills(&self) -> &[Skill] {
+    &self.learned_skills
   }
 
-  /// Adds a skill directly to the unit's learned skill repertoire.
-  pub(crate) fn learn_skill(&mut self, skill: Skill) {
-    if skill != Skill::None && !self.repertoire.contains(&skill) {
-      self.repertoire.push(skill);
+  /// Adds a skill to those the unit has learned.
+  pub(crate) fn learn(&mut self, skill: Skill) {
+    if !self.learned_skills.contains(&skill) {
+      self.learned_skills.push(skill);
     }
   }
 
-  /// Removes a skill from the learned repertoire and unequips it if active.
-  pub(crate) fn unlearn_skill(&mut self, skill: Skill) {
-    self.repertoire.retain(|&s| s != skill);
-    for slot in &mut self.skills {
-      if *slot == skill {
-        *slot = Skill::None;
-      }
+  /// Removes a skill from those the unit has learned, and unequips it.
+  pub(crate) fn forget(&mut self, skill: Skill) {
+    self.learned_skills.retain(|&learned| learned != skill);
+    if self.equipped_skills.contains(&Some(skill)) {
+      let equipped = self.equipped_skills.into_iter().flatten();
+      let mut left = equipped.filter(|&equipped| equipped != skill);
+      self.equipped_skills = std::array::from_fn(|_| left.next());
     }
   }
 
-  /// Returns true if the skill is currently learned in the repertoire.
+  /// Returns whether the unit has learned a skill.
   #[must_use]
   pub fn has_learned(&self, skill: Skill) -> bool {
-    self.repertoire.contains(&skill)
+    self.learned_skills.contains(&skill)
   }
 
   /// Changes the unit's class with biological gender eligibility enforcement.
@@ -996,13 +949,13 @@ impl Unit {
 
   /// Returns a borrowed slice of the 5 inventory item slots.
   #[must_use]
-  pub const fn inventory(&self) -> &[Option<item::Item>; 5] {
+  pub const fn inventory(&self) -> &[Option<item::HeldItem>; 5] {
     &self.inventory
   }
 
   /// Returns a reference to the item at index `slot` (0..5).
   #[must_use]
-  pub fn item(&self, slot: usize) -> Option<&item::Item> {
+  pub fn item(&self, slot: usize) -> Option<&item::HeldItem> {
     if slot < 5 {
       self.inventory[slot].as_ref()
     } else {
@@ -1022,33 +975,20 @@ impl Unit {
     self.equipped_slot == Some(slot)
   }
 
-  /// Equips the weapon in the specified inventory slot (0..5).
+  /// Equips the item in a slot, instead of the one that was equipped.
   ///
-  /// Guarantees that at most one item is equipped at any time.
+  /// [`crate::Save::edit`] refuses this if the unit can't use the item.
   ///
   /// # Errors
   ///
-  /// - Returns [`Error::SlotOutOfBounds`] if `slot >= 5`.
+  /// - Returns [`Error::SlotOutOfBounds`] if there is no such slot.
   /// - Returns [`Error::EmptySlot`] if the slot has no item.
-  /// - Returns [`Error::CannotEquipNonWeapon`] if the item is not equippable.
-  /// - Returns [`Error::ClassCannotEquip`] if the unit's class cannot use it.
-  pub(crate) fn equip(&mut self, slot: usize) -> Result<(), Error> {
-    if slot >= 5 {
+  pub(crate) const fn equip(&mut self, slot: usize) -> Result<(), Error> {
+    if slot >= INVENTORY_LEN {
       return Err(Error::SlotOutOfBounds { slot });
     }
-    let Some(it) = &self.inventory[slot] else {
+    if self.inventory[slot].is_none() {
       return Err(Error::EmptySlot { slot });
-    };
-    if !it.item_type().is_equippable() {
-      return Err(Error::CannotEquipNonWeapon {
-        item_type: it.item_type(),
-      });
-    }
-    if !self.class.can_use(it.item_type().kind()) {
-      return Err(Error::ClassCannotEquip {
-        class: self.class,
-        kind: it.item_type().kind(),
-      });
     }
     self.equipped_slot = Some(slot);
     Ok(())
@@ -1070,13 +1010,38 @@ impl Unit {
   pub(crate) fn set_item(
     &mut self,
     slot: usize,
-    item: item::Item,
+    item: item::HeldItem,
   ) -> Result<(), Error> {
     if slot >= 5 {
       return Err(Error::SlotOutOfBounds { slot });
     }
     self.inventory[slot] = Some(item);
     Ok(())
+  }
+
+  /// Puts an item in the first empty slot, and returns that slot.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`Error::InventoryFull`] if there is none.
+  pub(crate) fn give(&mut self, item: item::HeldItem) -> Result<usize, Error> {
+    let empty = self.inventory.iter().position(Option::is_none);
+    let slot =
+      empty.ok_or_else(|| Error::InventoryFull { unit: self.name() })?;
+    self.inventory[slot] = Some(item);
+    Ok(slot)
+  }
+
+  /// Empties a slot, and returns the item that was in it.
+  ///
+  /// # Errors
+  ///
+  /// - Returns [`Error::SlotOutOfBounds`] if there is no such slot.
+  /// - Returns [`Error::EmptySlot`] if the slot has no item.
+  pub(crate) fn take(&mut self, slot: usize) -> Result<item::HeldItem, Error> {
+    let item = self.item(slot).copied();
+    self.clear_item(slot)?;
+    item.ok_or(Error::EmptySlot { slot })
   }
 
   /// Clears an item slot (0..5), unequipping it if currently active.
@@ -1106,16 +1071,8 @@ impl Unit {
     kind: item::ItemKind,
     exp: u8,
   ) -> Result<(), Error> {
-    let index = match kind {
-      item::ItemKind::Sword => 0,
-      item::ItemKind::Lance => 1,
-      item::ItemKind::Axe => 2,
-      item::ItemKind::Bow => 3,
-      item::ItemKind::Tome => 4,
-      item::ItemKind::Staff => 5,
-      _ => return Err(Error::NoWeaponRank { kind }),
-    };
-    self.weapon_ranks[index] = exp;
+    let place = WEAPON_KINDS.iter().position(|&with| with == kind);
+    self.weapon_exp[place.ok_or(Error::NoWeaponRank { kind })?] = exp;
     Ok(())
   }
 
@@ -1169,73 +1126,48 @@ impl Unit {
     self.status = UnitStatus::Active;
   }
 
-  /// Returns a reference to the active battle state, if deployed on a battle map.
-  #[must_use]
-  pub const fn battle_state(&self) -> Option<&BattleState> {
-    self.battle_state.as_ref()
-  }
-
-  /// Returns a mutable reference to the active battle state, if deployed on a battle map.
-  pub(crate) fn battle_state_mut(&mut self) -> Option<&mut BattleState> {
-    self.battle_state.as_mut()
-  }
-
-  /// Sets or clears the active battle state.
-  pub(crate) fn set_battle_state(&mut self, state: Option<BattleState>) {
-    self.battle_state = state;
-  }
-
-  /// Returns current live hit points.
+  /// Returns the current HP.
   #[must_use]
   pub const fn current_hp(&self) -> u8 {
-    if let Some(bs) = &self.battle_state {
-      bs.current_hp
-    } else {
-      self.hp.total()
-    }
+    self.current_hp
   }
 
-  /// Sets current live hit points.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`Error::Stat`] if `hp > 99`.
-  pub(crate) fn set_current_hp(&mut self, hp: u8) -> Result<(), Error> {
-    if hp > stat::UNIVERSAL_STAT_CEILING {
-      return Err(
-        stat::Error::StatOutOfBounds {
-          stat: StatKind::Hp,
-          value: hp,
-          min: 0,
-          max: stat::UNIVERSAL_STAT_CEILING,
-        }
-        .into(),
-      );
-    }
-    if let Some(bs) = &mut self.battle_state {
-      bs.current_hp = hp;
-    }
-    Ok(())
+  /// Sets the current HP.
+  pub(crate) const fn set_current_hp(&mut self, hp: u8) {
+    self.current_hp = hp;
   }
 
-  /// Returns battle map coordinates `[x, y]` if deployed.
+  /// Returns the unit's column and row on the map, if it is deployed.
   #[must_use]
-  pub const fn coordinates(&self) -> Option<[u8; 2]> {
-    if let Some(bs) = &self.battle_state {
-      Some(bs.coordinates)
+  pub const fn position(&self) -> Option<(u8, u8)> {
+    if self.is_on_map {
+      Some((self.position[0], self.position[1]))
     } else {
       None
     }
   }
 
-  /// Returns pair-up partner coordinates `[x, y]` if deployed.
+  /// Returns the column and row of the unit it is paired up with, if it is
+  /// deployed.
   #[must_use]
-  pub const fn pair_up_coordinates(&self) -> Option<[u8; 2]> {
-    if let Some(bs) = &self.battle_state {
-      Some(bs.pair_up_coordinates)
+  pub const fn partner_position(&self) -> Option<(u8, u8)> {
+    if self.is_on_map {
+      Some((self.partner_position[0], self.partner_position[1]))
     } else {
       None
     }
+  }
+
+  /// Sets whether the unit's group is on the battle map.
+  pub(crate) const fn set_on_map(&mut self, is_on_map: bool) {
+    self.is_on_map = is_on_map;
+  }
+
+  /// Puts the unit on a tile of the battle map, alone.
+  pub(crate) const fn put_on_map(&mut self, position: [u8; 2]) {
+    self.is_on_map = true;
+    self.position = position;
+    self.partner_position = [0; 2];
   }
 
   /// Writes modified unit fields back into a raw unit slice.
@@ -1272,26 +1204,15 @@ impl Unit {
     }
     let hp_off = if is_canonical { 20 } else { 19 };
     if hp_off < slice.len() {
-      slice[hp_off] = if let Some(bs) = &self.battle_state {
-        bs.current_hp
-      } else {
-        self.hp.total()
-      };
+      slice[hp_off] = self.current_hp;
     }
     let boots_off = 21;
     if boots_off < slice.len() {
-      slice[boots_off] = if let Some(bs) = &self.battle_state {
-        bs.boots_movement
-      } else {
-        self.boots_movement
-      };
+      slice[boots_off] = self.boots;
     }
-    if is_canonical
-      && slice.len() >= 26
-      && let Some(bs) = &self.battle_state
-    {
-      slice[22..24].copy_from_slice(&bs.coordinates);
-      slice[24..26].copy_from_slice(&bs.pair_up_coordinates);
+    if is_canonical && slice.len() >= 26 {
+      slice[22..24].copy_from_slice(&self.position);
+      slice[24..26].copy_from_slice(&self.partner_position);
     }
 
     let inv_start = if is_canonical { 26 } else { 25 };
@@ -1299,7 +1220,7 @@ impl Unit {
       let off = inv_start + i * 5;
       if off + 5 <= slice.len() {
         if let Some(it) = slot {
-          let id = it.item_type().raw_id().to_le_bytes();
+          let id = it.item().raw_id().to_le_bytes();
           // Bits above the equipped flag belong to the item, such as the one
           // that marks an enemy's drop, so they stay while the item does.
           let kept_flags = if slice[off + 1..off + 3] == id {
@@ -1314,8 +1235,7 @@ impl Unit {
           } else {
             0
           };
-          let raw_uses =
-            (it.durability() & 0x0fff) | equipped_flag | kept_flags;
+          let raw_uses = (it.uses() & 0x0fff) | equipped_flag | kept_flags;
           slice[off + 3..off + 5].copy_from_slice(&raw_uses.to_le_bytes());
         } else {
           slice[off] = 0x04;
@@ -1325,16 +1245,17 @@ impl Unit {
     }
 
     let skl_start = if is_canonical { 51 } else { 50 };
-    for (i, slot) in self.skills.iter().enumerate() {
+    for (i, slot) in self.equipped_skills.iter().enumerate() {
       let off = skl_start + i * 2;
       if off + 2 <= slice.len() {
-        slice[off..off + 2].copy_from_slice(&slot.raw_id().to_le_bytes());
+        let id = slot.map_or(0, Skill::raw_id);
+        slice[off..off + 2].copy_from_slice(&id.to_le_bytes());
       }
     }
 
     let wr_start = if is_canonical { 61 } else { 60 };
     if wr_start + 6 <= slice.len() {
-      slice[wr_start..wr_start + 6].copy_from_slice(&self.weapon_ranks);
+      slice[wr_start..wr_start + 6].copy_from_slice(&self.weapon_exp);
     }
 
     if is_canonical && slice.len() > 67 {
@@ -1355,7 +1276,7 @@ impl Unit {
       }
       if skill_off + 0xD <= slice.len() {
         slice[skill_off..skill_off + 0xD].fill(0);
-        for &sk in &self.repertoire {
+        for &sk in &self.learned_skills {
           let id = usize::from(sk.raw_id());
           if id > 0 && id <= 0x66 {
             let byte_idx = skill_off + (id / 8);
@@ -1368,7 +1289,7 @@ impl Unit {
     } else if slice.len() >= 70 {
       slice[66..68].copy_from_slice(&self.battles.to_le_bytes());
       slice[68..70].copy_from_slice(&self.victories.to_le_bytes());
-      for &sk in &self.repertoire {
+      for &sk in &self.learned_skills {
         let id = usize::from(sk.raw_id());
         if id > 0 {
           let byte_idx = 70 + (id / 8);
@@ -1392,14 +1313,14 @@ mod tests {
     // Lord can use swords, not axes
     assert!(
       unit
-        .set_item(0, item::Item::new(item::ItemType::Falchion))
+        .set_item(0, item::HeldItem::new(item::Item::Falchion))
         .is_ok()
     );
     assert!(
       unit
         .set_item(
           1,
-          item::Item::with_durability(item::ItemType::SteelAxe, 35)
+          item::HeldItem::with_uses(item::Item::SteelAxe, 35)
             .expect("steel axe")
         )
         .is_ok()
@@ -1408,7 +1329,7 @@ mod tests {
       unit
         .set_item(
           2,
-          item::Item::with_durability(item::ItemType::Vulnerary, 3)
+          item::HeldItem::with_uses(item::Item::Vulnerary, 3)
             .expect("vulnerary")
         )
         .is_ok()
@@ -1419,13 +1340,13 @@ mod tests {
     assert_eq!(unit.equipped_slot(), Some(0));
     assert!(unit.is_slot_equipped(0));
 
-    // Equipping steel axe on Lord fails
-    assert!(unit.equip(1).is_err());
-    // Falchion remains equipped
-    assert_eq!(unit.equipped_slot(), Some(0));
+    // Only one item at a time. Whether the unit can use it is up to the rules.
+    assert!(unit.equip(1).is_ok());
+    assert_eq!(unit.equipped_slot(), Some(1));
 
-    // Equipping non-weapon fails
-    assert!(unit.equip(2).is_err());
+    // An empty slot, and one that doesn't exist
+    assert!(unit.equip(3).is_err());
+    assert!(unit.equip(5).is_err());
 
     // Unequip
     unit.unequip();
@@ -1437,7 +1358,7 @@ mod tests {
     let mut unit = Unit::new(Character::Chrom, Class::Lord, 0);
     assert!(
       unit
-        .set_item(0, item::Item::new(item::ItemType::Falchion))
+        .set_item(0, item::HeldItem::new(item::Item::Falchion))
         .is_ok()
     );
     assert!(unit.equip(0).is_ok());
@@ -1527,41 +1448,45 @@ mod tests {
     assert!(robin.set_gender(Gender::Female).is_ok());
     assert_eq!(robin.raw_id(), 1);
 
-    assert_eq!(robin.skills()[0], Skill::None);
-    assert!(robin.set_skill(0, Skill::Veteran).is_ok());
-    assert!(robin.set_skill(1, Skill::Solidarity).is_ok());
-    assert!(robin.set_skill(2, Skill::Ignis).is_ok());
-    assert!(robin.set_skill(3, Skill::RallySpectrum).is_ok());
-    assert!(robin.set_skill(4, Skill::LimitBreaker).is_ok());
-    assert_eq!(robin.skills()[0], Skill::Veteran);
-    assert_eq!(robin.skills()[4], Skill::LimitBreaker);
+    assert_eq!(robin.equipped_skills(), [None; 5]);
+    let skills = [
+      Skill::Veteran,
+      Skill::Solidarity,
+      Skill::Ignis,
+      Skill::RallySpectrum,
+      Skill::LimitBreaker,
+    ];
+    assert!(robin.set_equipped_skills(&skills).is_ok());
+    assert_eq!(robin.equipped_skills(), skills.map(Some));
+    assert!(robin.set_equipped_skills(&[Skill::Veteran; 6]).is_err());
+    assert!(robin.set_equipped_skills(&[Skill::from_id(0)]).is_err());
+    assert_eq!(robin.equipped_skills(), skills.map(Some));
     assert!(!robin.has_learned(Skill::Veteran));
-    for skill in robin.skills() {
-      robin.learn_skill(skill);
+    for skill in skills {
+      robin.learn(skill);
     }
-    assert!(robin.has_learned(Skill::Veteran));
-    assert!(robin.has_learned(Skill::LimitBreaker));
-    assert_eq!(robin.repertoire().len(), 5);
+    robin.learn(Skill::Veteran);
+    assert_eq!(robin.learned_skills(), skills);
 
-    robin.learn_skill(Skill::Aether);
-    assert!(robin.has_learned(Skill::Aether));
-    assert_eq!(robin.repertoire().len(), 6);
-
-    robin.unlearn_skill(Skill::Veteran);
-    assert!(!robin.has_learned(Skill::Veteran));
-    assert_eq!(robin.skills()[0], Skill::None);
-    assert_eq!(robin.repertoire().len(), 5);
+    // The others move up, so no empty slot is left between them.
+    robin.forget(Skill::Veteran);
+    assert_eq!(robin.learned_skills(), &skills[1..]);
+    let left = [
+      Some(Skill::Solidarity),
+      Some(Skill::Ignis),
+      Some(Skill::RallySpectrum),
+      Some(Skill::LimitBreaker),
+      None,
+    ];
+    assert_eq!(robin.equipped_skills(), left);
 
     let mut slice = [0u8; 80];
     robin.write_back(&mut slice);
     assert_eq!(
       u16::from_le_bytes([slice[50], slice[51]]),
-      Skill::None.raw_id()
+      Skill::Solidarity.raw_id()
     );
-    assert_eq!(
-      u16::from_le_bytes([slice[58], slice[59]]),
-      Skill::LimitBreaker.raw_id()
-    );
+    assert_eq!(slice[58..60], [0, 0]);
   }
 
   #[test]
@@ -1597,18 +1522,14 @@ mod tests {
   fn test_unit_movement_and_boots() {
     let mut paladin = Unit::new(Character::Chrom, Class::Paladin, 0);
     assert_eq!(paladin.movement(), 8);
-    assert_eq!(paladin.boots_movement(), 0);
+    assert_eq!(paladin.boots(), 0);
 
-    assert!(paladin.set_boots_movement(4).is_ok());
-    assert_eq!(paladin.boots_movement(), 4);
+    paladin.set_boots(4);
+    assert_eq!(paladin.boots(), 4);
     assert_eq!(paladin.movement(), 12);
 
-    // Boots bonus up to max safe 91
-    assert!(paladin.set_boots_movement(91).is_ok());
+    paladin.set_boots(91);
     assert_eq!(paladin.movement(), 99);
-
-    // Beyond max safe bonus 91 fails
-    assert!(paladin.set_boots_movement(92).is_err());
 
     // Reclassing to Tactician (base 5) preserves bonus: 5 + 91 = 96 <= 99
     assert!(paladin.set_class(Class::Tactician).is_ok());

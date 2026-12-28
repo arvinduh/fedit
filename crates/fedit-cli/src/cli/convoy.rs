@@ -2,8 +2,8 @@
 
 use std::path;
 
-use awakening;
 use clap;
+use fedit_awakening;
 use fedit_core;
 use serde_json;
 
@@ -40,10 +40,9 @@ impl ConvoyArgs {
   pub fn run(self) -> Result<(), error::Error> {
     if let (Some(target), Some(uses)) = (self.item, self.uses) {
       let slot = open::open(&self.file)?.into_awakening()?;
-      let edit = awakening::Edit::Convoy {
-        item: awakening::convoy::ItemType::from_id(target),
-        uses,
-      };
+      let item = fedit_awakening::Item::from_id(target);
+      let edit = fedit_awakening::ConvoyEdit::Uses { item, uses };
+      let edit = fedit_awakening::Edit::Convoy(edit);
       self.write.write(&self.file, slot, &[edit])?;
       println!("Updated convoy item {target} uses to {uses}");
       return Ok(());
@@ -64,8 +63,8 @@ impl ConvoyArgs {
         .map(|it| {
           serde_json::json!({
             "item_id": it.id(),
-            "name": it.item_type().name(),
-            "uses": it.durability(),
+            "name": it.item().name(),
+            "uses": it.uses(),
           })
         })
         .collect();
@@ -75,12 +74,7 @@ impl ConvoyArgs {
     println!("Item ID  Uses  Name");
     println!("-----------------------------------");
     for it in slot.convoy() {
-      println!(
-        "{:7}   {:4}  {}",
-        it.id(),
-        it.durability(),
-        it.item_type().name()
-      );
+      println!("{:7}   {:4}  {}", it.id(), it.uses(), it.item().name());
     }
     Ok(())
   }

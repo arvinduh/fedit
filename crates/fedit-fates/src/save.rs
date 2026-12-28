@@ -26,13 +26,13 @@ const WRITTEN: [fedit_save::Tag; 4] =
 
 /// A Fates chapter save.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ChapterSave {
+pub struct Save {
   /// File select header.
   pub(crate) preview: preview::Preview,
   /// Campaign progress.
   pub(crate) campaign: campaign::Campaign,
   /// Units by where they are.
-  pub(crate) groups: Vec<roster::Group>,
+  pub(crate) groups: Vec<roster::UnitGroup>,
   /// Items in storage.
   convoy: Vec<convoy::ConvoyItem>,
   /// Names the player gave forged weapons.
@@ -43,15 +43,15 @@ pub struct ChapterSave {
   pub(crate) opened_with: Vec<check::Problem>,
 }
 
-impl ChapterSave {
+impl Save {
   /// Reads a save file.
   ///
   /// # Errors
   ///
   /// Fails if the file is damaged, isn't a Fates chapter save, or holds
   /// something this crate can't account for.
-  pub fn from_file(file: &[u8]) -> Result<Self, error::Error> {
-    Self::from_container(fedit_compress::unpack(file)?)
+  pub fn from_bytes(file: &[u8]) -> Result<Self, error::Error> {
+    Self::from_container(&fedit_compress::unpack(file)?)
   }
 
   /// Reads a save that has already been unpacked.
@@ -61,19 +61,23 @@ impl ChapterSave {
   /// Fails if the save is damaged, isn't a Fates chapter save, or holds
   /// something this crate can't account for.
   pub fn from_container(
-    container: fedit_compress::Container,
+    container: &fedit_compress::Container,
   ) -> Result<Self, error::Error> {
     let mut save = Self::read(container)?;
+    if save.container()? != *container {
+      return Err(error::Error::Unaccounted);
+    }
     save.opened_with = check::find(&save);
     Ok(save)
   }
 
   /// Reads an unpacked save, without looking for problems in it.
   pub(crate) fn read(
-    container: fedit_compress::Container,
+    container: &fedit_compress::Container,
   ) -> Result<Self, error::Error> {
     let preview_len = container.preview.len();
-    let index = fedit_save::BlockIndex::parse(container.payload, preview_len)?;
+    let payload = container.payload.clone();
+    let index = fedit_save::BlockIndex::parse(payload, preview_len)?;
     match fedit_save::Game::detect(&index) {
       Some(fedit_save::Game::Fates) => {}
       Some(found) => return Err(error::Error::WrongGame { found }),
@@ -124,23 +128,28 @@ impl ChapterSave {
     &self.preview
   }
 
-  /// Returns campaign progress.
-  #[must_use]
-  pub const fn campaign(&self) -> &campaign::Campaign {
-    &self.campaign
+  /// Returns every unit with its ID, whichever group it is in.
+  pub fn units(&self) -> impl Iterator<Item = (roster::UnitId, &unit::Unit)> {
+    self.groups.iter().flat_map(|of| {
+      let units = of.units.iter().enumerate();
+      units.map(|(index, unit)| {
+        let group = of.group;
+        (roster::UnitId { group, index }, unit)
+      })
+    })
   }
 
-  /// Returns the units, sorted into groups by where they are.
+  /// Returns the units of one group.
   #[must_use]
-  pub fn groups(&self) -> &[roster::Group] {
-    &self.groups
+  pub fn group(&self, group: roster::Group) -> &[unit::Unit] {
+    let found = self.groups.iter().find(|of| of.group == group);
+    found.map_or(&[], |of| &of.units)
   }
 
-  /// Returns every unit, whichever group it is in.
-  ///
-  /// A unit's place in this list is its [`roster::UnitId`].
-  pub fn units(&self) -> impl Iterator<Item = &unit::Unit> {
-    self.groups.iter().flat_map(roster::Group::units)
+  /// Returns one unit, or `None` if there is none at `id`.
+  #[must_use]
+  pub fn unit(&self, id: roster::UnitId) -> Option<&unit::Unit> {
+    self.group(id.group).get(id.index)
   }
 
   /// Finds the one unit that is this character.
@@ -153,13 +162,13 @@ impl ChapterSave {
     &self,
     character: character::Character,
   ) -> Result<roster::UnitId, error::Error> {
-    let units = self.units().enumerate();
+    let units = self.units();
     let mut units =
       units.filter(|(_, unit)| unit.character() == character.id());
     let (first, _) =
       units.next().ok_or(error::Error::NotInSave { character })?;
     match units.count() {
-      0 => Ok(roster::UnitId(first)),
+      0 => Ok(first),
       others => Err(error::Error::SeveralUnits {
         character,
         count: others + 1,

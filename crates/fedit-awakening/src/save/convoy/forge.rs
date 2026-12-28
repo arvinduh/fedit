@@ -6,11 +6,15 @@
 use std::ops;
 use std::slice;
 
+use fedit_save;
 use thiserror;
 
-use super::item::ItemType;
+use super::item::Item;
 use crate::save::Forging;
 use crate::save::utils::text;
+
+/// Tag of the block with the forged weapons.
+pub(crate) const TAG: fedit_save::Tag = fedit_save::Tag(*b"IFER");
 
 /// Maximum number of forged weapons supported in the IFER block.
 pub const MAX_FORGED_WEAPONS: usize = 150;
@@ -92,7 +96,7 @@ pub enum Error {
   #[error("item '{item}' is not forgeable")]
   CannotForgeItem {
     /// Provided base item.
-    item: ItemType,
+    item: Item,
   },
 }
 
@@ -160,21 +164,21 @@ impl ForgedWeapon {
 
   /// Computes total weapon might (base + delta), clamped to `[0, 99]`.
   #[must_use]
-  pub fn total_might(&self, base: ItemType) -> u8 {
+  pub fn total_might(&self, base: Item) -> u8 {
     let total = i16::from(base.might()) + i16::from(self.might);
     u8::try_from(total.clamp(0, 99)).unwrap_or(0)
   }
 
   /// Computes total weapon hit rate (base + delta), clamped to `[0, 150]`.
   #[must_use]
-  pub fn total_hit(&self, base: ItemType) -> u8 {
+  pub fn total_hit(&self, base: Item) -> u8 {
     let total = i16::from(base.hit()) + i16::from(self.hit);
     u8::try_from(total.clamp(0, 150)).unwrap_or(0)
   }
 
   /// Computes total weapon critical rate (base + delta), clamped to `[0, 100]`.
   #[must_use]
-  pub fn total_crit(&self, base: ItemType) -> u8 {
+  pub fn total_crit(&self, base: Item) -> u8 {
     let total = i16::from(base.crit()) + i16::from(self.crit);
     u8::try_from(total.clamp(0, 100)).unwrap_or(0)
   }
@@ -342,7 +346,7 @@ impl ForgeTable {
   /// - Returns [`Error::HitOutOfBounds`] if the total is outside `[0, 150]`.
   /// - Returns [`Error::CritOutOfBounds`] if the total is outside `[0, 100]`.
   /// - Returns [`Error::NameTooLong`] if the name exceeds character limits.
-  fn validate(&self, base: ItemType, forging: &Forging) -> Result<(), Error> {
+  fn validate(&self, base: Item, forging: &Forging) -> Result<(), Error> {
     if !base.is_forgeable() {
       return Err(Error::CannotForgeItem { item: base });
     }
@@ -390,7 +394,7 @@ impl ForgeTable {
   /// error from [`Self::validate`].
   pub(crate) fn create_weapon(
     &mut self,
-    base: ItemType,
+    base: Item,
     forging: &Forging,
   ) -> Result<usize, Error> {
     self.validate(base, forging)?;
@@ -425,7 +429,7 @@ impl ForgeTable {
     let weapon = self
       .get(position)
       .ok_or(Error::ForgeNotFound { position })?;
-    self.validate(ItemType::from_raw(weapon.weapon_id), forging)?;
+    self.validate(Item::from_raw(weapon.weapon_id), forging)?;
     for weapon in &mut self.weapons {
       if weapon.position == position {
         weapon.name.clone_from(&forging.name);
@@ -516,7 +520,7 @@ mod tests {
     assert!(table.is_empty());
 
     let pos = table
-      .create_weapon(ItemType::IronSword, &forging("Thunder", 3, 5, 0))
+      .create_weapon(Item::IronSword, &forging("Thunder", 3, 5, 0))
       .expect("add forge");
     assert_eq!(pos, 0);
     assert_eq!(table.len(), 1);
@@ -534,42 +538,42 @@ mod tests {
     // Unforgeable item rejected
     assert!(
       table
-        .create_weapon(ItemType::Vulnerary, &forging("Bad", 0, 0, 0))
+        .create_weapon(Item::Vulnerary, &forging("Bad", 0, 0, 0))
         .is_err()
     );
     assert!(
       table
-        .create_weapon(ItemType::Falchion, &forging("Bad", 0, 0, 0))
+        .create_weapon(Item::Falchion, &forging("Bad", 0, 0, 0))
         .is_err()
     );
 
     // Out of bounds might/hit/crit rejected (total might > 99, hit > 150, crit < 0)
     assert!(
       table
-        .create_weapon(ItemType::IronSword, &forging("Good", 96, 0, 0))
+        .create_weapon(Item::IronSword, &forging("Good", 96, 0, 0))
         .is_err()
     );
     assert!(
       table
-        .create_weapon(ItemType::IronSword, &forging("Good", 0, 70, 0))
+        .create_weapon(Item::IronSword, &forging("Good", 0, 70, 0))
         .is_err()
     );
     assert!(
       table
-        .create_weapon(ItemType::IronSword, &forging("Good", 0, 0, -10))
+        .create_weapon(Item::IronSword, &forging("Good", 0, 0, -10))
         .is_err()
     );
 
     // Name too long rejected
     assert!(
       table
-        .create_weapon(ItemType::IronSword, &forging(&"A".repeat(19), 0, 0, 0))
+        .create_weapon(Item::IronSword, &forging(&"A".repeat(19), 0, 0, 0))
         .is_err()
     );
 
     // Valid forge created
     let pos = table
-      .create_weapon(ItemType::IronSword, &forging("Blade+", 5, 10, 5))
+      .create_weapon(Item::IronSword, &forging("Blade+", 5, 10, 5))
       .expect("created");
     assert_eq!(pos, 0);
     assert_eq!(table.len(), 1);

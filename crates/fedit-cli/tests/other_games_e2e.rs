@@ -177,7 +177,7 @@ fn views_a_fates_save() {
       "Hard",
       "4321",
       "02:03:04",
-      "1 Deployed, 1 In the army",
+      "1 Deployed, 1 Camp",
     ],
   );
   assert_has(
@@ -222,7 +222,7 @@ fn views_an_echoes_save() {
   );
   assert_has(
     &save.view("roster", &[]),
-    &["Alm", "#0000000000000123", "Not deployed"],
+    &["Alm", "#0000000000000123", "Camp"],
   );
   assert_has(
     &save.view("unit", &["--name", "alm"]),

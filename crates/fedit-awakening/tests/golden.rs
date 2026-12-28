@@ -3,12 +3,13 @@
 //! Validates `fedit-awakening` item and class models against canonical 3DS ROM
 //! game data fixtures and asserts deep structural accuracy across campaign saves.
 
-use fedit_awakening as awakening;
 use serde_json;
 
-use awakening::convoy::ItemType;
-use awakening::roster::Character;
-use awakening::roster::Class;
+use fedit_awakening::Character;
+use fedit_awakening::Class;
+use fedit_awakening::Difficulty;
+use fedit_awakening::Group;
+use fedit_awakening::Item;
 
 const GOLDEN_ITEMS_JSON: &str = include_str!("fixtures/golden/items.json");
 const GOLDEN_CLASSES_JSON: &str = include_str!("fixtures/golden/classes.json");
@@ -120,74 +121,67 @@ struct GoldenConvoyItem {
   clippy::too_many_lines,
   reason = "comprehensive golden save assertion suite"
 )]
-fn assert_save_matches_golden(save: &awakening::Save, expected: &GoldenSave) {
+fn assert_save_matches_golden(
+  save: &fedit_awakening::Save,
+  expected: &GoldenSave,
+) {
   assert_eq!(save.gold(), expected.user.money, "money mismatch");
   assert_eq!(save.renown(), expected.user.renown, "renown mismatch");
+  let difficulty = (expected.user.difficulty, expected.user.is_lunatic_plus);
+  let difficulty = match difficulty {
+    (0, false) => Difficulty::Normal,
+    (1, false) => Difficulty::Hard,
+    (2, false) => Difficulty::Lunatic,
+    (2, true) => Difficulty::LunaticPlus,
+    other => panic!("no such difficulty: {other:?}"),
+  };
+  assert_eq!(save.difficulty(), difficulty, "difficulty mismatch");
+  // The file counts the Premonition and the Prologue as well.
   assert_eq!(
-    save.user().difficulty(),
-    expected.user.difficulty,
-    "difficulty mismatch"
-  );
-  assert_eq!(
-    save.user().is_lunatic_plus(),
-    expected.user.is_lunatic_plus,
-    "lunatic+ mismatch"
-  );
-  assert_eq!(
-    save.user().current_chapter(),
+    save.chapter() + 2,
     expected.user.current_chapter,
     "chapter mismatch"
   );
   assert_eq!(
-    save.user().play_time().frames(),
+    save.play_time().frames(),
     expected.user.playtime_frames,
     "playtime frames mismatch"
   );
-  assert_eq!(
-    save.user().count_total_chapters(),
-    expected.user.count_total_chapters,
-    "total chapters mismatch"
-  );
-  assert_eq!(
-    save.user().count_last_chapter(),
-    expected.user.count_last_chapter,
-    "last chapter mismatch"
-  );
 
   assert_eq!(
-    save.groups().blue().len(),
+    save.group(Group::Deployed).len(),
     expected.unit_groups.blue_units_count,
     "blue units count mismatch"
   );
   assert_eq!(
-    save.groups().red().len(),
+    save.group(Group::Enemy).len(),
     expected.unit_groups.red_units_count,
     "red units count mismatch"
   );
   assert_eq!(
-    save.groups().green().len(),
+    save.group(Group::Ally).len(),
     expected.unit_groups.green_units_count,
     "green units count mismatch"
   );
   assert_eq!(
-    save.groups().main().len(),
+    save.group(Group::Camp).len(),
     expected.unit_groups.main_units_count,
     "main units count mismatch"
   );
   assert_eq!(
-    save.groups().dead().len(),
+    save.group(Group::Fallen).len(),
     expected.unit_groups.dead_units_count,
     "dead units count mismatch"
   );
   assert_eq!(
-    save.groups().other().len(),
+    save.group(Group::Other).len(),
     expected.unit_groups.other_units_count,
     "other units count mismatch"
   );
 
   for (i, exp_unit) in expected.unit_groups.main_units.iter().enumerate() {
     assert_eq!(i, exp_unit.slot, "unit #{i} slot mismatch");
-    let actual_unit = &save.groups().main()[i];
+    let actual_unit = &save.group(Group::Camp)[i];
     assert_eq!(
       actual_unit.character().id(),
       exp_unit.unit_id,
@@ -218,7 +212,7 @@ fn assert_save_matches_golden(save: &awakening::Save, expected: &GoldenSave) {
       actual_unit.character()
     );
     assert_eq!(
-      *actual_unit.weapon_ranks(),
+      *actual_unit.weapon_exp(),
       exp_unit.weapon_exp,
       "unit #{i} ({}) weapon ranks mismatch",
       actual_unit.character()
@@ -233,22 +227,22 @@ fn assert_save_matches_golden(save: &awakening::Save, expected: &GoldenSave) {
           .as_ref()
           .unwrap_or_else(|| panic!("unit #{i} slot #{s} should have item"));
         assert_eq!(
-          it.item_type().id(),
+          it.item().id(),
           exp_item.id,
           "unit #{i} slot #{s} item ID mismatch"
         );
         assert_eq!(
-          it.durability(),
+          it.uses(),
           u16::from(exp_item.uses),
-          "unit #{i} slot #{s} item durability mismatch"
+          "unit #{i} slot #{s} item uses mismatch"
         );
       }
     }
 
     for (s, &exp_skill) in exp_unit.equipped_skills.iter().enumerate() {
-      let actual_skill = actual_unit.skills()[s];
+      let actual_skill = actual_unit.equipped_skills()[s];
       assert_eq!(
-        actual_skill.id(),
+        actual_skill.map_or(0, fedit_awakening::Skill::id),
         exp_skill,
         "unit #{i} skill #{s} mismatch"
       );
@@ -307,9 +301,9 @@ fn assert_save_matches_golden(save: &awakening::Save, expected: &GoldenSave) {
         panic!("convoy slot {} expected to exist", exp_convoy.slot)
       });
     assert_eq!(
-      actual.durability(),
+      actual.uses(),
       u16::from(exp_convoy.uses),
-      "convoy slot {} durability mismatch",
+      "convoy slot {} uses mismatch",
       exp_convoy.slot
     );
   }
@@ -317,7 +311,7 @@ fn assert_save_matches_golden(save: &awakening::Save, expected: &GoldenSave) {
 
 #[test]
 fn test_golden_global() {
-  let global = awakening::global::GlobalSave::from_bytes(GLOBAL_RAW)
+  let global = fedit_awakening::global::GlobalSave::from_bytes(GLOBAL_RAW)
     .expect("parse global");
   let expected: GoldenGlobal =
     serde_json::from_str(GOLDEN_GLOBAL_JSON).expect("parse global.json");
@@ -329,8 +323,8 @@ fn test_golden_global() {
 
 #[test]
 fn test_golden_chapter0() {
-  let save =
-    awakening::Save::from_bytes(CHAPTER0_RAW).expect("parse Chapter0 save");
+  let save = fedit_awakening::Save::from_bytes(CHAPTER0_RAW)
+    .expect("parse Chapter0 save");
   let expected: GoldenSave =
     serde_json::from_str(GOLDEN_CHAPTER0_JSON).expect("parse chapter0.json");
 
@@ -339,8 +333,8 @@ fn test_golden_chapter0() {
 
 #[test]
 fn test_golden_chapter1() {
-  let save =
-    awakening::Save::from_bytes(CHAPTER1_RAW).expect("parse Chapter1 save");
+  let save = fedit_awakening::Save::from_bytes(CHAPTER1_RAW)
+    .expect("parse Chapter1 save");
   let expected: GoldenSave =
     serde_json::from_str(GOLDEN_CHAPTER1_JSON).expect("parse chapter1.json");
 
@@ -349,8 +343,8 @@ fn test_golden_chapter1() {
 
 #[test]
 fn test_golden_chapter2() {
-  let save =
-    awakening::Save::from_bytes(CHAPTER2_RAW).expect("parse Chapter2 save");
+  let save = fedit_awakening::Save::from_bytes(CHAPTER2_RAW)
+    .expect("parse Chapter2 save");
   let expected: GoldenSave =
     serde_json::from_str(GOLDEN_CHAPTER2_JSON).expect("parse chapter2.json");
 
@@ -359,7 +353,8 @@ fn test_golden_chapter2() {
 
 #[test]
 fn test_golden_map0() {
-  let save = awakening::Save::from_bytes(MAP0_RAW).expect("parse Map0 save");
+  let save =
+    fedit_awakening::Save::from_bytes(MAP0_RAW).expect("parse Map0 save");
   let expected: GoldenSave =
     serde_json::from_str(GOLDEN_MAP0_JSON).expect("parse map0.json");
 
@@ -368,7 +363,8 @@ fn test_golden_map0() {
 
 #[test]
 fn test_golden_map1() {
-  let save = awakening::Save::from_bytes(MAP1_RAW).expect("parse Map1 save");
+  let save =
+    fedit_awakening::Save::from_bytes(MAP1_RAW).expect("parse Map1 save");
   let expected: GoldenSave =
     serde_json::from_str(GOLDEN_MAP1_JSON).expect("parse map1.json");
 
@@ -388,10 +384,10 @@ fn test_all_items_match_golden_catalog() {
       continue;
     }
 
-    let item_type = ItemType::from_id(id);
-    match item_type {
-      ItemType::Unknown(unknown_id) => {
-        panic!("item ID {unknown_id} should be recognized in ItemType");
+    let item = Item::from_id(id);
+    match item {
+      Item::Unknown(unknown_id) => {
+        panic!("item ID {unknown_id} should be recognized in Item");
       }
       known => {
         let expected_name = it["name"].as_str().expect("name");
@@ -427,15 +423,15 @@ fn test_all_items_match_golden_catalog() {
           known.name()
         );
 
-        let expected_durability = if expected_uses > 0 {
+        let expected_full_uses = if expected_uses > 0 {
           Some(expected_uses)
         } else {
           None
         };
         assert_eq!(
-          known.max_durability(),
-          expected_durability,
-          "mismatched max_durability for {}",
+          known.full_uses(),
+          expected_full_uses,
+          "mismatched full_uses for {}",
           known.name()
         );
       }
@@ -461,33 +457,33 @@ fn test_classes_match_golden_catalog() {
 
 #[test]
 fn test_chapter0_convoy_snapshot() {
-  let save =
-    awakening::Save::from_bytes(CHAPTER0_RAW).expect("parse Chapter0 save");
+  let save = fedit_awakening::Save::from_bytes(CHAPTER0_RAW)
+    .expect("parse Chapter0 save");
   assert_eq!(save.convoy().len(), 55);
 
-  let expected_items: &[(u16, ItemType, u16)] = &[
-    (1, ItemType::BronzeSword, 48),
-    (2, ItemType::IronSword, 15),
-    (3, ItemType::SteelSword, 51),
-    (4, ItemType::SilverSword, 30),
-    (6, ItemType::Armorslayer, 50),
-    (7, ItemType::Wyrmslayer, 16),
-    (8, ItemType::KillingEdge, 27),
+  let expected_items: &[(u16, Item, u16)] = &[
+    (1, Item::BronzeSword, 48),
+    (2, Item::IronSword, 15),
+    (3, Item::SteelSword, 51),
+    (4, Item::SilverSword, 30),
+    (6, Item::Armorslayer, 50),
+    (7, Item::Wyrmslayer, 16),
+    (8, Item::KillingEdge, 27),
   ];
 
   for (expected_id, expected_type, expected_uses) in expected_items {
     let convoy_entry =
       save.convoy().find_by_id(*expected_id).expect("item exists");
-    assert_eq!(convoy_entry.item_type(), *expected_type);
-    assert_eq!(convoy_entry.durability(), *expected_uses);
+    assert_eq!(convoy_entry.item(), *expected_type);
+    assert_eq!(convoy_entry.uses(), *expected_uses);
   }
 }
 
 #[test]
 fn test_chapter0_roster_snapshot() {
-  let save =
-    awakening::Save::from_bytes(CHAPTER0_RAW).expect("parse Chapter0 save");
-  assert_eq!(save.roster().len(), 25);
+  let save = fedit_awakening::Save::from_bytes(CHAPTER0_RAW)
+    .expect("parse Chapter0 save");
+  assert_eq!(save.group(Group::Camp).len(), 25);
 
   let expected_roster: &[(Character, Class, u8, u8, u8)] = &[
     (Character::Chrom, Class::GreatLord, 60, 38, 34),
@@ -521,7 +517,7 @@ fn test_chapter0_roster_snapshot() {
   for (i, (expected_char, expected_class, hp, str_, def)) in
     expected_roster.iter().enumerate()
   {
-    let unit = &save.roster()[i];
+    let unit = &save.group(Group::Camp)[i];
     assert_eq!(
       unit.character(),
       *expected_char,

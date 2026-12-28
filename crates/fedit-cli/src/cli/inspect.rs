@@ -5,8 +5,8 @@
 
 use std::path;
 
-use awakening;
 use clap;
+use fedit_awakening;
 use fedit_core;
 use fedit_save;
 
@@ -56,16 +56,12 @@ impl InspectArgs {
       ("Game", fedit_save::Game::Awakening.to_string()),
       ("Container Kind", "Slot Save".to_string()),
       ("Avatar", p.avatar_name()),
-      ("Chapter", p.chapter_title()),
-      (
-        "Difficulty",
-        p.difficulty()
-          .map_or_else(|| "Unknown".to_string(), |d| d.to_string()),
-      ),
-      ("Mode", p.mode().to_string()),
+      ("Chapter", fedit_core::saveset::chapter_name(p)),
+      ("Difficulty", slot.difficulty().to_string()),
+      ("Mode", slot.mode().to_string()),
       ("Gold", slot.gold().to_string()),
-      ("Play Time", p.play_time().to_string()),
-      ("Roster Count", slot.player_units().count().to_string()),
+      ("Play Time", slot.play_time().to_string()),
+      ("Roster Count", slot.units().count().to_string()),
       ("Paralogues", describe_paralogues(&slot)),
       ("CRC-32", "Valid".to_string()),
     ]);
@@ -74,10 +70,10 @@ impl InspectArgs {
 }
 
 /// Lists the paralogues that are unlocked or completed.
-fn describe_paralogues(save: &awakening::Save) -> String {
+fn describe_paralogues(save: &fedit_awakening::Save) -> String {
   let states = [
-    (awakening::ParalogueState::Completed, "completed"),
-    (awakening::ParalogueState::Unlocked, "unlocked"),
+    (fedit_awakening::ParalogueState::Completed, "completed"),
+    (fedit_awakening::ParalogueState::Unlocked, "unlocked"),
   ];
   let parts: Vec<String> = states
     .into_iter()

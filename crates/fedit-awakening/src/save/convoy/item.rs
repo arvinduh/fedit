@@ -1,124 +1,98 @@
-//! Item domain enumerations, weapon classifications, and inventory items.
-//!
-//! Owns canonical weapon, staff, consumable, and seal definitions for FE13,
-//! as well as item instances with durability data.
+//! What an item is, and an item that a unit or the convoy holds.
 
 use thiserror;
 
 pub(crate) mod catalog;
 pub(crate) mod kind;
 
+pub use catalog::Item;
 pub use catalog::ItemInfo;
-pub use catalog::ItemType;
 pub use kind::ItemKind;
 
-/// Largest uses count that fits the 12-bit field.
+/// Most uses that fit in the 12 bits a save has for them.
 pub const MAX_USES: u16 = 4095;
 
-/// Errors that can occur when manipulating items.
+/// Why an item can't be made.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
-  /// Durability value exceeded maximum allowable bound (4095).
-  #[error("durability {uses} exceeds safe limit {max}")]
-  DurabilityOverflow {
-    /// Provided uses.
+  /// The save has no room for as many uses.
+  #[error("{uses} uses is more than the {max} a save can store")]
+  TooManyUses {
+    /// The uses asked for.
     uses: u16,
-    /// Maximum allowed uses.
+    /// Most uses there can be.
     max: u16,
   },
 }
 
-/// An individual item within a unit's inventory or convoy storage.
+/// An item that a unit or the convoy holds.
+///
+/// An unused one can be made from an [`Item`] with `into`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Item {
-  /// Base item variant enumeration.
-  item_type: ItemType,
-  /// Current remaining durability uses or stack count.
-  durability: u16,
+pub struct HeldItem {
+  /// What it is.
+  item: Item,
+  /// Uses that are left, or how many there are of an item without uses.
+  uses: u16,
 }
 
-impl Item {
-  /// Creates a new item with default canonical durability.
+impl HeldItem {
+  /// Creates an unused item.
   #[must_use]
-  pub fn new(item_type: ItemType) -> Self {
-    let durability = u16::from(item_type.max_durability().unwrap_or(1));
-    Self {
-      item_type,
-      durability,
-    }
+  pub fn new(item: Item) -> Self {
+    let uses = u16::from(item.full_uses().unwrap_or(1));
+    Self { item, uses }
   }
 
-  /// Creates an item with a specified durability uses count.
+  /// Creates an item with this many uses left.
   ///
   /// # Errors
   ///
-  /// Returns [`Error::DurabilityOverflow`] if `durability > 4095`.
-  pub fn with_durability(
-    item_type: ItemType,
-    durability: u16,
-  ) -> Result<Self, Error> {
-    if durability > MAX_USES {
-      return Err(Error::DurabilityOverflow {
-        uses: durability,
+  /// Returns [`Error::TooManyUses`] if a save can't store as many.
+  pub fn with_uses(item: Item, uses: u16) -> Result<Self, Error> {
+    if uses > MAX_USES {
+      return Err(Error::TooManyUses {
+        uses,
         max: MAX_USES,
       });
     }
-    Ok(Self {
-      item_type,
-      durability,
-    })
+    Ok(Self { item, uses })
   }
 
-  /// Returns the canonical 16-bit item identifier.
+  /// Creates an item as a save has it.
+  pub(crate) const fn stored(item: Item, uses: u16) -> Self {
+    Self { item, uses }
+  }
+
+  /// Returns the number the save uses for the item.
   #[must_use]
   pub const fn id(&self) -> u16 {
-    self.item_type.id()
+    self.item.id()
   }
 
-  /// Returns the base item variant.
+  /// Returns what the item is.
   #[must_use]
-  pub const fn item_type(&self) -> ItemType {
-    self.item_type
+  pub const fn item(&self) -> Item {
+    self.item
   }
 
-  /// Returns the remaining durability uses count.
+  /// Returns the uses that are left, or how many there are of an item without
+  /// uses.
   #[must_use]
-  pub const fn durability(&self) -> u16 {
-    self.durability
+  pub const fn uses(&self) -> u16 {
+    self.uses
   }
 
-  /// Sets the base item variant.
-  pub fn set_item_type(&mut self, item_type: ItemType) {
-    self.item_type = item_type;
-  }
-
-  /// Sets the remaining durability uses count with bounds validation `[0..=4095]`.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`Error::DurabilityOverflow`] if `durability > 4095`.
-  pub fn set_durability(&mut self, durability: u16) -> Result<(), Error> {
-    if durability > MAX_USES {
-      return Err(Error::DurabilityOverflow {
-        uses: durability,
-        max: MAX_USES,
-      });
-    }
-    self.durability = durability;
-    Ok(())
-  }
-
-  /// Repairs the item back to its canonical maximum durability.
-  pub fn repair(&mut self) {
-    if let Some(max) = self.item_type.max_durability() {
-      self.durability = u16::from(max);
-    }
-  }
-
-  /// Returns true if the weapon is broken (0 uses and not unbreakable).
+  /// Returns whether a weapon has no uses left.
   #[must_use]
   pub const fn is_broken(&self) -> bool {
-    self.durability == 0 && !self.item_type.is_unbreakable()
+    self.uses == 0 && !self.item.is_unbreakable()
+  }
+}
+
+impl From<Item> for HeldItem {
+  fn from(item: Item) -> Self {
+    Self::new(item)
   }
 }
 
@@ -128,26 +102,26 @@ mod tests {
 
   #[test]
   fn test_item_roundtrip_and_properties() {
-    let falchion = ItemType::Falchion;
+    let falchion = Item::Falchion;
     assert_eq!(falchion.name(), "Falchion");
     assert_eq!(falchion.kind(), ItemKind::Sword);
     assert!(falchion.is_unbreakable());
     assert!(falchion.is_equippable());
     assert!(!falchion.is_forgeable());
-    assert_eq!(ItemType::from_raw(falchion.raw_id()), falchion);
+    assert_eq!(Item::from_raw(falchion.raw_id()), falchion);
 
-    let vuln = ItemType::Vulnerary;
+    let vuln = Item::Vulnerary;
     assert_eq!(vuln.name(), "Vulnerary");
     assert_eq!(vuln.kind(), ItemKind::Consumable);
     assert!(!vuln.is_equippable());
     assert!(!vuln.is_forgeable());
-    assert_eq!(vuln.max_durability(), Some(3));
+    assert_eq!(vuln.full_uses(), Some(3));
   }
 
   #[test]
   fn test_unknown_item_fallback() {
-    let unknown = ItemType::from_raw(9999);
-    assert_eq!(unknown, ItemType::Unknown(9999));
+    let unknown = Item::from_raw(9999);
+    assert_eq!(unknown, Item::Unknown(9999));
     assert_eq!(unknown.raw_id(), 9999);
     assert_eq!(unknown.name(), "Unknown Item");
     assert_eq!(unknown.kind(), ItemKind::Unknown);
@@ -155,12 +129,19 @@ mod tests {
   }
 
   #[test]
-  fn test_item_mutators() {
-    let mut item = Item::new(ItemType::IronSword);
-    assert_eq!(item.durability(), 40);
-    assert!(item.set_durability(4095).is_ok());
-    assert!(item.set_durability(4096).is_err());
-    item.set_item_type(ItemType::BronzeSword);
-    assert_eq!(item.item_type(), ItemType::BronzeSword);
+  fn test_uses_have_to_fit() {
+    assert_eq!(HeldItem::new(Item::IronSword).uses(), 40, "a new sword");
+    let most = HeldItem::with_uses(Item::IronSword, MAX_USES);
+    assert_eq!(most.map(|held| held.uses()), Ok(4095), "the most that fit");
+    let uses = MAX_USES + 1;
+    let too_many = Err(Error::TooManyUses {
+      uses,
+      max: MAX_USES,
+    });
+    assert_eq!(
+      HeldItem::with_uses(Item::IronSword, uses),
+      too_many,
+      "one more"
+    );
   }
 }

@@ -17,7 +17,6 @@ edition = "2024"
 [workspace.dependencies]
 fedit-compress = { path = "crates/fedit-compress" }
 fedit-save = { path = "crates/fedit-save" }
-awakening = { path = "crates/fedit-awakening", package = "fedit-awakening" }
 fedit-awakening = { path = "crates/fedit-awakening" }
 fedit-fates = { path = "crates/fedit-fates" }
 fedit-echoes = { path = "crates/fedit-echoes" }

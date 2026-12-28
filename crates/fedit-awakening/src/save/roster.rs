@@ -6,22 +6,28 @@
 use std::ops;
 use std::slice;
 
+use fedit_save;
 use thiserror;
 
-use crate::save::header::config;
+use crate::save::campaign;
+
+/// Tag of the unit block.
+pub(crate) const TAG: fedit_save::Tag = fedit_save::Tag(*b"TINU");
 
 pub(crate) mod groups;
 pub(crate) mod unit;
 
 pub use groups::Error as GroupError;
 pub use groups::Group;
-pub use groups::UnitGroups;
+pub use groups::UnitId;
 pub use unit::Availability;
-pub use unit::BattleState;
 pub use unit::Character;
 pub use unit::Class;
+pub use unit::EQUIPPED_SKILLS_LEN;
 pub use unit::Error as UnitError;
 pub use unit::Gender;
+pub use unit::INVENTORY_LEN;
+pub use unit::MAX_LEVEL;
 pub use unit::Parent;
 pub use unit::Parents;
 pub use unit::Skill;
@@ -30,6 +36,7 @@ pub use unit::StatError;
 pub use unit::StatKind;
 pub use unit::Unit;
 pub use unit::UnitStatus;
+pub use unit::WEAPON_KINDS;
 
 /// Maximum number of units in a group, whose size is stored in one byte.
 ///
@@ -59,12 +66,6 @@ pub enum Error {
     /// Maximum allowed count.
     max: usize,
   },
-  /// Unit with the specified name was not found in the roster.
-  #[error("unit '{name}' not found")]
-  UnitNotFound {
-    /// Target name.
-    name: String,
-  },
   /// Unit index was out of bounds.
   #[error("unit index {index} out of bounds")]
   UnitIndexOutOfBounds {
@@ -78,20 +79,20 @@ pub enum Error {
 
 /// Encapsulated army roster of story and recruited units.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Roster {
+pub(crate) struct Roster {
   /// Partitioned unit groups.
-  groups: UnitGroups,
+  groups: groups::UnitGroups,
 }
 
 impl Roster {
   /// Returns a borrowed reference to the unit groups.
   #[must_use]
-  pub(crate) const fn groups(&self) -> &UnitGroups {
+  pub(crate) const fn groups(&self) -> &groups::UnitGroups {
     &self.groups
   }
 
   /// Returns a mutable reference to the unit groups.
-  pub(crate) fn groups_mut(&mut self) -> &mut UnitGroups {
+  pub(crate) fn groups_mut(&mut self) -> &mut groups::UnitGroups {
     &mut self.groups
   }
   /// Parses the roster and all unit groups from a TINU byte slice.
@@ -99,12 +100,12 @@ impl Roster {
   /// # Errors
   ///
   /// Returns [`Error::Unit`] if the TINU slice is malformed.
-  pub fn from_bytes(
+  pub(crate) fn from_bytes(
     raw: &[u8],
     is_west: bool,
-    mode: config::GameMode,
+    mode: campaign::Mode,
   ) -> Result<Self, Error> {
-    let groups = UnitGroups::from_bytes(raw, is_west, mode)?;
+    let groups = groups::UnitGroups::from_bytes(raw, is_west, mode)?;
     Ok(Self { groups })
   }
 
@@ -167,40 +168,13 @@ impl Roster {
 
   /// Number of characters currently in the main camp roster.
   #[must_use]
-  pub fn len(&self) -> usize {
+  pub(crate) fn len(&self) -> usize {
     self.groups.main.len()
-  }
-
-  /// Returns true if the main camp roster contains no units.
-  #[must_use]
-  pub fn is_empty(&self) -> bool {
-    self.groups.main.is_empty()
-  }
-
-  /// Returns a borrowed reference to the unit at the specified index.
-  #[must_use]
-  pub fn get(&self, index: usize) -> Option<&Unit> {
-    self.groups.main.get(index)
   }
 
   /// Returns a mutable reference to the unit at the specified index.
   pub(crate) fn get_mut(&mut self, index: usize) -> Option<&mut Unit> {
     self.groups.main.get_mut(index)
-  }
-
-  /// Returns an iterator over immutable unit references in the main camp roster.
-  pub fn iter(&self) -> slice::Iter<'_, Unit> {
-    self.groups.main.iter()
-  }
-
-  /// Finds a unit in the camp by character name (case-insensitive).
-  #[must_use]
-  pub fn find_by_name(&self, name: &str) -> Option<&Unit> {
-    self
-      .groups
-      .main
-      .iter()
-      .find(|u| u.name().eq_ignore_ascii_case(name))
   }
 
   /// Sets the operational deployment status of the unit at the given index.
@@ -251,12 +225,12 @@ mod tests {
 
   fn make_test_roster(units: Vec<Unit>) -> Roster {
     Roster {
-      groups: UnitGroups {
+      groups: groups::UnitGroups {
         blue: Vec::new(),
         red: Vec::new(),
         green: Vec::new(),
         main: units,
-        dead: Vec::new(),
+        fallen: Vec::new(),
         other: Vec::new(),
         header: b"TINU\x01".to_vec(),
         footer: Vec::new(),
@@ -291,15 +265,6 @@ mod tests {
     // Donnel can be removed
     assert!(roster.remove_unit(1).is_ok());
     assert_eq!(roster.len(), 1);
-  }
-
-  #[test]
-  fn test_roster_find_by_name() {
-    let chrom = Unit::new(Character::Chrom, Class::Lord, 0);
-    let roster = make_test_roster(vec![chrom]);
-    assert!(roster.find_by_name("chrom").is_some());
-    assert!(roster.find_by_name("CHROM").is_some());
-    assert!(roster.find_by_name("Robin").is_none());
   }
 
   #[test]

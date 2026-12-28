@@ -11,6 +11,7 @@ use crate::save::{Error as SaveError, Save, roster};
 
 pub(crate) mod rgb;
 
+pub use rgb::Error as RgbError;
 pub use rgb::Rgb;
 
 /// Errors that can occur during avatar customization operations.
@@ -352,7 +353,7 @@ impl Save {
   /// # Errors
   ///
   /// Returns [`SaveError::AvatarNotFound`] if Robin has no avatar record.
-  pub fn avatar_customization(&self) -> Result<AvatarCustomization, SaveError> {
+  pub fn avatar(&self) -> Result<AvatarCustomization, SaveError> {
     let record = self
       .roster
       .groups()
@@ -380,11 +381,11 @@ impl Save {
   ///   ineligible for the new gender.
   /// - Returns [`SaveError::Avatar`] if a changed attribute is out of range.
   /// - Returns [`SaveError::AvatarNotFound`] if Robin has no avatar record.
-  pub(crate) fn set_avatar_customization(
+  pub(crate) fn set_avatar(
     &mut self,
     custom: &AvatarCustomization,
   ) -> Result<(), SaveError> {
-    let current_custom = self.avatar_customization()?;
+    let current_custom = self.avatar()?;
     custom.validate_changes(&current_custom)?;
 
     if custom.gender != current_custom.gender {
@@ -408,7 +409,7 @@ impl Save {
       unit.set_robin_parent_stats(custom.asset, custom.flaw);
     }
     if custom.name != current_custom.name {
-      self.preview_mut().set_avatar_name(&custom.name);
+      self.preview.set_avatar_name(&custom.name);
     }
     Ok(())
   }

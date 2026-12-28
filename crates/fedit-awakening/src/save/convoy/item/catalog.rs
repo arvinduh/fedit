@@ -22,13 +22,13 @@ pub struct ItemInfo {
   pub hit: u8,
   /// Base weapon critical hit rate percentage.
   pub crit: u8,
-  /// Canonical maximum durability, or `None` if unbreakable.
-  pub max_durability: Option<u8>,
+  /// Uses of a new item, or `None` if it has no limit.
+  pub full_uses: Option<u8>,
 }
 
 /// Strongly typed canonical item enumeration for Fire Emblem: Awakening.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ItemType {
+pub enum Item {
   /// Bronze Sword (50 uses).
   BronzeSword,
   /// Iron Sword (40 uses).
@@ -443,7 +443,7 @@ static UNKNOWN_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for Bronze Sword.
@@ -454,7 +454,7 @@ static BRONZE_SWORD_INFO: ItemInfo = ItemInfo {
   might: 3,
   hit: 100,
   crit: 0,
-  max_durability: Some(50),
+  full_uses: Some(50),
 };
 
 /// Static descriptor for Iron Sword.
@@ -465,7 +465,7 @@ static IRON_SWORD_INFO: ItemInfo = ItemInfo {
   might: 5,
   hit: 95,
   crit: 0,
-  max_durability: Some(40),
+  full_uses: Some(40),
 };
 
 /// Static descriptor for Steel Sword.
@@ -476,7 +476,7 @@ static STEEL_SWORD_INFO: ItemInfo = ItemInfo {
   might: 8,
   hit: 90,
   crit: 0,
-  max_durability: Some(35),
+  full_uses: Some(35),
 };
 
 /// Static descriptor for Silver Sword.
@@ -487,7 +487,7 @@ static SILVER_SWORD_INFO: ItemInfo = ItemInfo {
   might: 11,
   hit: 85,
   crit: 0,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Brave Sword.
@@ -498,7 +498,7 @@ static BRAVE_SWORD_INFO: ItemInfo = ItemInfo {
   might: 9,
   hit: 80,
   crit: 0,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Armorslayer.
@@ -509,7 +509,7 @@ static ARMORSLAYER_INFO: ItemInfo = ItemInfo {
   might: 8,
   hit: 80,
   crit: 0,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Wyrmslayer.
@@ -520,7 +520,7 @@ static WYRMSLAYER_INFO: ItemInfo = ItemInfo {
   might: 8,
   hit: 80,
   crit: 0,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Killing Edge.
@@ -531,7 +531,7 @@ static KILLING_EDGE_INFO: ItemInfo = ItemInfo {
   might: 9,
   hit: 90,
   crit: 30,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Levin Sword.
@@ -542,7 +542,7 @@ static LEVIN_SWORD_INFO: ItemInfo = ItemInfo {
   might: 10,
   hit: 80,
   crit: 0,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Rapier.
@@ -553,7 +553,7 @@ static RAPIER_INFO: ItemInfo = ItemInfo {
   might: 5,
   hit: 90,
   crit: 10,
-  max_durability: Some(35),
+  full_uses: Some(35),
 };
 
 /// Static descriptor for Noble Rapier.
@@ -564,7 +564,7 @@ static NOBLE_RAPIER_INFO: ItemInfo = ItemInfo {
   might: 8,
   hit: 85,
   crit: 10,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Missiletainn.
@@ -575,7 +575,7 @@ static MISSILETAINN_INFO: ItemInfo = ItemInfo {
   might: 8,
   hit: 85,
   crit: 10,
-  max_durability: Some(35),
+  full_uses: Some(35),
 };
 
 /// Static descriptor for Sol.
@@ -586,7 +586,7 @@ static SOL_INFO: ItemInfo = ItemInfo {
   might: 12,
   hit: 85,
   crit: 5,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Amatsu.
@@ -597,7 +597,7 @@ static AMATSU_INFO: ItemInfo = ItemInfo {
   might: 12,
   hit: 60,
   crit: 5,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Falchion.
@@ -608,7 +608,7 @@ static FALCHION_INFO: ItemInfo = ItemInfo {
   might: 5,
   hit: 80,
   crit: 0,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for Exalted Falchion.
@@ -619,7 +619,7 @@ static EXALTED_FALCHION_INFO: ItemInfo = ItemInfo {
   might: 15,
   hit: 80,
   crit: 10,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for Parallel Falchion.
@@ -630,7 +630,7 @@ static PARALLEL_FALCHION_INFO: ItemInfo = ItemInfo {
   might: 12,
   hit: 80,
   crit: 5,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for Mercurius.
@@ -641,7 +641,7 @@ static MERCURIUS_INFO: ItemInfo = ItemInfo {
   might: 17,
   hit: 95,
   crit: 5,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Tyrfing.
@@ -652,7 +652,7 @@ static TYRFING_INFO: ItemInfo = ItemInfo {
   might: 15,
   hit: 85,
   crit: 10,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Mystletainn.
@@ -663,7 +663,7 @@ static MYSTLETAINN_INFO: ItemInfo = ItemInfo {
   might: 14,
   hit: 85,
   crit: 15,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Balmung.
@@ -674,7 +674,7 @@ static BALMUNG_INFO: ItemInfo = ItemInfo {
   might: 13,
   hit: 90,
   crit: 10,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Sol Katti.
@@ -685,7 +685,7 @@ static SOL_KATTI_INFO: ItemInfo = ItemInfo {
   might: 8,
   hit: 100,
   crit: 50,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Ragnell.
@@ -696,7 +696,7 @@ static RAGNELL_INFO: ItemInfo = ItemInfo {
   might: 15,
   hit: 70,
   crit: 0,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Ragnell (Inf. Uses).
@@ -707,7 +707,7 @@ static RAGNELL_INFINITE_INFO: ItemInfo = ItemInfo {
   might: 15,
   hit: 70,
   crit: 0,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for Tree Branch.
@@ -718,7 +718,7 @@ static TREE_BRANCH_INFO: ItemInfo = ItemInfo {
   might: 1,
   hit: 100,
   crit: 0,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Soothing Sword.
@@ -729,7 +729,7 @@ static SOOTHING_SWORD_INFO: ItemInfo = ItemInfo {
   might: 8,
   hit: 85,
   crit: 0,
-  max_durability: Some(10),
+  full_uses: Some(10),
 };
 
 /// Static descriptor for Glass Sword.
@@ -740,7 +740,7 @@ static GLASS_SWORD_INFO: ItemInfo = ItemInfo {
   might: 11,
   hit: 85,
   crit: 0,
-  max_durability: Some(3),
+  full_uses: Some(3),
 };
 
 /// Static descriptor for Superior Edge.
@@ -751,7 +751,7 @@ static SUPERIOR_EDGE_INFO: ItemInfo = ItemInfo {
   might: 11,
   hit: 80,
   crit: 0,
-  max_durability: Some(10),
+  full_uses: Some(10),
 };
 
 /// Static descriptor for Eliwood's Blade.
@@ -762,7 +762,7 @@ static ELIWOODS_BLADE_INFO: ItemInfo = ItemInfo {
   might: 10,
   hit: 85,
   crit: 5,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Roy's Blade.
@@ -773,7 +773,7 @@ static ROYS_BLADE_INFO: ItemInfo = ItemInfo {
   might: 8,
   hit: 95,
   crit: 5,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Alm's Blade.
@@ -784,7 +784,7 @@ static ALMS_BLADE_INFO: ItemInfo = ItemInfo {
   might: 15,
   hit: 75,
   crit: 10,
-  max_durability: Some(10),
+  full_uses: Some(10),
 };
 
 /// Static descriptor for Leif's Blade.
@@ -795,7 +795,7 @@ static LEIFS_BLADE_INFO: ItemInfo = ItemInfo {
   might: 4,
   hit: 95,
   crit: 30,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Eirika's Blade.
@@ -806,7 +806,7 @@ static EIRIKAS_BLADE_INFO: ItemInfo = ItemInfo {
   might: 6,
   hit: 95,
   crit: 10,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Seliph's Blade.
@@ -817,7 +817,7 @@ static SELIPHS_BLADE_INFO: ItemInfo = ItemInfo {
   might: 12,
   hit: 90,
   crit: 15,
-  max_durability: Some(15),
+  full_uses: Some(15),
 };
 
 /// Static descriptor for Bronze Lance.
@@ -828,7 +828,7 @@ static BRONZE_LANCE_INFO: ItemInfo = ItemInfo {
   might: 3,
   hit: 90,
   crit: 0,
-  max_durability: Some(50),
+  full_uses: Some(50),
 };
 
 /// Static descriptor for Iron Lance.
@@ -839,7 +839,7 @@ static IRON_LANCE_INFO: ItemInfo = ItemInfo {
   might: 6,
   hit: 85,
   crit: 0,
-  max_durability: Some(40),
+  full_uses: Some(40),
 };
 
 /// Static descriptor for Steel Lance.
@@ -850,7 +850,7 @@ static STEEL_LANCE_INFO: ItemInfo = ItemInfo {
   might: 9,
   hit: 80,
   crit: 0,
-  max_durability: Some(35),
+  full_uses: Some(35),
 };
 
 /// Static descriptor for Silver Lance.
@@ -861,7 +861,7 @@ static SILVER_LANCE_INFO: ItemInfo = ItemInfo {
   might: 13,
   hit: 75,
   crit: 0,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Brave Lance.
@@ -872,7 +872,7 @@ static BRAVE_LANCE_INFO: ItemInfo = ItemInfo {
   might: 10,
   hit: 70,
   crit: 0,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Javelin.
@@ -883,7 +883,7 @@ static JAVELIN_INFO: ItemInfo = ItemInfo {
   might: 2,
   hit: 80,
   crit: 0,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Short Spear.
@@ -894,7 +894,7 @@ static SHORT_SPEAR_INFO: ItemInfo = ItemInfo {
   might: 5,
   hit: 75,
   crit: 0,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Spear.
@@ -905,7 +905,7 @@ static SPEAR_INFO: ItemInfo = ItemInfo {
   might: 8,
   hit: 70,
   crit: 0,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Beast Killer.
@@ -916,7 +916,7 @@ static BEAST_KILLER_INFO: ItemInfo = ItemInfo {
   might: 9,
   hit: 70,
   crit: 0,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Blessed Lance.
@@ -927,7 +927,7 @@ static BLESSED_LANCE_INFO: ItemInfo = ItemInfo {
   might: 11,
   hit: 70,
   crit: 0,
-  max_durability: Some(35),
+  full_uses: Some(35),
 };
 
 /// Static descriptor for Killer Lance.
@@ -938,7 +938,7 @@ static KILLER_LANCE_INFO: ItemInfo = ItemInfo {
   might: 10,
   hit: 80,
   crit: 30,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Luna.
@@ -949,7 +949,7 @@ static LUNA_INFO: ItemInfo = ItemInfo {
   might: 14,
   hit: 80,
   crit: 5,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Gradivus.
@@ -960,7 +960,7 @@ static GRADIVUS_INFO: ItemInfo = ItemInfo {
   might: 19,
   hit: 85,
   crit: 5,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Gungnir.
@@ -971,7 +971,7 @@ static GUNGNIR_INFO: ItemInfo = ItemInfo {
   might: 16,
   hit: 70,
   crit: 10,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Gae Bolg.
@@ -982,7 +982,7 @@ static GAE_BOLG_INFO: ItemInfo = ItemInfo {
   might: 15,
   hit: 75,
   crit: 10,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Log.
@@ -993,7 +993,7 @@ static LOG_INFO: ItemInfo = ItemInfo {
   might: 1,
   hit: 90,
   crit: 0,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Miniature Lance.
@@ -1004,7 +1004,7 @@ static MINIATURE_LANCE_INFO: ItemInfo = ItemInfo {
   might: 1,
   hit: 55,
   crit: 35,
-  max_durability: Some(10),
+  full_uses: Some(10),
 };
 
 /// Static descriptor for Shockstick.
@@ -1015,7 +1015,7 @@ static SHOCKSTICK_INFO: ItemInfo = ItemInfo {
   might: 11,
   hit: 85,
   crit: 10,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Glass Lance.
@@ -1026,7 +1026,7 @@ static GLASS_LANCE_INFO: ItemInfo = ItemInfo {
   might: 13,
   hit: 75,
   crit: 0,
-  max_durability: Some(3),
+  full_uses: Some(3),
 };
 
 /// Static descriptor for Superior Lance.
@@ -1037,7 +1037,7 @@ static SUPERIOR_LANCE_INFO: ItemInfo = ItemInfo {
   might: 13,
   hit: 70,
   crit: 0,
-  max_durability: Some(10),
+  full_uses: Some(10),
 };
 
 /// Static descriptor for Sigurd's Lance.
@@ -1048,7 +1048,7 @@ static SIGURDS_LANCE_INFO: ItemInfo = ItemInfo {
   might: 14,
   hit: 85,
   crit: 15,
-  max_durability: Some(15),
+  full_uses: Some(15),
 };
 
 /// Static descriptor for Ephraim's Lance.
@@ -1059,7 +1059,7 @@ static EPHRAIMS_LANCE_INFO: ItemInfo = ItemInfo {
   might: 11,
   hit: 80,
   crit: 10,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Finn's Lance.
@@ -1070,7 +1070,7 @@ static FINNS_LANCE_INFO: ItemInfo = ItemInfo {
   might: 8,
   hit: 85,
   crit: 10,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Bronze Axe.
@@ -1081,7 +1081,7 @@ static BRONZE_AXE_INFO: ItemInfo = ItemInfo {
   might: 4,
   hit: 80,
   crit: 0,
-  max_durability: Some(50),
+  full_uses: Some(50),
 };
 
 /// Static descriptor for Iron Axe.
@@ -1092,7 +1092,7 @@ static IRON_AXE_INFO: ItemInfo = ItemInfo {
   might: 7,
   hit: 75,
   crit: 0,
-  max_durability: Some(40),
+  full_uses: Some(40),
 };
 
 /// Static descriptor for Steel Axe.
@@ -1103,7 +1103,7 @@ static STEEL_AXE_INFO: ItemInfo = ItemInfo {
   might: 11,
   hit: 70,
   crit: 0,
-  max_durability: Some(35),
+  full_uses: Some(35),
 };
 
 /// Static descriptor for Silver Axe.
@@ -1114,7 +1114,7 @@ static SILVER_AXE_INFO: ItemInfo = ItemInfo {
   might: 15,
   hit: 65,
   crit: 0,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Brave Axe.
@@ -1125,7 +1125,7 @@ static BRAVE_AXE_INFO: ItemInfo = ItemInfo {
   might: 12,
   hit: 60,
   crit: 0,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Hand Axe.
@@ -1136,7 +1136,7 @@ static HAND_AXE_INFO: ItemInfo = ItemInfo {
   might: 3,
   hit: 70,
   crit: 0,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Short Axe.
@@ -1147,7 +1147,7 @@ static SHORT_AXE_INFO: ItemInfo = ItemInfo {
   might: 7,
   hit: 65,
   crit: 0,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Tomahawk.
@@ -1158,7 +1158,7 @@ static TOMAHAWK_INFO: ItemInfo = ItemInfo {
   might: 10,
   hit: 60,
   crit: 0,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Hammer.
@@ -1169,7 +1169,7 @@ static HAMMER_INFO: ItemInfo = ItemInfo {
   might: 10,
   hit: 60,
   crit: 0,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Bolt Axe.
@@ -1180,7 +1180,7 @@ static BOLT_AXE_INFO: ItemInfo = ItemInfo {
   might: 14,
   hit: 70,
   crit: 5,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Killer Axe.
@@ -1191,7 +1191,7 @@ static KILLER_AXE_INFO: ItemInfo = ItemInfo {
   might: 12,
   hit: 70,
   crit: 30,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Vengeance.
@@ -1202,7 +1202,7 @@ static VENGEANCE_INFO: ItemInfo = ItemInfo {
   might: 16,
   hit: 75,
   crit: 5,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Wolf Berg.
@@ -1213,7 +1213,7 @@ static WOLF_BERG_INFO: ItemInfo = ItemInfo {
   might: 18,
   hit: 75,
   crit: 5,
-  max_durability: Some(35),
+  full_uses: Some(35),
 };
 
 /// Static descriptor for Hauteclere.
@@ -1224,7 +1224,7 @@ static HAUTECLERE_INFO: ItemInfo = ItemInfo {
   might: 21,
   hit: 70,
   crit: 5,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Helswath.
@@ -1235,7 +1235,7 @@ static HELSWATH_INFO: ItemInfo = ItemInfo {
   might: 18,
   hit: 70,
   crit: 10,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Armads.
@@ -1246,7 +1246,7 @@ static ARMADS_INFO: ItemInfo = ItemInfo {
   might: 17,
   hit: 80,
   crit: 10,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Ladle.
@@ -1257,7 +1257,7 @@ static LADLE_INFO: ItemInfo = ItemInfo {
   might: 1,
   hit: 80,
   crit: 0,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Imposing Axe.
@@ -1268,7 +1268,7 @@ static IMPOSING_AXE_INFO: ItemInfo = ItemInfo {
   might: 14,
   hit: 35,
   crit: 10,
-  max_durability: Some(10),
+  full_uses: Some(10),
 };
 
 /// Static descriptor for Volant Axe.
@@ -1279,7 +1279,7 @@ static VOLANT_AXE_INFO: ItemInfo = ItemInfo {
   might: 8,
   hit: 55,
   crit: 0,
-  max_durability: Some(10),
+  full_uses: Some(10),
 };
 
 /// Static descriptor for Glass Axe.
@@ -1290,7 +1290,7 @@ static GLASS_AXE_INFO: ItemInfo = ItemInfo {
   might: 15,
   hit: 65,
   crit: 0,
-  max_durability: Some(3),
+  full_uses: Some(3),
 };
 
 /// Static descriptor for Superior Axe.
@@ -1301,7 +1301,7 @@ static SUPERIOR_AXE_INFO: ItemInfo = ItemInfo {
   might: 15,
   hit: 60,
   crit: 0,
-  max_durability: Some(10),
+  full_uses: Some(10),
 };
 
 /// Static descriptor for Titania's Axe.
@@ -1312,7 +1312,7 @@ static TITANIAS_AXE_INFO: ItemInfo = ItemInfo {
   might: 12,
   hit: 80,
   crit: 10,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Orsin's Hatchet.
@@ -1323,7 +1323,7 @@ static ORSINS_HATCHET_INFO: ItemInfo = ItemInfo {
   might: 4,
   hit: 85,
   crit: 5,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Hector's Axe.
@@ -1334,7 +1334,7 @@ static HECTORS_AXE_INFO: ItemInfo = ItemInfo {
   might: 15,
   hit: 75,
   crit: 15,
-  max_durability: Some(15),
+  full_uses: Some(15),
 };
 
 /// Static descriptor for Bronze Bow.
@@ -1345,7 +1345,7 @@ static BRONZE_BOW_INFO: ItemInfo = ItemInfo {
   might: 3,
   hit: 90,
   crit: 0,
-  max_durability: Some(50),
+  full_uses: Some(50),
 };
 
 /// Static descriptor for Iron Bow.
@@ -1356,7 +1356,7 @@ static IRON_BOW_INFO: ItemInfo = ItemInfo {
   might: 6,
   hit: 85,
   crit: 0,
-  max_durability: Some(40),
+  full_uses: Some(40),
 };
 
 /// Static descriptor for Steel Bow.
@@ -1367,7 +1367,7 @@ static STEEL_BOW_INFO: ItemInfo = ItemInfo {
   might: 9,
   hit: 80,
   crit: 0,
-  max_durability: Some(35),
+  full_uses: Some(35),
 };
 
 /// Static descriptor for Silver Bow.
@@ -1378,7 +1378,7 @@ static SILVER_BOW_INFO: ItemInfo = ItemInfo {
   might: 13,
   hit: 75,
   crit: 0,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Brave Bow.
@@ -1389,7 +1389,7 @@ static BRAVE_BOW_INFO: ItemInfo = ItemInfo {
   might: 10,
   hit: 70,
   crit: 0,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Blessed Bow.
@@ -1400,7 +1400,7 @@ static BLESSED_BOW_INFO: ItemInfo = ItemInfo {
   might: 11,
   hit: 70,
   crit: 0,
-  max_durability: Some(35),
+  full_uses: Some(35),
 };
 
 /// Static descriptor for Killer Bow.
@@ -1411,7 +1411,7 @@ static KILLER_BOW_INFO: ItemInfo = ItemInfo {
   might: 10,
   hit: 80,
   crit: 30,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Long Bow.
@@ -1422,7 +1422,7 @@ static LONG_BOW_INFO: ItemInfo = ItemInfo {
   might: 9,
   hit: 70,
   crit: 0,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Astra.
@@ -1433,7 +1433,7 @@ static ASTRA_INFO: ItemInfo = ItemInfo {
   might: 14,
   hit: 75,
   crit: 5,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Parthia.
@@ -1444,7 +1444,7 @@ static PARTHIA_INFO: ItemInfo = ItemInfo {
   might: 19,
   hit: 95,
   crit: 5,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Yewfelle.
@@ -1455,7 +1455,7 @@ static YEWFELLE_INFO: ItemInfo = ItemInfo {
   might: 15,
   hit: 85,
   crit: 10,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Nidhogg.
@@ -1466,7 +1466,7 @@ static NIDHOGG_INFO: ItemInfo = ItemInfo {
   might: 16,
   hit: 75,
   crit: 10,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Double Bow.
@@ -1477,7 +1477,7 @@ static DOUBLE_BOW_INFO: ItemInfo = ItemInfo {
   might: 13,
   hit: 70,
   crit: 10,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Slack Bow.
@@ -1488,7 +1488,7 @@ static SLACK_BOW_INFO: ItemInfo = ItemInfo {
   might: 1,
   hit: 90,
   crit: 0,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Towering Bow.
@@ -1499,7 +1499,7 @@ static TOWERING_BOW_INFO: ItemInfo = ItemInfo {
   might: 3,
   hit: 80,
   crit: 0,
-  max_durability: Some(10),
+  full_uses: Some(10),
 };
 
 /// Static descriptor for Underdog Bow.
@@ -1510,7 +1510,7 @@ static UNDERDOG_BOW_INFO: ItemInfo = ItemInfo {
   might: 9,
   hit: 75,
   crit: 5,
-  max_durability: Some(15),
+  full_uses: Some(15),
 };
 
 /// Static descriptor for Glass Bow.
@@ -1521,7 +1521,7 @@ static GLASS_BOW_INFO: ItemInfo = ItemInfo {
   might: 13,
   hit: 75,
   crit: 0,
-  max_durability: Some(3),
+  full_uses: Some(3),
 };
 
 /// Static descriptor for Superior Bow.
@@ -1532,7 +1532,7 @@ static SUPERIOR_BOW_INFO: ItemInfo = ItemInfo {
   might: 13,
   hit: 70,
   crit: 0,
-  max_durability: Some(10),
+  full_uses: Some(10),
 };
 
 /// Static descriptor for Wolt's Bow.
@@ -1543,7 +1543,7 @@ static WOLTS_BOW_INFO: ItemInfo = ItemInfo {
   might: 10,
   hit: 85,
   crit: 5,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Innes' Bow.
@@ -1554,7 +1554,7 @@ static INNES_BOW_INFO: ItemInfo = ItemInfo {
   might: 13,
   hit: 115,
   crit: 10,
-  max_durability: Some(15),
+  full_uses: Some(15),
 };
 
 /// Static descriptor for Fire.
@@ -1565,7 +1565,7 @@ static FIRE_INFO: ItemInfo = ItemInfo {
   might: 2,
   hit: 90,
   crit: 0,
-  max_durability: Some(45),
+  full_uses: Some(45),
 };
 
 /// Static descriptor for Elfire.
@@ -1576,7 +1576,7 @@ static ELFIRE_INFO: ItemInfo = ItemInfo {
   might: 5,
   hit: 85,
   crit: 0,
-  max_durability: Some(35),
+  full_uses: Some(35),
 };
 
 /// Static descriptor for Arcfire.
@@ -1587,7 +1587,7 @@ static ARCFIRE_INFO: ItemInfo = ItemInfo {
   might: 8,
   hit: 80,
   crit: 0,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Bolganone.
@@ -1598,7 +1598,7 @@ static BOLGANONE_INFO: ItemInfo = ItemInfo {
   might: 12,
   hit: 75,
   crit: 0,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Valflame.
@@ -1609,7 +1609,7 @@ static VALFLAME_INFO: ItemInfo = ItemInfo {
   might: 16,
   hit: 80,
   crit: 10,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Thunder.
@@ -1620,7 +1620,7 @@ static THUNDER_INFO: ItemInfo = ItemInfo {
   might: 3,
   hit: 80,
   crit: 5,
-  max_durability: Some(45),
+  full_uses: Some(45),
 };
 
 /// Static descriptor for Elthunder.
@@ -1631,7 +1631,7 @@ static ELTHUNDER_INFO: ItemInfo = ItemInfo {
   might: 6,
   hit: 75,
   crit: 5,
-  max_durability: Some(35),
+  full_uses: Some(35),
 };
 
 /// Static descriptor for Arcthunder.
@@ -1642,7 +1642,7 @@ static ARCTHUNDER_INFO: ItemInfo = ItemInfo {
   might: 10,
   hit: 70,
   crit: 10,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Thoron.
@@ -1653,7 +1653,7 @@ static THORON_INFO: ItemInfo = ItemInfo {
   might: 14,
   hit: 65,
   crit: 10,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Mjollnir.
@@ -1664,7 +1664,7 @@ static MJOLLNIR_INFO: ItemInfo = ItemInfo {
   might: 18,
   hit: 70,
   crit: 20,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Wind.
@@ -1675,7 +1675,7 @@ static WIND_INFO: ItemInfo = ItemInfo {
   might: 1,
   hit: 100,
   crit: 0,
-  max_durability: Some(45),
+  full_uses: Some(45),
 };
 
 /// Static descriptor for Elwind.
@@ -1686,7 +1686,7 @@ static ELWIND_INFO: ItemInfo = ItemInfo {
   might: 4,
   hit: 95,
   crit: 0,
-  max_durability: Some(35),
+  full_uses: Some(35),
 };
 
 /// Static descriptor for Arcwind.
@@ -1697,7 +1697,7 @@ static ARCWIND_INFO: ItemInfo = ItemInfo {
   might: 6,
   hit: 90,
   crit: 0,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Rexcalibur.
@@ -1708,7 +1708,7 @@ static REXCALIBUR_INFO: ItemInfo = ItemInfo {
   might: 10,
   hit: 85,
   crit: 0,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Forseti.
@@ -1719,7 +1719,7 @@ static FORSETI_INFO: ItemInfo = ItemInfo {
   might: 14,
   hit: 90,
   crit: 10,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Excalibur.
@@ -1730,7 +1730,7 @@ static EXCALIBUR_INFO: ItemInfo = ItemInfo {
   might: 13,
   hit: 100,
   crit: 30,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Book of Naga.
@@ -1741,7 +1741,7 @@ static BOOK_OF_NAGA_INFO: ItemInfo = ItemInfo {
   might: 15,
   hit: 80,
   crit: 15,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Flux.
@@ -1752,7 +1752,7 @@ static FLUX_INFO: ItemInfo = ItemInfo {
   might: 5,
   hit: 70,
   crit: 0,
-  max_durability: Some(45),
+  full_uses: Some(45),
 };
 
 /// Static descriptor for Nosferatu.
@@ -1763,7 +1763,7 @@ static NOSFERATU_INFO: ItemInfo = ItemInfo {
   might: 7,
   hit: 65,
   crit: 0,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Ruin.
@@ -1774,7 +1774,7 @@ static RUIN_INFO: ItemInfo = ItemInfo {
   might: 4,
   hit: 60,
   crit: 50,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Waste.
@@ -1785,7 +1785,7 @@ static WASTE_INFO: ItemInfo = ItemInfo {
   might: 10,
   hit: 45,
   crit: 0,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Goetia.
@@ -1796,7 +1796,7 @@ static GOETIA_INFO: ItemInfo = ItemInfo {
   might: 19,
   hit: 75,
   crit: 10,
-  max_durability: Some(25),
+  full_uses: Some(25),
 };
 
 /// Static descriptor for Grima's Truth.
@@ -1807,7 +1807,7 @@ static GRIMAS_TRUTH_INFO: ItemInfo = ItemInfo {
   might: 12,
   hit: 80,
   crit: 0,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for Mire.
@@ -1818,7 +1818,7 @@ static MIRE_INFO: ItemInfo = ItemInfo {
   might: 10,
   hit: 65,
   crit: 0,
-  max_durability: Some(10),
+  full_uses: Some(10),
 };
 
 /// Static descriptor for Dying Blaze.
@@ -1829,7 +1829,7 @@ static DYING_BLAZE_INFO: ItemInfo = ItemInfo {
   might: 10,
   hit: 75,
   crit: 0,
-  max_durability: Some(3),
+  full_uses: Some(3),
 };
 
 /// Static descriptor for Micaiah's Pyre.
@@ -1840,7 +1840,7 @@ static MICAIAHS_PYRE_INFO: ItemInfo = ItemInfo {
   might: 13,
   hit: 85,
   crit: 5,
-  max_durability: Some(15),
+  full_uses: Some(15),
 };
 
 /// Static descriptor for Superior Jolt.
@@ -1851,7 +1851,7 @@ static SUPERIOR_JOLT_INFO: ItemInfo = ItemInfo {
   might: 14,
   hit: 60,
   crit: 15,
-  max_durability: Some(10),
+  full_uses: Some(10),
 };
 
 /// Static descriptor for Katarina's Bolt.
@@ -1862,7 +1862,7 @@ static KATARINAS_BOLT_INFO: ItemInfo = ItemInfo {
   might: 11,
   hit: 75,
   crit: 30,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Wilderwind.
@@ -1873,7 +1873,7 @@ static WILDERWIND_INFO: ItemInfo = ItemInfo {
   might: 2,
   hit: 70,
   crit: 35,
-  max_durability: Some(5),
+  full_uses: Some(5),
 };
 
 /// Static descriptor for Celica's Gale.
@@ -1884,7 +1884,7 @@ static CELICAS_GALE_INFO: ItemInfo = ItemInfo {
   might: 4,
   hit: 80,
   crit: 5,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Aversa's Night.
@@ -1895,7 +1895,7 @@ static AVERSAS_NIGHT_INFO: ItemInfo = ItemInfo {
   might: 15,
   hit: 75,
   crit: 0,
-  max_durability: Some(10),
+  full_uses: Some(10),
 };
 
 /// Static descriptor for Heal.
@@ -1906,7 +1906,7 @@ static HEAL_INFO: ItemInfo = ItemInfo {
   might: 8,
   hit: 0,
   crit: 0,
-  max_durability: Some(30),
+  full_uses: Some(30),
 };
 
 /// Static descriptor for Mend.
@@ -1917,7 +1917,7 @@ static MEND_INFO: ItemInfo = ItemInfo {
   might: 15,
   hit: 0,
   crit: 0,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Physic.
@@ -1928,7 +1928,7 @@ static PHYSIC_INFO: ItemInfo = ItemInfo {
   might: 8,
   hit: 0,
   crit: 0,
-  max_durability: Some(10),
+  full_uses: Some(10),
 };
 
 /// Static descriptor for Recover.
@@ -1939,7 +1939,7 @@ static RECOVER_INFO: ItemInfo = ItemInfo {
   might: 99,
   hit: 0,
   crit: 0,
-  max_durability: Some(15),
+  full_uses: Some(15),
 };
 
 /// Static descriptor for Fortify.
@@ -1950,7 +1950,7 @@ static FORTIFY_INFO: ItemInfo = ItemInfo {
   might: 8,
   hit: 0,
   crit: 0,
-  max_durability: Some(5),
+  full_uses: Some(5),
 };
 
 /// Static descriptor for Goddess Staff.
@@ -1961,7 +1961,7 @@ static GODDESS_STAFF_INFO: ItemInfo = ItemInfo {
   might: 99,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Rescue.
@@ -1972,7 +1972,7 @@ static RESCUE_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(5),
+  full_uses: Some(5),
 };
 
 /// Static descriptor for Ward.
@@ -1983,7 +1983,7 @@ static WARD_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(5),
+  full_uses: Some(5),
 };
 
 /// Static descriptor for Hammerne.
@@ -1994,7 +1994,7 @@ static HAMMERNE_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Kneader.
@@ -2005,7 +2005,7 @@ static KNEADER_INFO: ItemInfo = ItemInfo {
   might: 1,
   hit: 0,
   crit: 0,
-  max_durability: Some(20),
+  full_uses: Some(20),
 };
 
 /// Static descriptor for Balmwood Staff.
@@ -2016,7 +2016,7 @@ static BALMWOOD_STAFF_INFO: ItemInfo = ItemInfo {
   might: 15,
   hit: 0,
   crit: 0,
-  max_durability: Some(15),
+  full_uses: Some(15),
 };
 
 /// Static descriptor for Catharsis.
@@ -2027,7 +2027,7 @@ static CATHARSIS_INFO: ItemInfo = ItemInfo {
   might: 15,
   hit: 0,
   crit: 0,
-  max_durability: Some(5),
+  full_uses: Some(5),
 };
 
 /// Static descriptor for Dragonstone.
@@ -2038,7 +2038,7 @@ static DRAGONSTONE_INFO: ItemInfo = ItemInfo {
   might: 8,
   hit: 80,
   crit: 0,
-  max_durability: Some(50),
+  full_uses: Some(50),
 };
 
 /// Static descriptor for Dragonstone+.
@@ -2049,7 +2049,7 @@ static DRAGONSTONEPLUS_INFO: ItemInfo = ItemInfo {
   might: 12,
   hit: 70,
   crit: 0,
-  max_durability: Some(35),
+  full_uses: Some(35),
 };
 
 /// Static descriptor for Beaststone.
@@ -2060,7 +2060,7 @@ static BEASTSTONE_INFO: ItemInfo = ItemInfo {
   might: 6,
   hit: 80,
   crit: 0,
-  max_durability: Some(50),
+  full_uses: Some(50),
 };
 
 /// Static descriptor for Beaststone+.
@@ -2071,7 +2071,7 @@ static BEASTSTONEPLUS_INFO: ItemInfo = ItemInfo {
   might: 10,
   hit: 70,
   crit: 0,
-  max_durability: Some(35),
+  full_uses: Some(35),
 };
 
 /// Static descriptor for Blighted Claws.
@@ -2082,7 +2082,7 @@ static BLIGHTED_CLAWS_INFO: ItemInfo = ItemInfo {
   might: 12,
   hit: 75,
   crit: 0,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for Blighted Talons.
@@ -2093,7 +2093,7 @@ static BLIGHTED_TALONS_INFO: ItemInfo = ItemInfo {
   might: 16,
   hit: 75,
   crit: 0,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for Expiration.
@@ -2104,7 +2104,7 @@ static EXPIRATION_INFO: ItemInfo = ItemInfo {
   might: 20,
   hit: 80,
   crit: 0,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for Vulnerary.
@@ -2115,7 +2115,7 @@ static VULNERARY_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(3),
+  full_uses: Some(3),
 };
 
 /// Static descriptor for Concoction.
@@ -2126,7 +2126,7 @@ static CONCOCTION_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(3),
+  full_uses: Some(3),
 };
 
 /// Static descriptor for Elixer.
@@ -2137,7 +2137,7 @@ static ELIXER_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(3),
+  full_uses: Some(3),
 };
 
 /// Static descriptor for Pure Water.
@@ -2148,7 +2148,7 @@ static PURE_WATER_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(3),
+  full_uses: Some(3),
 };
 
 /// Static descriptor for HP Tonic.
@@ -2159,7 +2159,7 @@ static HP_TONIC_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Strength Tonic.
@@ -2170,7 +2170,7 @@ static STRENGTH_TONIC_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Magic Tonic.
@@ -2181,7 +2181,7 @@ static MAGIC_TONIC_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Skill Tonic.
@@ -2192,7 +2192,7 @@ static SKILL_TONIC_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Speed Tonic.
@@ -2203,7 +2203,7 @@ static SPEED_TONIC_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Luck Tonic.
@@ -2214,7 +2214,7 @@ static LUCK_TONIC_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Defense Tonic.
@@ -2225,7 +2225,7 @@ static DEFENSE_TONIC_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Resistance Tonic.
@@ -2236,7 +2236,7 @@ static RESISTANCE_TONIC_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Door Key.
@@ -2247,7 +2247,7 @@ static DOOR_KEY_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Chest Key.
@@ -2258,7 +2258,7 @@ static CHEST_KEY_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Master Key.
@@ -2269,7 +2269,7 @@ static MASTER_KEY_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Seraph Robe.
@@ -2280,7 +2280,7 @@ static SERAPH_ROBE_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Energy Drop.
@@ -2291,7 +2291,7 @@ static ENERGY_DROP_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Spirit Dust.
@@ -2302,7 +2302,7 @@ static SPIRIT_DUST_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Secret Book.
@@ -2313,7 +2313,7 @@ static SECRET_BOOK_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Speedwing.
@@ -2324,7 +2324,7 @@ static SPEEDWING_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Goddess Icon.
@@ -2335,7 +2335,7 @@ static GODDESS_ICON_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Dracoshield.
@@ -2346,7 +2346,7 @@ static DRACOSHIELD_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Talisman.
@@ -2357,7 +2357,7 @@ static TALISMAN_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Naga's Tear.
@@ -2368,7 +2368,7 @@ static NAGAS_TEAR_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Boots.
@@ -2379,7 +2379,7 @@ static BOOTS_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Arms Scroll.
@@ -2390,7 +2390,7 @@ static ARMS_SCROLL_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Master Seal.
@@ -2401,7 +2401,7 @@ static MASTER_SEAL_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Second Seal.
@@ -2412,7 +2412,7 @@ static SECOND_SEAL_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Bullion (S).
@@ -2423,7 +2423,7 @@ static BULLION_S_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for Bullion (M).
@@ -2434,7 +2434,7 @@ static BULLION_M_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for Bullion (L).
@@ -2445,7 +2445,7 @@ static BULLION_L_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for Sweet Tincture.
@@ -2456,7 +2456,7 @@ static SWEET_TINCTURE_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(3),
+  full_uses: Some(3),
 };
 
 /// Static descriptor for Gaius' Confect.
@@ -2467,7 +2467,7 @@ static GAIUS_CONFECT_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(5),
+  full_uses: Some(5),
 };
 
 /// Static descriptor for Kris' Confect.
@@ -2478,7 +2478,7 @@ static KRIS_CONFECT_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(5),
+  full_uses: Some(5),
 };
 
 /// Static descriptor for Tiki's Tear.
@@ -2489,7 +2489,7 @@ static TIKIS_TEAR_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Seed of Trust.
@@ -2500,7 +2500,7 @@ static SEED_OF_TRUST_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Reeking Box.
@@ -2511,7 +2511,7 @@ static REEKING_BOX_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Rift Door.
@@ -2522,7 +2522,7 @@ static RIFT_DOOR_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Supreme Emblem.
@@ -2533,7 +2533,7 @@ static SUPREME_EMBLEM_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for All Stats +2.
@@ -2544,7 +2544,7 @@ static ALL_STATS_PLUS2_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Paragon.
@@ -2555,7 +2555,7 @@ static PARAGON_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Iote's Shield.
@@ -2566,7 +2566,7 @@ static IOTES_SHIELD_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Limit Breaker.
@@ -2577,7 +2577,7 @@ static LIMIT_BREAKER_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Silver Card.
@@ -2588,7 +2588,7 @@ static SILVER_CARD_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for Dread Scroll.
@@ -2599,7 +2599,7 @@ static DREAD_SCROLL_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for Wedding Bouquet.
@@ -2610,7 +2610,7 @@ static WEDDING_BOUQUET_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: Some(1),
+  full_uses: Some(1),
 };
 
 /// Static descriptor for 1,000 Gold.
@@ -2621,7 +2621,7 @@ static GOLD_1000_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for 3,000 Gold.
@@ -2632,7 +2632,7 @@ static GOLD_3000_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for 5,000 Gold.
@@ -2643,7 +2643,7 @@ static GOLD_5000_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Static descriptor for 7,000 Gold.
@@ -2654,215 +2654,215 @@ static GOLD_7000_INFO: ItemInfo = ItemInfo {
   might: 0,
   hit: 0,
   crit: 0,
-  max_durability: None,
+  full_uses: None,
 };
 
 /// Slice containing all canonical non-unknown item variants.
-pub static ALL_ITEMS: [ItemType; 201] = [
-  ItemType::BronzeSword,
-  ItemType::IronSword,
-  ItemType::SteelSword,
-  ItemType::SilverSword,
-  ItemType::BraveSword,
-  ItemType::Armorslayer,
-  ItemType::Wyrmslayer,
-  ItemType::KillingEdge,
-  ItemType::LevinSword,
-  ItemType::Rapier,
-  ItemType::NobleRapier,
-  ItemType::Missiletainn,
-  ItemType::Sol,
-  ItemType::Amatsu,
-  ItemType::Falchion,
-  ItemType::ExaltedFalchion,
-  ItemType::ParallelFalchion,
-  ItemType::Mercurius,
-  ItemType::Tyrfing,
-  ItemType::Mystletainn,
-  ItemType::Balmung,
-  ItemType::SolKatti,
-  ItemType::Ragnell,
-  ItemType::RagnellInfinite,
-  ItemType::TreeBranch,
-  ItemType::SoothingSword,
-  ItemType::GlassSword,
-  ItemType::SuperiorEdge,
-  ItemType::EliwoodsBlade,
-  ItemType::RoysBlade,
-  ItemType::AlmsBlade,
-  ItemType::LeifsBlade,
-  ItemType::EirikasBlade,
-  ItemType::SeliphsBlade,
-  ItemType::BronzeLance,
-  ItemType::IronLance,
-  ItemType::SteelLance,
-  ItemType::SilverLance,
-  ItemType::BraveLance,
-  ItemType::Javelin,
-  ItemType::ShortSpear,
-  ItemType::Spear,
-  ItemType::BeastKiller,
-  ItemType::BlessedLance,
-  ItemType::KillerLance,
-  ItemType::Luna,
-  ItemType::Gradivus,
-  ItemType::Gungnir,
-  ItemType::GaeBolg,
-  ItemType::Log,
-  ItemType::MiniatureLance,
-  ItemType::Shockstick,
-  ItemType::GlassLance,
-  ItemType::SuperiorLance,
-  ItemType::SigurdsLance,
-  ItemType::EphraimsLance,
-  ItemType::FinnsLance,
-  ItemType::BronzeAxe,
-  ItemType::IronAxe,
-  ItemType::SteelAxe,
-  ItemType::SilverAxe,
-  ItemType::BraveAxe,
-  ItemType::HandAxe,
-  ItemType::ShortAxe,
-  ItemType::Tomahawk,
-  ItemType::Hammer,
-  ItemType::BoltAxe,
-  ItemType::KillerAxe,
-  ItemType::Vengeance,
-  ItemType::WolfBerg,
-  ItemType::Hauteclere,
-  ItemType::Helswath,
-  ItemType::Armads,
-  ItemType::Ladle,
-  ItemType::ImposingAxe,
-  ItemType::VolantAxe,
-  ItemType::GlassAxe,
-  ItemType::SuperiorAxe,
-  ItemType::TitaniasAxe,
-  ItemType::OrsinsHatchet,
-  ItemType::HectorsAxe,
-  ItemType::BronzeBow,
-  ItemType::IronBow,
-  ItemType::SteelBow,
-  ItemType::SilverBow,
-  ItemType::BraveBow,
-  ItemType::BlessedBow,
-  ItemType::KillerBow,
-  ItemType::LongBow,
-  ItemType::Astra,
-  ItemType::Parthia,
-  ItemType::Yewfelle,
-  ItemType::Nidhogg,
-  ItemType::DoubleBow,
-  ItemType::SlackBow,
-  ItemType::ToweringBow,
-  ItemType::UnderdogBow,
-  ItemType::GlassBow,
-  ItemType::SuperiorBow,
-  ItemType::WoltsBow,
-  ItemType::InnesBow,
-  ItemType::Fire,
-  ItemType::Elfire,
-  ItemType::Arcfire,
-  ItemType::Bolganone,
-  ItemType::Valflame,
-  ItemType::Thunder,
-  ItemType::Elthunder,
-  ItemType::Arcthunder,
-  ItemType::Thoron,
-  ItemType::Mjollnir,
-  ItemType::Wind,
-  ItemType::Elwind,
-  ItemType::Arcwind,
-  ItemType::Rexcalibur,
-  ItemType::Forseti,
-  ItemType::Excalibur,
-  ItemType::BookOfNaga,
-  ItemType::Flux,
-  ItemType::Nosferatu,
-  ItemType::Ruin,
-  ItemType::Waste,
-  ItemType::Goetia,
-  ItemType::GrimasTruth,
-  ItemType::Mire,
-  ItemType::DyingBlaze,
-  ItemType::MicaiahsPyre,
-  ItemType::SuperiorJolt,
-  ItemType::KatarinasBolt,
-  ItemType::Wilderwind,
-  ItemType::CelicasGale,
-  ItemType::AversasNight,
-  ItemType::Heal,
-  ItemType::Mend,
-  ItemType::Physic,
-  ItemType::Recover,
-  ItemType::Fortify,
-  ItemType::GoddessStaff,
-  ItemType::Rescue,
-  ItemType::Ward,
-  ItemType::Hammerne,
-  ItemType::Kneader,
-  ItemType::BalmwoodStaff,
-  ItemType::Catharsis,
-  ItemType::Dragonstone,
-  ItemType::Dragonstoneplus,
-  ItemType::Beaststone,
-  ItemType::Beaststoneplus,
-  ItemType::BlightedClaws,
-  ItemType::BlightedTalons,
-  ItemType::Expiration,
-  ItemType::Vulnerary,
-  ItemType::Concoction,
-  ItemType::Elixer,
-  ItemType::PureWater,
-  ItemType::HpTonic,
-  ItemType::StrengthTonic,
-  ItemType::MagicTonic,
-  ItemType::SkillTonic,
-  ItemType::SpeedTonic,
-  ItemType::LuckTonic,
-  ItemType::DefenseTonic,
-  ItemType::ResistanceTonic,
-  ItemType::DoorKey,
-  ItemType::ChestKey,
-  ItemType::MasterKey,
-  ItemType::SeraphRobe,
-  ItemType::EnergyDrop,
-  ItemType::SpiritDust,
-  ItemType::SecretBook,
-  ItemType::Speedwing,
-  ItemType::GoddessIcon,
-  ItemType::Dracoshield,
-  ItemType::Talisman,
-  ItemType::NagasTear,
-  ItemType::Boots,
-  ItemType::ArmsScroll,
-  ItemType::MasterSeal,
-  ItemType::SecondSeal,
-  ItemType::BullionS,
-  ItemType::BullionM,
-  ItemType::BullionL,
-  ItemType::SweetTincture,
-  ItemType::GaiusConfect,
-  ItemType::KrisConfect,
-  ItemType::TikisTear,
-  ItemType::SeedOfTrust,
-  ItemType::ReekingBox,
-  ItemType::RiftDoor,
-  ItemType::SupremeEmblem,
-  ItemType::AllStatsPlus2,
-  ItemType::Paragon,
-  ItemType::IotesShield,
-  ItemType::LimitBreaker,
-  ItemType::SilverCard,
-  ItemType::DreadScroll,
-  ItemType::WeddingBouquet,
-  ItemType::Gold1000,
-  ItemType::Gold3000,
-  ItemType::Gold5000,
-  ItemType::Gold7000,
+pub static ALL_ITEMS: [Item; 201] = [
+  Item::BronzeSword,
+  Item::IronSword,
+  Item::SteelSword,
+  Item::SilverSword,
+  Item::BraveSword,
+  Item::Armorslayer,
+  Item::Wyrmslayer,
+  Item::KillingEdge,
+  Item::LevinSword,
+  Item::Rapier,
+  Item::NobleRapier,
+  Item::Missiletainn,
+  Item::Sol,
+  Item::Amatsu,
+  Item::Falchion,
+  Item::ExaltedFalchion,
+  Item::ParallelFalchion,
+  Item::Mercurius,
+  Item::Tyrfing,
+  Item::Mystletainn,
+  Item::Balmung,
+  Item::SolKatti,
+  Item::Ragnell,
+  Item::RagnellInfinite,
+  Item::TreeBranch,
+  Item::SoothingSword,
+  Item::GlassSword,
+  Item::SuperiorEdge,
+  Item::EliwoodsBlade,
+  Item::RoysBlade,
+  Item::AlmsBlade,
+  Item::LeifsBlade,
+  Item::EirikasBlade,
+  Item::SeliphsBlade,
+  Item::BronzeLance,
+  Item::IronLance,
+  Item::SteelLance,
+  Item::SilverLance,
+  Item::BraveLance,
+  Item::Javelin,
+  Item::ShortSpear,
+  Item::Spear,
+  Item::BeastKiller,
+  Item::BlessedLance,
+  Item::KillerLance,
+  Item::Luna,
+  Item::Gradivus,
+  Item::Gungnir,
+  Item::GaeBolg,
+  Item::Log,
+  Item::MiniatureLance,
+  Item::Shockstick,
+  Item::GlassLance,
+  Item::SuperiorLance,
+  Item::SigurdsLance,
+  Item::EphraimsLance,
+  Item::FinnsLance,
+  Item::BronzeAxe,
+  Item::IronAxe,
+  Item::SteelAxe,
+  Item::SilverAxe,
+  Item::BraveAxe,
+  Item::HandAxe,
+  Item::ShortAxe,
+  Item::Tomahawk,
+  Item::Hammer,
+  Item::BoltAxe,
+  Item::KillerAxe,
+  Item::Vengeance,
+  Item::WolfBerg,
+  Item::Hauteclere,
+  Item::Helswath,
+  Item::Armads,
+  Item::Ladle,
+  Item::ImposingAxe,
+  Item::VolantAxe,
+  Item::GlassAxe,
+  Item::SuperiorAxe,
+  Item::TitaniasAxe,
+  Item::OrsinsHatchet,
+  Item::HectorsAxe,
+  Item::BronzeBow,
+  Item::IronBow,
+  Item::SteelBow,
+  Item::SilverBow,
+  Item::BraveBow,
+  Item::BlessedBow,
+  Item::KillerBow,
+  Item::LongBow,
+  Item::Astra,
+  Item::Parthia,
+  Item::Yewfelle,
+  Item::Nidhogg,
+  Item::DoubleBow,
+  Item::SlackBow,
+  Item::ToweringBow,
+  Item::UnderdogBow,
+  Item::GlassBow,
+  Item::SuperiorBow,
+  Item::WoltsBow,
+  Item::InnesBow,
+  Item::Fire,
+  Item::Elfire,
+  Item::Arcfire,
+  Item::Bolganone,
+  Item::Valflame,
+  Item::Thunder,
+  Item::Elthunder,
+  Item::Arcthunder,
+  Item::Thoron,
+  Item::Mjollnir,
+  Item::Wind,
+  Item::Elwind,
+  Item::Arcwind,
+  Item::Rexcalibur,
+  Item::Forseti,
+  Item::Excalibur,
+  Item::BookOfNaga,
+  Item::Flux,
+  Item::Nosferatu,
+  Item::Ruin,
+  Item::Waste,
+  Item::Goetia,
+  Item::GrimasTruth,
+  Item::Mire,
+  Item::DyingBlaze,
+  Item::MicaiahsPyre,
+  Item::SuperiorJolt,
+  Item::KatarinasBolt,
+  Item::Wilderwind,
+  Item::CelicasGale,
+  Item::AversasNight,
+  Item::Heal,
+  Item::Mend,
+  Item::Physic,
+  Item::Recover,
+  Item::Fortify,
+  Item::GoddessStaff,
+  Item::Rescue,
+  Item::Ward,
+  Item::Hammerne,
+  Item::Kneader,
+  Item::BalmwoodStaff,
+  Item::Catharsis,
+  Item::Dragonstone,
+  Item::Dragonstoneplus,
+  Item::Beaststone,
+  Item::Beaststoneplus,
+  Item::BlightedClaws,
+  Item::BlightedTalons,
+  Item::Expiration,
+  Item::Vulnerary,
+  Item::Concoction,
+  Item::Elixer,
+  Item::PureWater,
+  Item::HpTonic,
+  Item::StrengthTonic,
+  Item::MagicTonic,
+  Item::SkillTonic,
+  Item::SpeedTonic,
+  Item::LuckTonic,
+  Item::DefenseTonic,
+  Item::ResistanceTonic,
+  Item::DoorKey,
+  Item::ChestKey,
+  Item::MasterKey,
+  Item::SeraphRobe,
+  Item::EnergyDrop,
+  Item::SpiritDust,
+  Item::SecretBook,
+  Item::Speedwing,
+  Item::GoddessIcon,
+  Item::Dracoshield,
+  Item::Talisman,
+  Item::NagasTear,
+  Item::Boots,
+  Item::ArmsScroll,
+  Item::MasterSeal,
+  Item::SecondSeal,
+  Item::BullionS,
+  Item::BullionM,
+  Item::BullionL,
+  Item::SweetTincture,
+  Item::GaiusConfect,
+  Item::KrisConfect,
+  Item::TikisTear,
+  Item::SeedOfTrust,
+  Item::ReekingBox,
+  Item::RiftDoor,
+  Item::SupremeEmblem,
+  Item::AllStatsPlus2,
+  Item::Paragon,
+  Item::IotesShield,
+  Item::LimitBreaker,
+  Item::SilverCard,
+  Item::DreadScroll,
+  Item::WeddingBouquet,
+  Item::Gold1000,
+  Item::Gold3000,
+  Item::Gold5000,
+  Item::Gold7000,
 ];
 
-impl ItemType {
+impl Item {
   /// Returns static descriptor row for this item type.
   #[must_use]
   #[expect(
@@ -3076,7 +3076,7 @@ impl ItemType {
     }
   }
 
-  /// Converts a raw 16-bit game item identifier to an `ItemType` variant.
+  /// Converts a raw 16-bit game item identifier to an `Item` variant.
   #[must_use]
   #[expect(
     clippy::too_many_lines,
@@ -3346,16 +3346,16 @@ impl ItemType {
     self.info().crit
   }
 
-  /// Canonical max durability uses, or `None` if unbreakable.
+  /// Returns the uses of a new item, or `None` if it has no limit.
   #[must_use]
-  pub const fn max_durability(self) -> Option<u8> {
-    self.info().max_durability
+  pub const fn full_uses(self) -> Option<u8> {
+    self.info().full_uses
   }
 
-  /// Whether this item variant is unbreakable (has infinite durability).
+  /// Whether this item variant is unbreakable (has infinite uses).
   #[must_use]
   pub const fn is_unbreakable(self) -> bool {
-    self.max_durability().is_none()
+    self.full_uses().is_none()
   }
 
   /// Whether this item variant can be equipped by a unit.
@@ -3387,7 +3387,7 @@ impl ItemType {
   }
 }
 
-impl fmt::Display for ItemType {
+impl fmt::Display for Item {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::Unknown(id) => write!(f, "Unknown Item ({id})"),

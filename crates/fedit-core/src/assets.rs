@@ -6,8 +6,8 @@
 use std::fs;
 use std::path;
 
-use awakening::convoy;
-use awakening::roster;
+use fedit_awakening::convoy;
+use fedit_awakening::roster;
 
 use crate::error;
 use crate::paths;
@@ -67,7 +67,7 @@ pub const fn item_kind_slug(kind: convoy::ItemKind) -> &'static str {
 
 /// Converts a concrete item into a filesystem slug.
 #[must_use]
-pub fn item_slug(item: convoy::ItemType) -> String {
+pub fn item_slug(item: convoy::Item) -> String {
   slugify(item.name())
 }
 
@@ -128,9 +128,6 @@ pub fn resolve_portrait(character: roster::Character) -> Option<path::PathBuf> {
 /// Looks first in `./assets/skills/`, then falls back to user data directory.
 #[must_use]
 pub fn resolve_skill_icon(skill: roster::Skill) -> Option<path::PathBuf> {
-  if skill.is_none() {
-    return None;
-  }
   let slug = skill_slug(skill);
   let filename = format!("{slug}.png");
 
@@ -152,7 +149,7 @@ pub fn resolve_skill_icon(skill: roster::Skill) -> Option<path::PathBuf> {
 /// Looks first for the specific item slug in `./assets/items/{slug}.png`,
 /// then falls back to category icon `./assets/items/{category}.png`.
 #[must_use]
-pub fn resolve_item_icon(item: convoy::ItemType) -> Option<path::PathBuf> {
+pub fn resolve_item_icon(item: convoy::Item) -> Option<path::PathBuf> {
   let slug = item_slug(item);
   let filename = format!("{slug}.png");
 
@@ -349,11 +346,6 @@ mod tests {
   fn test_resolve_portrait_non_existent() {
     let path = resolve_portrait(roster::Character::Chrom);
     assert!(path.is_none() || path.unwrap().ends_with("chrom.png"));
-  }
-
-  #[test]
-  fn test_resolve_skill_none() {
-    assert!(resolve_skill_icon(roster::Skill::None).is_none());
   }
 
   #[test]

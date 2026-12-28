@@ -7,27 +7,33 @@
 use std::collections::BTreeSet;
 use std::thread;
 
-use fedit_awakening as awakening;
 use fedit_compress as compress;
 
-use awakening::BattleEdit;
-use awakening::Edit;
-use awakening::ForgeEdit;
-use awakening::Forging;
-use awakening::Save;
-use awakening::UnitEdit;
-use awakening::check::Rule;
-use awakening::check::UnitId;
-use awakening::convoy::Item;
-use awakening::convoy::ItemKind;
-use awakening::convoy::ItemType;
-use awakening::roster::Character;
-use awakening::roster::Class;
-use awakening::roster::Group;
-use awakening::roster::Skill;
-use awakening::roster::StatKind;
-use awakening::roster::UnitStatus;
-use awakening::save::Error;
+use fedit_awakening::BattleEdit;
+use fedit_awakening::Character;
+use fedit_awakening::Class;
+use fedit_awakening::ConvoyEdit;
+use fedit_awakening::Difficulty;
+use fedit_awakening::Edit;
+use fedit_awakening::Error;
+use fedit_awakening::ForgesEdit;
+use fedit_awakening::Forging;
+use fedit_awakening::Group;
+use fedit_awakening::HeldItem;
+use fedit_awakening::Item;
+use fedit_awakening::ItemKind;
+use fedit_awakening::Mode;
+use fedit_awakening::ParalogueState;
+use fedit_awakening::PlayTime;
+use fedit_awakening::Problem;
+use fedit_awakening::Rule;
+use fedit_awakening::Save;
+use fedit_awakening::Skill;
+use fedit_awakening::StatKind;
+use fedit_awakening::SupportRank;
+use fedit_awakening::UnitEdit;
+use fedit_awakening::UnitId;
+use fedit_awakening::roster::UnitStatus;
 
 const SAVES: [&[u8]; 5] = [
   include_bytes!("fixtures/20200831-225628/Chapter0"),
@@ -113,7 +119,7 @@ impl Random {
 }
 
 /// Edits that fedit makes, by the name that [`name`] gives them.
-const SUPPORTED: [&str; 32] = [
+const SUPPORTED: [&str; 36] = [
   "gold",
   "renown",
   "play time",
@@ -123,7 +129,6 @@ const SUPPORTED: [&str; 32] = [
   "support",
   "father",
   "avatar",
-  "convoy",
   "class",
   "level",
   "exp",
@@ -136,13 +141,18 @@ const SUPPORTED: [&str; 32] = [
   "victories",
   "learn",
   "forget",
-  "skill",
+  "skills",
+  "give",
+  "take",
   "item",
+  "forged item",
+  "forge",
   "equip",
-  "new forge",
-  "carried forge",
-  "stored forge",
-  "give forge",
+  "convoy add",
+  "convoy remove",
+  "convoy uses",
+  "convoy add forged",
+  "convoy forge",
   "change forge",
   "remove forge",
   "remove unused forges",
@@ -176,7 +186,6 @@ fn name(edit: &Edit) -> &'static str {
     Edit::Father { .. } => "father",
     Edit::AddUnit { .. } => "add unit",
     Edit::RemoveUnit(_) => "remove unit",
-    Edit::Convoy { .. } => "convoy",
     Edit::Battle(_) => "battle",
     Edit::Unit(_, edit) => match edit {
       UnitEdit::Class(_) => "class",
@@ -191,20 +200,27 @@ fn name(edit: &Edit) -> &'static str {
       UnitEdit::Victories(_) => "victories",
       UnitEdit::Learn(_) => "learn",
       UnitEdit::Forget(_) => "forget",
-      UnitEdit::Skill { .. } => "skill",
+      UnitEdit::Skills(_) => "skills",
+      UnitEdit::Give(_) => "give",
+      UnitEdit::Take { .. } => "take",
       UnitEdit::Item { .. } => "item",
+      UnitEdit::ForgedItem { .. } => "forged item",
+      UnitEdit::Forge { .. } => "forge",
       UnitEdit::Equip(_) => "equip",
       UnitEdit::Status(_) => "status",
       UnitEdit::Available(_) => "available",
     },
-    Edit::Forge(edit) => match edit {
-      ForgeEdit::New { .. } => "new forge",
-      ForgeEdit::Carried { .. } => "carried forge",
-      ForgeEdit::Stored { .. } => "stored forge",
-      ForgeEdit::Give { .. } => "give forge",
-      ForgeEdit::Change { .. } => "change forge",
-      ForgeEdit::Remove { .. } => "remove forge",
-      ForgeEdit::RemoveUnused => "remove unused forges",
+    Edit::Convoy(edit) => match edit {
+      ConvoyEdit::Add(_) => "convoy add",
+      ConvoyEdit::Remove(_) => "convoy remove",
+      ConvoyEdit::Uses { .. } => "convoy uses",
+      ConvoyEdit::AddForged { .. } => "convoy add forged",
+      ConvoyEdit::Forge { .. } => "convoy forge",
+    },
+    Edit::Forges(edit) => match edit {
+      ForgesEdit::Change { .. } => "change forge",
+      ForgesEdit::Remove { .. } => "remove forge",
+      ForgesEdit::RemoveUnused => "remove unused forges",
     },
   }
 }
@@ -215,7 +231,8 @@ fn random_edit(save: &Save, random: &mut Random) -> Edit {
     0 => campaign_edit(save, random),
     1 => disabled_edit(save, random),
     2 | 3 => social_edit(save, random),
-    4..=7 => Edit::Forge(forge_edit(save, random)),
+    4 | 5 => Edit::Convoy(convoy_edit(save, random)),
+    6 | 7 => Edit::Forges(forges_edit(random)),
     _ => Edit::Unit(unit_id(save, random), unit_edit(save, random)),
   }
 }
@@ -226,34 +243,28 @@ fn unit_id(save: &Save, random: &mut Random) -> UnitId {
     let group = random.pick(&Group::ALL);
     UnitId { group, index: 0 }
   } else {
-    UnitId::camp(random.below(save.roster().len() + 1))
+    UnitId::camp(random.below(save.group(Group::Camp).len() + 1))
   }
 }
 
 fn campaign_edit(save: &Save, random: &mut Random) -> Edit {
   let (byte, word) = (random.byte(), random.word());
-  match random.below(7) {
+  match random.below(6) {
     0 => Edit::Gold(u32::from(word) * 40),
     1 => Edit::Renown(u32::from(word) * 40),
     2 => {
-      let secs = u64::from(word) * 99;
-      Edit::PlayTime(awakening::PlayTime::from_secs(secs))
+      let secs = u64::from(word) * 990;
+      Edit::PlayTime(PlayTime::from_secs(secs))
     }
     3 => Edit::Difficulty(random.pick(&[
-      awakening::Difficulty::Normal,
-      awakening::Difficulty::Hard,
-      awakening::Difficulty::Lunatic,
-      awakening::Difficulty::LunaticPlus,
+      Difficulty::Normal,
+      Difficulty::Hard,
+      Difficulty::Lunatic,
+      Difficulty::LunaticPlus,
     ])),
-    4 => Edit::Convoy {
-      item: ItemType::from_id(random.word() % 400),
-      uses: word,
-    },
-    5 => Edit::Mode(
-      random.pick(&[awakening::GameMode::Classic, awakening::GameMode::Casual]),
-    ),
+    4 => Edit::Mode(random.pick(&[Mode::Classic, Mode::Casual])),
     _ => {
-      let mut custom = save.avatar_customization().expect("read avatar");
+      let mut custom = save.avatar().expect("read avatar");
       match random.below(5) {
         0 => custom.name = random.name(),
         1 => custom.build = byte % 4,
@@ -271,16 +282,17 @@ fn campaign_edit(save: &Save, random: &mut Random) -> Edit {
 fn social_edit(save: &Save, random: &mut Random) -> Edit {
   let mut character = || match random.below(8) {
     0 => random.character(),
-    _ => save.roster()[random.below(save.roster().len())].character(),
+    _ => save.group(Group::Camp)[random.below(save.group(Group::Camp).len())]
+      .character(),
   };
   let (a, b) = (character(), character());
   match random.below(4) {
     0 => Edit::Paralogue {
       number: random.byte() % 25,
       state: random.pick(&[
-        awakening::ParalogueState::Locked,
-        awakening::ParalogueState::Unlocked,
-        awakening::ParalogueState::Completed,
+        ParalogueState::Locked,
+        ParalogueState::Unlocked,
+        ParalogueState::Completed,
       ]),
     },
     1 => Edit::Father {
@@ -295,19 +307,19 @@ fn social_edit(save: &Save, random: &mut Random) -> Edit {
     _ => Edit::Support {
       a,
       b,
-      rank: random.pick(&awakening::SupportRank::ALL),
+      rank: random.pick(&SupportRank::ALL),
     },
   }
 }
 
 fn disabled_edit(save: &Save, random: &mut Random) -> Edit {
-  let index = random.below(save.roster().len());
+  let index = random.below(save.group(Group::Camp).len());
   let id = UnitId::camp(index);
   let character = random.character();
   let class = Class::from_id(random.byte() % 90);
   let status = [UnitStatus::Dead, UnitStatus::Retreated];
   match random.below(6) {
-    0 => Edit::Chapter(random.word() % 30),
+    0 => Edit::Chapter(random.byte() % 30),
     1 => Edit::AddUnit { character, class },
     2 => Edit::RemoveUnit(id),
     3 => Edit::Unit(id, UnitEdit::Status(random.pick(&status))),
@@ -339,35 +351,41 @@ fn battle_edit(random: &mut Random) -> BattleEdit {
   }
 }
 
-fn forge_edit(save: &Save, random: &mut Random) -> ForgeEdit {
-  let unit = unit_id(save, random);
-  let (slot, position) = (random.below(6), random.below(4));
-  let forging = random.forging();
-  match random.below(9) {
-    0 | 1 => ForgeEdit::New {
-      base: ItemType::from_id(random.word() % 200),
-      forging,
+fn convoy_edit(save: &Save, random: &mut Random) -> ConvoyEdit {
+  let any = Item::from_id(random.word() % 400);
+  let stored = save.convoy().items();
+  let item = match stored.get(random.below(stored.len() + 4)) {
+    Some(stored) => stored.item(),
+    None => any,
+  };
+  match random.below(6) {
+    0 => ConvoyEdit::Add(HeldItem::new(any)),
+    1 => ConvoyEdit::Remove(item),
+    2 => ConvoyEdit::Uses {
+      item,
+      uses: random.word(),
+    },
+    3 | 4 => ConvoyEdit::AddForged {
+      base: Item::from_id(random.word() % 200),
+      forging: random.forging(),
       uses: None,
     },
-    2 => ForgeEdit::Carried {
-      unit,
-      slot,
-      forging,
+    _ => ConvoyEdit::Forge {
+      item,
+      forging: random.forging(),
     },
-    3 => {
-      let stored = save.convoy().items();
-      let item = stored[random.below(stored.len())].item_type();
-      ForgeEdit::Stored { item, forging }
-    }
-    4 => ForgeEdit::Give {
-      unit,
-      slot,
+  }
+}
+
+fn forges_edit(random: &mut Random) -> ForgesEdit {
+  let position = random.below(4);
+  match random.below(4) {
+    0 | 1 => ForgesEdit::Change {
       position,
-      uses: Some(random.word()),
+      forging: random.forging(),
     },
-    5 | 6 => ForgeEdit::Change { position, forging },
-    7 => ForgeEdit::Remove { position },
-    _ => ForgeEdit::RemoveUnused,
+    2 => ForgesEdit::Remove { position },
+    _ => ForgesEdit::RemoveUnused,
   }
 }
 
@@ -376,7 +394,7 @@ fn unit_edit(save: &Save, random: &mut Random) -> UnitEdit {
   let (byte, word) = (random.byte(), random.word());
   let stat = random.pick(&StatKind::ALL);
   let skill = Skill::from_id(word % 120);
-  match random.below(19) {
+  match random.below(24) {
     0 | 1 => UnitEdit::Class(Class::from_id(byte % 90)),
     2 => UnitEdit::Level(byte % 48),
     3 => UnitEdit::Exp(byte),
@@ -392,20 +410,34 @@ fn unit_edit(save: &Save, random: &mut Random) -> UnitEdit {
     10 => UnitEdit::Victories(word),
     11 => UnitEdit::Learn(Skill::from_id(word)),
     12 => {
-      let known = save.roster()[0].repertoire();
+      let known = save.group(Group::Camp)[0].learned_skills();
       UnitEdit::Forget(known.get(slot).copied().unwrap_or(skill))
     }
     13 | 14 => {
-      let known = save.roster()[0].repertoire();
-      let known = known.get(random.below(8)).copied();
-      let skill = known.unwrap_or(skill);
-      UnitEdit::Skill { slot, skill }
+      let known = save.group(Group::Camp)[0].learned_skills();
+      let count = random.below(7);
+      let skills = (0..count).map(|_| {
+        let known = known.get(random.below(8)).copied();
+        known.unwrap_or(skill)
+      });
+      UnitEdit::Skills(skills.collect())
     }
     15 | 16 => {
-      let item = Item::new(ItemType::from_id(word % 400));
+      let item = HeldItem::new(Item::from_id(word % 400));
       let item = (random.below(4) > 0).then_some(item);
       UnitEdit::Item { slot, item }
     }
+    17 | 18 => UnitEdit::Give(HeldItem::new(Item::from_id(word % 400))),
+    19 => UnitEdit::Take { slot },
+    20 => UnitEdit::ForgedItem {
+      slot,
+      position: random.below(4),
+      uses: Some(random.word()),
+    },
+    21 => UnitEdit::Forge {
+      slot,
+      forging: random.forging(),
+    },
     _ => UnitEdit::Equip((slot < 5).then_some(slot)),
   }
 }
@@ -481,10 +513,7 @@ fn run(raw: &[u8], mut random: Random) -> Outcome {
     outcome.tried.insert(name(&edit));
     match save.edit(|draft| draft.make(&edit)) {
       Ok(applied) => {
-        let blocked = applied
-          .warnings
-          .iter()
-          .any(awakening::check::Problem::is_blocking);
+        let blocked = applied.warnings.iter().any(Problem::is_blocking);
         assert!(!blocked, "{context}: accepted with a blocking problem");
         if save == before {
           continue;
@@ -548,6 +577,11 @@ fn test_random_edits_are_refused_or_safe() {
     Rule::KnownId,
     Rule::ClassAllowed,
     Rule::LevelLimit,
+    Rule::ExpLimit,
+    Rule::BootsLimit,
+    Rule::GoldLimit,
+    Rule::RenownLimit,
+    Rule::PlayTimeLimit,
     Rule::CurrentHp,
     Rule::WeaponRank,
     Rule::EquippedItem,

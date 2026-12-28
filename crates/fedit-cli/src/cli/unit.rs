@@ -3,10 +3,10 @@
 use std::io;
 use std::path;
 
-use awakening;
-use awakening::roster::StatKind;
-use awakening::roster::Unit;
 use clap;
+use fedit_awakening;
+use fedit_awakening::StatKind;
+use fedit_awakening::Unit;
 use fedit_core;
 use fedit_echoes;
 use fedit_fates;
@@ -93,28 +93,28 @@ impl UnitArgs {
   /// Shows or changes an Awakening unit.
   fn run_on_awakening(
     &self,
-    save: awakening::Save,
+    save: fedit_awakening::Save,
   ) -> Result<(), error::Error> {
     options::refuse(fedit_save::Game::Awakening, &self.only_fates())?;
-    let mut edits: Vec<awakening::UnitEdit> = Vec::new();
-    edits.extend(self.level.map(awakening::UnitEdit::Level));
-    edits.extend(self.exp.map(awakening::UnitEdit::Exp));
+    let mut edits: Vec<fedit_awakening::UnitEdit> = Vec::new();
+    edits.extend(self.level.map(fedit_awakening::UnitEdit::Level));
+    edits.extend(self.exp.map(fedit_awakening::UnitEdit::Exp));
     edits.extend(self.stats().into_iter().filter_map(|(kind, _, total)| {
-      Some(awakening::UnitEdit::Stat(kind, total?))
+      Some(fedit_awakening::UnitEdit::Stat(kind, total?))
     }));
-    let units = save.player_units();
+    let units = save.units();
     let (_, (id, unit)) =
       self.find_unit(units, &edits, |(_, unit), name| {
-        unit.display_name().eq_ignore_ascii_case(name)
+        unit.name().eq_ignore_ascii_case(name)
       })?;
     if edits.is_empty() {
       show(unit);
       return Ok(());
     }
-    let name = unit.display_name();
-    let edits: Vec<awakening::Edit> = edits
+    let name = unit.name();
+    let edits: Vec<fedit_awakening::Edit> = edits
       .into_iter()
-      .map(|edit| awakening::Edit::Unit(id, edit))
+      .map(|edit| fedit_awakening::Edit::Unit(id, edit))
       .collect();
     self.write.write(&self.file, save, &edits)?;
     println!("Updated {name}");
@@ -122,10 +122,7 @@ impl UnitArgs {
   }
 
   /// Shows or changes a Fates unit.
-  fn run_on_fates(
-    &self,
-    save: fedit_fates::ChapterSave,
-  ) -> Result<(), error::Error> {
+  fn run_on_fates(&self, save: fedit_fates::Save) -> Result<(), error::Error> {
     options::refuse(fedit_save::Game::Fates, &self.stat_options())?;
     let mut edits: Vec<fedit_fates::UnitEdit> = Vec::new();
     edits.extend(self.level.map(fedit_fates::UnitEdit::Level));
@@ -142,16 +139,16 @@ impl UnitArgs {
       edits.push(fedit_fates::UnitEdit::Forge { slot, level });
     }
     let units = save.units();
-    let (index, unit) = self.find_unit(units, &edits, |unit, name| {
-      unit.name().eq_ignore_ascii_case(name)
-        || unit.character().to_string().eq_ignore_ascii_case(name)
-    })?;
+    let (_, (id, unit)) =
+      self.find_unit(units, &edits, |(_, unit), name| {
+        unit.name().eq_ignore_ascii_case(name)
+          || unit.character().to_string().eq_ignore_ascii_case(name)
+      })?;
     if edits.is_empty() {
       view::print_fields(&view::fates::unit(&save, unit));
       return Ok(());
     }
     let name = unit.name();
-    let id = fedit_fates::roster::UnitId(index);
     let edits: Vec<fedit_fates::Edit> = edits
       .into_iter()
       .map(|edit| fedit_fates::Edit::Unit(id, edit))
@@ -164,7 +161,7 @@ impl UnitArgs {
   /// Shows or changes an Echoes unit.
   fn run_on_echoes(
     &self,
-    save: fedit_echoes::ChapterSave,
+    save: fedit_echoes::Save,
   ) -> Result<(), error::Error> {
     let game = fedit_save::Game::Echoes;
     options::refuse(game, &self.stat_options())?;
@@ -173,15 +170,15 @@ impl UnitArgs {
     edits.extend(self.level.map(fedit_echoes::UnitEdit::Level));
     edits.extend(self.exp.map(fedit_echoes::UnitEdit::Exp));
     let units = save.units();
-    let (index, unit) = self.find_unit(units, &edits, |unit, name| {
-      unit.character().to_string().eq_ignore_ascii_case(name)
-    })?;
+    let (_, (id, unit)) =
+      self.find_unit(units, &edits, |(_, unit), name| {
+        unit.name().eq_ignore_ascii_case(name)
+      })?;
     if edits.is_empty() {
       view::print_fields(&view::echoes::unit(unit));
       return Ok(());
     }
-    let name = unit.character();
-    let id = fedit_echoes::roster::UnitId(index);
+    let name = unit.name();
     let edits: Vec<fedit_echoes::Edit> = edits
       .into_iter()
       .map(|edit| fedit_echoes::Edit::Unit(id, edit))
@@ -278,7 +275,7 @@ fn find_skill(name: &str) -> Result<skill::SkillId, error::Error> {
 
 /// Prints an Awakening unit.
 fn show(unit: &Unit) {
-  println!("Unit: {}  Class: {}", unit.display_name(), unit.class());
+  println!("Unit: {}  Class: {}", unit.name(), unit.class());
   println!(
     "HP:  {:2}  Str: {:2}  Mag: {:2}  Skl: {:2}",
     unit.hp.total(),

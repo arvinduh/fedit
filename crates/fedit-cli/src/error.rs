@@ -5,7 +5,7 @@
 
 use std::io;
 
-use awakening;
+use fedit_awakening;
 use fedit_compress;
 use fedit_core;
 use fedit_save;
@@ -24,12 +24,9 @@ pub enum Error {
   /// Compression or container error occurred.
   #[error(transparent)]
   Compress(#[from] fedit_compress::Error),
-  /// Fire Emblem domain or save validation error occurred.
+  /// Awakening save could not be read.
   #[error(transparent)]
-  Awakening(#[from] awakening::Error),
-  /// Fire Emblem save campaign error occurred.
-  #[error(transparent)]
-  AwakeningSave(#[from] awakening::save::Error),
+  Awakening(#[from] fedit_awakening::Error),
   /// Edit was refused.
   #[error("{reason}{}", if *.can_fix { FIX_HINT } else { "" })]
   Refused {
@@ -72,16 +69,7 @@ pub enum Error {
   },
   /// Fire Emblem global save error occurred.
   #[error(transparent)]
-  AwakeningGlobal(#[from] awakening::global::Error),
-  /// Fire Emblem unit mutation error occurred.
-  #[error(transparent)]
-  AwakeningUnit(#[from] awakening::roster::UnitError),
-  /// Fire Emblem stat mutation error occurred.
-  #[error(transparent)]
-  AwakeningStat(#[from] awakening::roster::StatError),
-  /// Fire Emblem convoy item error occurred.
-  #[error(transparent)]
-  AwakeningItem(#[from] awakening::convoy::ItemError),
+  AwakeningGlobal(#[from] fedit_awakening::global::Error),
   /// Application core services error.
   #[error(transparent)]
   Core(#[from] fedit_core::Error),

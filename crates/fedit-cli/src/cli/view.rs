@@ -7,7 +7,6 @@ pub mod echoes;
 pub mod fates;
 
 use std::fmt;
-use std::time;
 
 use serde_json;
 
@@ -76,11 +75,4 @@ fn list<T: fmt::Display>(values: impl IntoIterator<Item = T>) -> String {
   } else {
     texts.join(", ")
   }
-}
-
-/// Writes a duration as hours, minutes and seconds.
-fn hms(duration: time::Duration) -> String {
-  let secs = duration.as_secs();
-  let (hours, mins, secs) = (secs / 3600, secs / 60 % 60, secs % 60);
-  format!("{hours:02}:{mins:02}:{secs:02}")
 }

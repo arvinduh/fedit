@@ -5,8 +5,8 @@
 
 use std::path;
 
-use awakening;
 use clap;
+use fedit_awakening;
 use fedit_core;
 use fedit_echoes;
 use fedit_fates;
@@ -32,30 +32,30 @@ pub enum DifficultyArg {
 
 impl DifficultyArg {
   /// Returns the Awakening difficulty.
-  const fn awakening(self) -> awakening::Difficulty {
+  const fn awakening(self) -> fedit_awakening::Difficulty {
     match self {
-      Self::Normal => awakening::Difficulty::Normal,
-      Self::Hard => awakening::Difficulty::Hard,
-      Self::Lunatic => awakening::Difficulty::Lunatic,
-      Self::LunaticPlus => awakening::Difficulty::LunaticPlus,
+      Self::Normal => fedit_awakening::Difficulty::Normal,
+      Self::Hard => fedit_awakening::Difficulty::Hard,
+      Self::Lunatic => fedit_awakening::Difficulty::Lunatic,
+      Self::LunaticPlus => fedit_awakening::Difficulty::LunaticPlus,
     }
   }
 
   /// Returns the Fates difficulty, if the game has it.
-  const fn fates(self) -> Option<fedit_fates::campaign::Difficulty> {
+  const fn fates(self) -> Option<fedit_fates::Difficulty> {
     match self {
-      Self::Normal => Some(fedit_fates::campaign::Difficulty::Normal),
-      Self::Hard => Some(fedit_fates::campaign::Difficulty::Hard),
-      Self::Lunatic => Some(fedit_fates::campaign::Difficulty::Lunatic),
+      Self::Normal => Some(fedit_fates::Difficulty::Normal),
+      Self::Hard => Some(fedit_fates::Difficulty::Hard),
+      Self::Lunatic => Some(fedit_fates::Difficulty::Lunatic),
       Self::LunaticPlus => None,
     }
   }
 
   /// Returns the Echoes difficulty, if the game has it.
-  const fn echoes(self) -> Option<fedit_echoes::campaign::Difficulty> {
+  const fn echoes(self) -> Option<fedit_echoes::Difficulty> {
     match self {
-      Self::Normal => Some(fedit_echoes::campaign::Difficulty::Normal),
-      Self::Hard => Some(fedit_echoes::campaign::Difficulty::Hard),
+      Self::Normal => Some(fedit_echoes::Difficulty::Normal),
+      Self::Hard => Some(fedit_echoes::Difficulty::Hard),
       Self::Lunatic | Self::LunaticPlus => None,
     }
   }
@@ -74,20 +74,20 @@ pub enum ModeArg {
 
 impl ModeArg {
   /// Returns the Awakening mode, if the game has it.
-  const fn awakening(self) -> Option<awakening::GameMode> {
+  const fn awakening(self) -> Option<fedit_awakening::Mode> {
     match self {
-      Self::Classic => Some(awakening::GameMode::Classic),
-      Self::Casual => Some(awakening::GameMode::Casual),
+      Self::Classic => Some(fedit_awakening::Mode::Classic),
+      Self::Casual => Some(fedit_awakening::Mode::Casual),
       Self::Phoenix => None,
     }
   }
 
   /// Returns the Fates mode.
-  const fn fates(self) -> fedit_fates::campaign::Mode {
+  const fn fates(self) -> fedit_fates::Mode {
     match self {
-      Self::Classic => fedit_fates::campaign::Mode::Classic,
-      Self::Casual => fedit_fates::campaign::Mode::Casual,
-      Self::Phoenix => fedit_fates::campaign::Mode::Phoenix,
+      Self::Classic => fedit_fates::Mode::Classic,
+      Self::Casual => fedit_fates::Mode::Casual,
+      Self::Phoenix => fedit_fates::Mode::Phoenix,
     }
   }
 }
@@ -156,34 +156,40 @@ impl EditArgs {
   /// Lists the edits to an Awakening save.
   fn awakening_edits(
     &self,
-    save: &awakening::Save,
-  ) -> Result<Vec<awakening::Edit>, error::Error> {
+    save: &fedit_awakening::Save,
+  ) -> Result<Vec<fedit_awakening::Edit>, error::Error> {
     let game = fedit_save::Game::Awakening;
     options::refuse(game, &[("--silver", self.silver.is_some())])?;
     let mut edits = Vec::new();
     if let Some(gold) = self.gold {
-      edits.push(awakening::Edit::Gold(gold));
+      edits.push(fedit_awakening::Edit::Gold(gold));
     }
     if let Some(ref name) = self.avatar_name {
-      let mut avatar = save.avatar_customization()?;
+      let mut avatar = save.avatar()?;
       avatar.name.clone_from(name);
-      edits.push(awakening::Edit::Avatar(avatar));
+      edits.push(fedit_awakening::Edit::Avatar(avatar));
     }
     if let Some(arg) = self.difficulty {
-      edits.push(awakening::Edit::Difficulty(arg.awakening()));
+      edits.push(fedit_awakening::Edit::Difficulty(arg.awakening()));
     }
     if let Some(arg) = self.mode {
       let mode = options::require(game, "--mode", &arg, arg.awakening())?;
-      edits.push(awakening::Edit::Mode(mode));
+      edits.push(fedit_awakening::Edit::Mode(mode));
     }
     for (numbers, state) in [
-      (&self.unlock_paralogue, awakening::ParalogueState::Unlocked),
-      (&self.lock_paralogue, awakening::ParalogueState::Locked),
+      (
+        &self.unlock_paralogue,
+        fedit_awakening::ParalogueState::Unlocked,
+      ),
+      (
+        &self.lock_paralogue,
+        fedit_awakening::ParalogueState::Locked,
+      ),
     ] {
       edits.extend(
         numbers
           .iter()
-          .map(|&number| awakening::Edit::Paralogue { number, state }),
+          .map(|&number| fedit_awakening::Edit::Paralogue { number, state }),
       );
     }
     if let Some(ref input) = self.play_time {
@@ -192,7 +198,7 @@ impl EditArgs {
           input: input.clone(),
         }
       })?;
-      edits.push(awakening::Edit::PlayTime(time));
+      edits.push(fedit_awakening::Edit::PlayTime(time));
     }
     Ok(edits)
   }
@@ -220,7 +226,7 @@ impl EditArgs {
   /// Lists the edits to an Echoes save.
   fn echoes_edits(
     &self,
-    save: &fedit_echoes::ChapterSave,
+    save: &fedit_echoes::Save,
   ) -> Result<Vec<fedit_echoes::Edit>, error::Error> {
     let game = fedit_save::Game::Echoes;
     options::refuse(game, &[("--mode", self.mode.is_some())])?;
@@ -229,7 +235,7 @@ impl EditArgs {
     if self.gold.is_some() || self.silver.is_some() {
       // What isn't named stays. An amount too large to store is over the limit
       // too, so the rule for that refuses it.
-      let mut marks = save.campaign().joint_marks();
+      let mut marks = save.joint_marks();
       let amount = |new: u32| u16::try_from(new).unwrap_or(u16::MAX);
       marks.gold = self.gold.map_or(marks.gold, amount);
       marks.silver = self.silver.map_or(marks.silver, amount);
@@ -256,7 +262,7 @@ impl EditArgs {
 }
 
 /// Parses a duration, as "hh:mm:ss" or whole seconds.
-fn parse_play_time(s: &str) -> Option<awakening::PlayTime> {
+fn parse_play_time(s: &str) -> Option<fedit_awakening::PlayTime> {
   let parts = s
     .split(':')
     .map(|part| part.parse().ok())
@@ -268,7 +274,7 @@ fn parse_play_time(s: &str) -> Option<awakening::PlayTime> {
     }
     _ => return None,
   };
-  Some(awakening::PlayTime::from_secs(secs))
+  Some(fedit_awakening::PlayTime::from_secs(secs))
 }
 
 #[cfg(test)]
@@ -277,7 +283,7 @@ mod tests {
 
   #[test]
   fn test_play_time_parsing() {
-    let secs = |s| parse_play_time(s).map(awakening::PlayTime::as_secs);
+    let secs = |s| parse_play_time(s).map(fedit_awakening::PlayTime::as_secs);
     assert_eq!(secs("90"), Some(90));
     assert_eq!(secs("150:01:02"), Some(540_062));
     assert_eq!(secs("999:59:59"), Some(3_599_999));

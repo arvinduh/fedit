@@ -11,14 +11,15 @@
 use std::path;
 use std::sync;
 
-use awakening::roster;
+use fedit_awakening::UnitDraft;
+use fedit_awakening::roster;
 use fedit_core::saveset;
 
 #[derive(Default)]
 struct SessionState {
   saveset: Option<saveset::SaveSet>,
   active_slot_index: usize,
-  loaded_slots: [Option<awakening::Save>; 3],
+  loaded_slots: [Option<fedit_awakening::Save>; 3],
 }
 
 struct AppState(sync::Mutex<SessionState>);
@@ -87,10 +88,10 @@ fn map_unit_to_dto(idx: usize, u: &roster::Unit) -> UnitDto {
     if let Some(item) = u.item(slot_idx) {
       let is_eq = u.equipped_slot() == Some(slot_idx);
       inventory.push(ItemDto {
-        name: item.item_type().name().to_string(),
-        kind: format!("{:?}", item.item_type().kind()),
-        uses: item.durability(),
-        max_uses: u16::from(item.item_type().max_durability().unwrap_or(1)),
+        name: item.item().name().to_string(),
+        kind: format!("{:?}", item.item().kind()),
+        uses: item.uses(),
+        max_uses: u16::from(item.item().full_uses().unwrap_or(1)),
         is_equipped: is_eq,
         forge_mt: None,
       });
@@ -98,38 +99,34 @@ fn map_unit_to_dto(idx: usize, u: &roster::Unit) -> UnitDto {
   }
 
   let mut skills = Vec::new();
-  for &sk in &u.skills() {
-    if sk != roster::Skill::None {
-      skills.push(SkillDto {
-        id: sk.id(),
-        name: sk.name().to_string(),
-        description: String::new(),
-      });
-    }
+  for sk in u.equipped_skills().into_iter().flatten() {
+    skills.push(SkillDto {
+      id: sk.id(),
+      name: sk.name().to_string(),
+      description: String::new(),
+    });
   }
 
   let mut repertoire = Vec::new();
-  for &sk in u.repertoire() {
-    if sk != roster::Skill::None {
-      repertoire.push(SkillDto {
-        id: sk.id(),
-        name: sk.name().to_string(),
-        description: String::new(),
-      });
-    }
+  for sk in u.learned_skills() {
+    repertoire.push(SkillDto {
+      id: sk.id(),
+      name: sk.name().to_string(),
+      description: String::new(),
+    });
   }
 
   UnitDto {
     id: idx,
     slug,
-    name: u.display_name().into_owned(),
+    name: u.name(),
     title: char_id.name().to_string(),
     class_name: class_id.name().to_string(),
     level: u.level(),
     exp: u.exp(),
     cur_hp: u.hp.total(),
     max_hp: u.hp.total(),
-    boots: u.boots_movement(),
+    boots: u.boots(),
     stats: [
       u.hp.total(),
       u.strength.total(),
@@ -167,15 +164,12 @@ fn open_save_path(
     {
       summaries.push(SlotSummaryDto {
         slot_index: idx,
-        chapter: slot_data.preview().chapter_title().clone(),
-        difficulty: slot_data
-          .preview()
-          .difficulty()
-          .map_or_else(|| "Unknown".to_string(), |d| format!("{d:?}")),
-        mode: format!("{:?}", slot_data.preview().mode()),
-        play_time: slot_data.preview().play_time().to_string(),
+        chapter: saveset::chapter_name(slot_data.preview()),
+        difficulty: format!("{:?}", slot_data.difficulty()),
+        mode: format!("{:?}", slot_data.mode()),
+        play_time: slot_data.play_time().to_string(),
         gold: slot_data.gold(),
-        unit_count: slot_data.player_units().count(),
+        unit_count: slot_data.units().count(),
       });
       session.loaded_slots[idx] = Some(slot_data);
     }
@@ -200,21 +194,21 @@ fn get_roster(
 
   Ok(
     slot
-      .player_units()
+      .units()
       .enumerate()
       .map(|(idx, (_, u))| map_unit_to_dto(idx, u))
       .collect(),
   )
 }
 
-/// Makes one edit to a unit, and returns the unit as it is then.
+/// Changes a unit, and returns the unit as it is then.
 ///
-/// A refused edit changes nothing, and its reasons are shown to the person.
+/// A refused change changes nothing, and its reasons are shown to the person.
 fn edit_unit(
   state: &AppState,
   slot_index: usize,
   unit_index: usize,
-  edit: awakening::UnitEdit,
+  change: impl FnOnce(&mut UnitDraft<'_>) -> Result<(), fedit_awakening::Error>,
 ) -> Result<UnitDto, String> {
   let mut session = state.0.lock().map_err(|e| e.to_string())?;
   let slot = session
@@ -223,9 +217,9 @@ fn edit_unit(
     .and_then(|s| s.as_mut())
     .ok_or_else(|| "Slot not loaded".to_string())?;
   let missing = || format!("Unit {unit_index} not found");
-  let (unit, _) = slot.player_units().nth(unit_index).ok_or_else(missing)?;
+  let (unit, _) = slot.units().nth(unit_index).ok_or_else(missing)?;
   slot
-    .edit(|draft| draft.unit(unit)?.make(edit))
+    .edit(|draft| change(&mut draft.unit(unit)?))
     .map_err(|e| e.to_string())?;
   let edited = slot.unit(unit).ok_or_else(missing)?;
   Ok(map_unit_to_dto(unit_index, edited))
@@ -242,8 +236,9 @@ fn mutate_unit_stat(
   let kind = roster::StatKind::ALL
     .get(stat_index)
     .ok_or_else(|| "Stat out of bounds".to_string())?;
-  let edit = awakening::UnitEdit::Growth(*kind, value);
-  edit_unit(&state, slot_index, unit_index, edit)
+  edit_unit(&state, slot_index, unit_index, |unit| {
+    unit.set_growth(*kind, value)
+  })
 }
 
 #[tauri::command]
@@ -253,8 +248,10 @@ fn learn_unit_skill(
   unit_index: usize,
   skill_id: u16,
 ) -> Result<UnitDto, String> {
-  let edit = awakening::UnitEdit::Learn(roster::Skill::from_id(skill_id));
-  edit_unit(&state, slot_index, unit_index, edit)
+  edit_unit(&state, slot_index, unit_index, |unit| {
+    unit.learn(roster::Skill::from_id(skill_id));
+    Ok(())
+  })
 }
 
 #[tauri::command]
@@ -264,8 +261,10 @@ fn unlearn_unit_skill(
   unit_index: usize,
   skill_id: u16,
 ) -> Result<UnitDto, String> {
-  let edit = awakening::UnitEdit::Forget(roster::Skill::from_id(skill_id));
-  edit_unit(&state, slot_index, unit_index, edit)
+  edit_unit(&state, slot_index, unit_index, |unit| {
+    unit.forget(roster::Skill::from_id(skill_id));
+    Ok(())
+  })
 }
 
 #[tauri::command]
@@ -276,11 +275,15 @@ fn equip_unit_skill(
   slot_pos: usize,
   skill_id: u16,
 ) -> Result<UnitDto, String> {
-  let edit = awakening::UnitEdit::Skill {
-    slot: slot_pos,
-    skill: roster::Skill::from_id(skill_id),
-  };
-  edit_unit(&state, slot_index, unit_index, edit)
+  edit_unit(&state, slot_index, unit_index, |unit| {
+    let mut skills = unit.equipped_skills();
+    let slot = skills.get_mut(slot_pos);
+    if let Some(slot) = slot {
+      // Skill 0 is an empty slot.
+      *slot = Some(roster::Skill::from_id(skill_id)).filter(|_| skill_id != 0);
+    }
+    unit.equip_skills(skills.into_iter().flatten())
+  })
 }
 
 #[tauri::command]

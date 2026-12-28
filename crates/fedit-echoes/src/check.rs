@@ -1,6 +1,6 @@
 //! The rules every edit must pass before it is accepted.
 //!
-//! [`ChapterSave::edit`](crate::ChapterSave::edit) runs them on a copy of the
+//! [`Save::edit`](crate::Save::edit) runs them on a copy of the
 //! save with the edit made. They look at the whole copy, so a new kind of edit
 //! can't skip one. They never change anything: fixes are offered with each
 //! problem.
@@ -14,7 +14,7 @@ use crate::campaign::Marks;
 use crate::edit::Edit;
 use crate::edit::UnitEdit;
 use crate::roster::UnitId;
-use crate::save::ChapterSave;
+use crate::save::Save;
 use crate::unit;
 
 /// Highest experience a unit can have before it gains a level.
@@ -47,20 +47,18 @@ pub type Rejected = problem::Rejected<Rule, Edit>;
 /// Finds everything wrong with a save.
 ///
 /// Telling new problems from those it was opened with is up to the caller.
-pub(crate) fn find(save: &ChapterSave) -> Vec<Problem> {
+pub(crate) fn find(save: &Save) -> Vec<Problem> {
   let mut problems = Vec::new();
-  let campaign = save.campaign();
-  if !save.preview().matches(campaign) {
+  if !save.preview().matches(save.difficulty()) {
     let detail = "the difficulty differs from the campaign's";
     let problem = Problem::block(Rule::HeaderMatches, "header", detail);
-    let edit = Edit::Difficulty(campaign.difficulty());
+    let edit = Edit::Difficulty(save.difficulty());
     problems.push(problem.with_fix("use the campaign's", edit));
   }
-  problems.extend(marks(campaign.joint_marks()));
-  for (index, unit) in save.units().enumerate() {
-    let id = UnitId(index);
+  problems.extend(marks(save.joint_marks()));
+  for (id, unit) in save.units() {
     // Units can share a name, so the place has to be part of it.
-    let name = format!("{} (unit {index})", unit.character());
+    let name = format!("{} ({id})", unit.name());
     problems.extend(level(unit, id, &name));
     problems.extend(exp(unit, id, &name));
   }

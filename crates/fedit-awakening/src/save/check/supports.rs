@@ -3,7 +3,6 @@
 use crate::save::Edit;
 use crate::save::ParalogueState;
 use crate::save::Save;
-use crate::save::campaign::PARALOGUE_COUNT;
 use crate::save::check::Problem;
 use crate::save::check::Rule;
 use crate::save::roster::Character;
@@ -11,12 +10,14 @@ use crate::save::roster::Unit;
 use crate::save::social::SupportRank;
 use crate::save::social::paralogue::ParalogueNeed;
 use crate::save::social::support;
+use crate::save::story::PARALOGUE_COUNT;
 
 /// Finds everything wrong with who supports whom, and what follows from it.
 pub(super) fn find(save: &Save) -> Vec<Problem> {
   let mut problems = Vec::new();
   let units: Vec<&Unit> = save
-    .player_units()
+    .units()
+    .filter(|(id, _)| id.group.is_army())
     .map(|(_, unit)| unit)
     .filter(|unit| unit.character().is_unique())
     .collect();
@@ -129,22 +130,20 @@ fn paralogue(save: &Save, number: u8) -> Option<Problem> {
     || format!("paralogue {number}"),
     |child| format!("paralogue {number} ({child})"),
   );
-  let (problem, state, description) = match (
-    save.paralogue_state(number).ok()?,
-    save.paralogue_need(number),
-  ) {
-    (ParalogueState::Unlocked, ParalogueNeed::Missing(reason)) => {
-      let detail = format!("is unlocked, but {reason}");
-      let problem = Problem::block(Rule::ParalogueReached, subject, detail);
-      (problem, ParalogueState::Locked, "lock it")
-    }
-    (ParalogueState::Locked, ParalogueNeed::Nothing) => {
-      let detail = "is locked, but the story has reached it";
-      let problem = Problem::warn(Rule::ParalogueOpen, subject, detail);
-      (problem, ParalogueState::Unlocked, "unlock it")
-    }
-    _ => return None,
-  };
+  let (problem, state, description) =
+    match (save.paralogue(number).ok()?, save.paralogue_need(number)) {
+      (ParalogueState::Unlocked, ParalogueNeed::Missing(reason)) => {
+        let detail = format!("is unlocked, but {reason}");
+        let problem = Problem::block(Rule::ParalogueReached, subject, detail);
+        (problem, ParalogueState::Locked, "lock it")
+      }
+      (ParalogueState::Locked, ParalogueNeed::Nothing) => {
+        let detail = "is locked, but the story has reached it";
+        let problem = Problem::warn(Rule::ParalogueOpen, subject, detail);
+        (problem, ParalogueState::Unlocked, "unlock it")
+      }
+      _ => return None,
+    };
   if save.is_bookmark() {
     return Some(problem);
   }

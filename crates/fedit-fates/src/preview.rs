@@ -4,10 +4,14 @@
 //! same as the campaign block. That block repeats the play time, chapter, mode,
 //! difficulty and route, and is the copy this crate reads.
 
+use std::array;
+
 use fedit_save::text;
 
 use crate::campaign;
+use crate::edit::Edit;
 use crate::error;
+use crate::save::Save;
 
 /// Length of the header.
 pub const LEN: usize = 0xC0;
@@ -86,22 +90,31 @@ impl Preview {
     self.bytes[DIFFICULTY] = difficulty.number();
   }
 
-  /// Names the first value that differs from the campaign block's.
-  pub(crate) fn difference(
+  /// Names each value that differs from the campaign block's, with the edit
+  /// that makes them the same if there is one.
+  pub(crate) fn differences(
     &self,
-    campaign: &campaign::Campaign,
-  ) -> Option<&'static str> {
-    let frames = std::array::from_fn(|byte| self.bytes[FRAMES + byte]);
-    let same = [
-      ("play time", u32::from_le_bytes(frames) == campaign.frames()),
-      ("chapter", self.bytes[CHAPTER] == campaign.chapter().0),
-      ("mode", self.bytes[MODE] == campaign.mode().flags()),
-      ("route", self.bytes[ROUTE] == campaign.route().number()),
+    save: &Save,
+  ) -> Vec<(&'static str, Option<Edit>)> {
+    let frames = array::from_fn(|byte| self.bytes[FRAMES + byte]);
+    let same_time = u32::from_le_bytes(frames) == save.play_time().frames();
+    let (mode, difficulty) = (save.mode(), save.difficulty());
+    let checks = [
+      (same_time, "play time", None),
+      (self.bytes[CHAPTER] == save.chapter().0, "chapter", None),
       (
+        self.bytes[MODE] == mode.flags(),
+        "mode",
+        Some(Edit::Mode(mode)),
+      ),
+      (self.bytes[ROUTE] == save.route().number(), "route", None),
+      (
+        self.bytes[DIFFICULTY] == difficulty.number(),
         "difficulty",
-        self.bytes[DIFFICULTY] == campaign.difficulty().number(),
+        Some(Edit::Difficulty(difficulty)),
       ),
     ];
-    same.iter().find(|(_, same)| !same).map(|(name, _)| *name)
+    let differ = checks.into_iter().filter(|(is_same, ..)| !is_same);
+    differ.map(|(_, name, edit)| (name, edit)).collect()
   }
 }
