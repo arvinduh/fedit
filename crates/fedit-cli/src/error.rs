@@ -55,6 +55,12 @@ pub enum Error {
     /// Their places in the roster.
     indexes: Vec<usize>,
   },
+  /// Class isn't one that the game has.
+  #[error("there is no class called '{name}'")]
+  NoSuchClass {
+    /// Name as typed.
+    name: String,
+  },
   /// Skill isn't one that the game has.
   #[error("there is no skill called '{name}'")]
   NoSuchSkill {

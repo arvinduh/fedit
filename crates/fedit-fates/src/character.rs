@@ -3,6 +3,8 @@
 //! The names, and the order that numbers them, come from the constants of
 //! exalt-rs, which is MIT licensed. Its notice is in `third-party/exalt-rs-LICENSE.md`.
 
+use std::fmt;
+
 use crate::named;
 
 named::named! {
@@ -90,5 +92,72 @@ named::named! {
     Ike = 251, "Ike";
     Lucina = 252, "Lucina";
     Robin = 253, "Robin";
+  }
+}
+
+/// A gender, as far as classes depend on it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Gender {
+  /// Male.
+  Male,
+  /// Female.
+  Female,
+}
+
+impl fmt::Display for Gender {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(match self {
+      Self::Male => "male",
+      Self::Female => "female",
+    })
+  }
+}
+
+impl Character {
+  /// Returns the character's gender.
+  #[must_use]
+  pub const fn gender(self) -> Gender {
+    match self {
+      Self::CorrinMale
+      | Self::Gunter
+      | Self::Jakob
+      | Self::Kaze
+      | Self::Subaki
+      | Self::Silas
+      | Self::Saizo
+      | Self::Azama
+      | Self::Hayato
+      | Self::Hinata
+      | Self::Takumi
+      | Self::Kaden
+      | Self::Ryoma
+      | Self::Shura
+      | Self::Arthur
+      | Self::Odin
+      | Self::Niles
+      | Self::Laslow
+      | Self::Benny
+      | Self::Leo
+      | Self::Keaton
+      | Self::Xander
+      | Self::Izana
+      | Self::Fuga
+      | Self::Yukimura
+      | Self::KanaMale
+      | Self::Shigure
+      | Self::Dwyer
+      | Self::Shiro
+      | Self::Kiragi
+      | Self::Asugi
+      | Self::Hisame
+      | Self::Siegbert
+      | Self::Forrest
+      | Self::Ignatius
+      | Self::Percy
+      | Self::Marth
+      | Self::Ike
+      | Self::Robin => Gender::Male,
+      _ => Gender::Female,
+    }
   }
 }

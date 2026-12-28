@@ -30,17 +30,21 @@ const TAIL: usize = 5 + 4 + 4 + 1 + 4 + 1 + 0x10;
 /// Offset of the first unit's record in the unit block.
 const FIRST_UNIT: usize = 5 + 2;
 
+/// HP that each unit of the sample has without its class and skills.
+const OWN_HP: [u8; 4] = [10, 5, 12, 45];
+
 /// Builds a save with a unit in each kind of place and of each sort.
 ///
-/// The first unit can learn five skills and carries a sword, a staff and Yato.
+/// The first unit can learn six skills and carries a sword, a staff and Yato.
 fn sample() -> synthetic::Save {
   let first = synthetic::Unit {
     character: 5,
     class: Class::CavalierMale.id().0,
     level: 10,
     exp: 50,
+    hp: OWN_HP[0] + 17,
     equipped: [2, 3, 0, 0, 0],
-    learned: vec![2, 3, 4, 5, 6],
+    learned: vec![1, 2, 3, 4, 5, 6],
     items: vec![
       (Item::SteelSword.id().0, 9, 0x43),
       (Item::Heal.id().0, 0, 12),
@@ -50,22 +54,29 @@ fn sample() -> synthetic::Save {
     ..Default::default()
   };
   let avatar = synthetic::Unit {
+    character: Character::CorrinFemale.id().0,
     class: Class::NohrPrincess.id().0,
     level: 19,
+    hp: OWN_HP[1] + 17,
     ending: synthetic::Ending::Avatar { name: "Robin" },
     ..Default::default()
   };
   let singer = synthetic::Unit {
+    character: Character::Azura.id().0,
     class: Class::Songstress.id().0,
     level: 39,
     exp: 99,
+    hp: OWN_HP[2] + 16,
     ending: synthetic::Ending::Child { father: 3 },
     ..Default::default()
   };
   let sealed = synthetic::Unit {
+    character: Character::Peri.id().0,
     class: Class::PaladinFemale.id().0,
     level: 21,
     seals: 2,
+    // More than a paladin can have.
+    hp: 60,
     ..Default::default()
   };
   synthetic::Save {
@@ -195,9 +206,15 @@ fn each_edit_changes_only_what_it_names() {
     (unit(0, UnitEdit::Exp(99)), vec![tinu(main + 0x0A)]),
     (skills(&[2, 6]), vec![tinu(second)]),
     (skills(&[2]), vec![tinu(second)]),
+    (skills(&[2, 1]), vec![tinu(main + 0x47), tinu(second)]),
     (
       unit(0, UnitEdit::Forge { slot: 0, level: 7 }),
       vec![tinu(inventory + 4)],
+    ),
+    (unit(0, UnitEdit::Unequip), vec![tinu(inventory + 4)]),
+    (
+      unit(0, UnitEdit::Class(Class::PaladinMale)),
+      vec![tinu(main + 0x0F), tinu(main + 0x47)],
     ),
   ] {
     let mut save = open(&sample());
@@ -537,7 +554,7 @@ impl Dice {
       u8::try_from(dice.roll(sides)).expect("at most 256 sides")
     };
     let place = usize::from(self.roll(5));
-    match self.roll(12) {
+    match self.roll(16) {
       0 => Edit::Gold(u32::from(self.roll(1100)) * 1000),
       1 => Edit::Difficulty(Difficulty::ALL[usize::from(self.roll(3))]),
       2 => Edit::Mode(Mode::ALL[usize::from(self.roll(3))]),
@@ -554,12 +571,21 @@ impl Dice {
         unit(place, UnitEdit::Take { slot })
       }
       9 | 10 => Edit::Convoy(self.convoy_edit()),
+      11 | 12 => unit(place, UnitEdit::Class(self.class())),
+      13 => unit(place, UnitEdit::Promote(self.class())),
+      14 => unit(place, UnitEdit::Unequip),
       _ => {
         let slot = usize::from(self.roll(6));
         let level = byte(self, 10);
         unit(place, UnitEdit::Forge { slot, level })
       }
     }
+  }
+
+  /// Returns any class, which can be one for enemies or the other gender.
+  fn class(&mut self) -> Class {
+    let count = u16::try_from(Class::ALL.len()).expect("few classes");
+    Class::ALL[usize::from(self.roll(count))]
   }
 
   /// Returns a new item, which can be one that nobody should get.
@@ -591,11 +617,24 @@ impl Dice {
   }
 }
 
+/// Checks that no unit of the sample has more HP than it can have.
+fn check_hp(save: &Save) {
+  for ((id, unit), own) in save.units().zip(OWN_HP) {
+    let class = unit.class().known().expect("a class with a name");
+    let max = (own + class.base_hp()).min(class.max_hp());
+    let hp_plus_5 = Some(SkillId(1));
+    let has_skill = unit.equipped_skills().contains(&hp_plus_5);
+    let max = if has_skill { max + 5 } else { max };
+    let hp = unit.current_hp();
+    assert!((1..=max).contains(&hp), "{id} has {hp} of {max} HP");
+  }
+}
+
 #[test]
 fn no_run_of_edits_leads_to_an_invalid_save() {
   let mut dice = Dice(0x5EED);
   let (mut accepted, mut refused) = (0, 0);
-  for _ in 0..40 {
+  for _ in 0..80 {
     let mut save = open(&sample());
     for _ in 0..40 {
       let edits: Vec<Edit> = (0..=dice.roll(2)).map(|_| dice.edit()).collect();
@@ -614,7 +653,10 @@ fn no_run_of_edits_leads_to_an_invalid_save() {
       let reopened =
         Save::from_container(&save.container().expect("save builds"));
       let reopened = reopened.expect("an edited save opens");
-      assert_eq!(reopened.problems(), [], "after {edits:?}");
+      let mut problems = reopened.problems();
+      problems.retain(|problem| problem.rule != Rule::ClassUsual);
+      assert_eq!(problems, [], "after {edits:?}");
+      check_hp(&reopened);
     }
   }
   assert!(accepted > 300 && refused > 300, "{accepted} and {refused}");

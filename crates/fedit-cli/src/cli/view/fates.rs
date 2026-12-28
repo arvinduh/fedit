@@ -64,6 +64,7 @@ pub fn print_roster(
         "group": id.group.to_string(),
         "level": unit.level(),
         "exp": unit.exp(),
+        "current_hp": unit.current_hp(),
         "gained_stats": {
           "hp": gained.hp,
           "strength": gained.strength,
@@ -170,6 +171,7 @@ pub fn unit(save: &fedit_fates::Save, unit: &unit::Unit) -> Vec<view::Field> {
     ("Character", unit.character().to_string()),
     ("Class", unit.class().to_string()),
     ("Level", format!("{}, {} EXP", unit.level(), unit.exp())),
+    ("Current HP", unit.current_hp().to_string()),
     (
       "Stats Gained",
       format!(
