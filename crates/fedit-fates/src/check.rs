@@ -15,6 +15,8 @@ use fedit_save::problem;
 use crate::campaign;
 use crate::campaign::Difficulty;
 use crate::campaign::Mode;
+use crate::character::Character;
+use crate::class::Class;
 use crate::convoy;
 use crate::convoy::ConvoyItem;
 use crate::edit::ConvoyEdit;
@@ -27,6 +29,7 @@ use crate::roster::Group;
 use crate::roster::UnitId;
 use crate::save::Save;
 use crate::skill::SkillId;
+use crate::unit::Origin;
 use crate::unit::Unit;
 
 /// Highest experience a unit can have before it gains a level.
@@ -48,6 +51,10 @@ pub enum Rule {
   PhoenixOnNormal,
   /// Only Classic mode keeps fallen units.
   FallenInClassic,
+  /// The class suits the unit's gender and is one that players can have.
+  ClassAllowed,
+  /// The class is one the character normally has.
+  ClassUsual,
   /// The level is one the unit can reach.
   LevelLimit,
   /// The experience is below that of the next level, and 0 at the level limit.
@@ -60,6 +67,8 @@ pub enum Rule {
   SkillGap,
   /// The forge level is one the smithy can reach.
   ForgeLimit,
+  /// The unit can use the weapon it has equipped.
+  EquippedItem,
   /// Only units with the army carry items.
   ItemsWithArmy,
   /// Items that belong to the story are neither given out nor taken away.
@@ -92,9 +101,11 @@ pub(crate) fn find(save: &Save) -> Vec<Problem> {
   for (id, unit) in save.units() {
     // Units can share a name, so the place has to be part of it.
     let name = format!("{} ({id})", unit.name());
+    problems.extend(class(save, unit, id, &name));
     problems.extend(level(unit, id, &name));
     problems.extend(exp(unit, id, &name));
     problems.extend(skills(unit, id, &name));
+    problems.extend(equipped_item(unit, id, &name));
     problems.extend(forge_levels(unit, id, &name));
     problems.extend(items_away(unit, id, &name));
   }
@@ -151,6 +162,72 @@ fn campaign(save: &Save) -> Vec<Problem> {
     problems.push(Problem::block(Rule::FallenInClassic, "mode", detail));
   }
   problems
+}
+
+/// Checks that a unit can have its class.
+fn class(save: &Save, unit: &Unit, id: UnitId, name: &str) -> Option<Problem> {
+  let class = unit.class().known()?;
+  if class.is_enemy_only() {
+    let detail = format!("{class} is not a class for playable units");
+    return Some(Problem::block(Rule::ClassAllowed, name, detail));
+  }
+  // The class can be what tells the gender, so the one from before counts.
+  let gender = save.opened().unit(id)?.gender()?;
+  if class.gender() != Some(gender) {
+    let detail = format!("the {class} class doesn't match their gender");
+    let Some(right) = class.for_gender(gender) else {
+      return Some(Problem::block(Rule::ClassAllowed, name, detail));
+    };
+    return Some(unit_problem(
+      Rule::ClassAllowed,
+      (id, name),
+      detail,
+      format!("use the {gender} {right}"),
+      UnitEdit::Class(right),
+    ));
+  }
+  (!is_usual(class, unit)).then(|| {
+    let detail = format!("doesn't normally have the {class} class");
+    Problem::warn(Rule::ClassUsual, name, detail)
+  })
+}
+
+/// Returns whether a unit can have a class through normal play.
+///
+/// Only covers the classes that nobody can get from a friend or partner.
+/// Children can inherit most of them. A character without a known name always
+/// passes.
+///
+/// See <https://serenesforest.net/fire-emblem-fates/hoshidan-classes/class-changing/>.
+fn is_usual(class: Class, unit: &Unit) -> bool {
+  let Some(character) = unit.character().known() else {
+    return true;
+  };
+  let is_child = matches!(unit.origin(), Origin::Child(_));
+  match class {
+    Class::Songstress => character == Character::Azura,
+    Class::NohrPrince
+    | Class::NohrPrincess
+    | Class::NohrNobleMale
+    | Class::NohrNobleFemale
+    | Class::HoshidoNobleMale
+    | Class::HoshidoNobleFemale => {
+      let corrin = [Character::CorrinMale, Character::CorrinFemale];
+      is_child || corrin.contains(&character)
+    }
+    Class::KitsuneMale
+    | Class::KitsuneFemale
+    | Class::NineTailsMale
+    | Class::NineTailsFemale => is_child || character == Character::Kaden,
+    Class::WolfskinMale
+    | Class::WolfskinFemale
+    | Class::WolfssegnerMale
+    | Class::WolfssegnerFemale => is_child || character == Character::Keaton,
+    Class::VillagerMale | Class::VillagerFemale => {
+      is_child || character == Character::Mozu
+    }
+    _ => true,
+  }
 }
 
 /// Checks that a unit's class and Eternal Seals allow its level.
@@ -238,6 +315,24 @@ fn skills(unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
     )
   });
   problems.collect()
+}
+
+/// Checks that a unit's class can use what it has equipped.
+fn equipped_item(unit: &Unit, id: UnitId, name: &str) -> Option<Problem> {
+  let class = unit.class().known()?;
+  let equipped = unit.inventory().into_iter().flatten();
+  let mut equipped = equipped.filter(HeldItem::is_equipped);
+  let unusable = equipped.find(|held| {
+    let kind = held.item().known().and_then(Item::weapon_kind);
+    !kind.is_some_and(|kind| class.can_use(kind))
+  })?;
+  Some(unit_problem(
+    Rule::EquippedItem,
+    (id, name),
+    format!("{class} can't use {}, which is equipped", unusable.item()),
+    "unequip it",
+    UnitEdit::Unequip,
+  ))
 }
 
 /// Checks how far a unit's weapons are forged.

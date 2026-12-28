@@ -34,6 +34,7 @@ pub use campaign::Mode;
 pub use campaign::Route;
 pub use chapter::Chapter;
 pub use character::Character;
+pub use character::Gender;
 pub use check::Fix;
 pub use check::Problem;
 pub use check::Rejected;

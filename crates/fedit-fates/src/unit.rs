@@ -5,6 +5,8 @@
 //! each have their own ending. Every byte is kept, including those whose
 //! meaning isn't known.
 
+use std::cmp;
+
 use fedit_save;
 use fedit_save::text;
 
@@ -33,6 +35,18 @@ const LEVEL: usize = 0x09;
 
 /// Offset of the experience in the main section.
 const EXP: usize = 0x0A;
+
+/// Offset of the level at which the unit promoted in the main section.
+const PROMOTED_AT: usize = 0x0B;
+
+/// Offset of the class in the main section.
+const CLASS: usize = 0x0F;
+
+/// Offset of the current HP in the main section.
+const CURRENT_HP: usize = 0x47;
+
+/// Maximum HP that the skill "HP +5" adds while it is equipped.
+const HP_PLUS_5: u8 = 5;
 
 /// Offset of the equipped skills in the main section.
 const EQUIPPED_SKILLS: usize = 0x59;
@@ -221,6 +235,48 @@ impl Unit {
     }
   }
 
+  /// Sets the class.
+  ///
+  /// The current HP is a total that includes the class's share, so it changes
+  /// by the difference.
+  pub(crate) fn set_class(&mut self, class: class::Class) {
+    let old = self.class().known();
+    let skill_hp = self.skill_hp();
+    // An unknown class could have the highest share of any. Taking away too
+    // much is safe, but HP above the maximum may not be.
+    let old_share = old.map_or(class::MAX_BASE_HP, class::Class::base_hp);
+    let hp = self.current_hp().saturating_sub(skill_hp);
+    let hp = hp.saturating_sub(old_share).saturating_add(class.base_hp());
+    self.main[CURRENT_HP] = hp.min(class.max_hp()) + skill_hp;
+    self.main[CLASS] = class.id().0;
+    if class.kind() == class::Kind::Base {
+      self.main[PROMOTED_AT] = 0;
+    }
+  }
+
+  /// Promotes the unit from a base class to an advanced one.
+  ///
+  /// Returns `false` and changes nothing if the classes aren't those.
+  pub(crate) fn promote(&mut self, class: class::Class) -> bool {
+    let from = self.class().known().map(class::Class::kind);
+    let kinds = (from, class.kind());
+    if kinds != (Some(class::Kind::Base), class::Kind::Advanced) {
+      return false;
+    }
+    self.set_class(class);
+    self.main[PROMOTED_AT] = self.level();
+    self.main[LEVEL] = 1;
+    self.main[EXP] = 0;
+    true
+  }
+
+  /// Returns the HP that equipped skills add.
+  fn skill_hp(&self) -> u8 {
+    let skill = Some(skill::Skill::HpPlus5.id());
+    let is_equipped = self.equipped_skills().contains(&skill);
+    if is_equipped { HP_PLUS_5 } else { 0 }
+  }
+
   /// Sets the level.
   pub(crate) const fn set_level(&mut self, level: u8) {
     self.main[LEVEL] = level;
@@ -233,6 +289,9 @@ impl Unit {
 
   /// Equips skills in this order, and empties the slots after them.
   ///
+  /// The current HP is a total that includes what skills add, so it changes
+  /// with them.
+  ///
   /// Returns `false` and changes nothing if there are more skills than slots.
   pub(crate) fn set_equipped_skills(
     &mut self,
@@ -241,11 +300,19 @@ impl Unit {
     if skills.len() > EQUIPPED_SKILLS_LEN {
       return false;
     }
+    let old_skill_hp = self.skill_hp();
     for slot in 0..EQUIPPED_SKILLS_LEN {
       let raw = skills.get(slot).unwrap_or(&skill::SkillId::EMPTY).0;
       let at = EQUIPPED_SKILLS + slot * 2;
       self.main[at..at + 2].copy_from_slice(&raw.to_le_bytes());
     }
+    let hp = self.current_hp();
+    self.main[CURRENT_HP] = match self.skill_hp().cmp(&old_skill_hp) {
+      cmp::Ordering::Equal => hp,
+      cmp::Ordering::Greater => hp.saturating_add(HP_PLUS_5),
+      // Losing the skill doesn't kill anyone.
+      cmp::Ordering::Less => hp.saturating_sub(HP_PLUS_5).max(hp.min(1)),
+    };
     true
   }
 
@@ -267,6 +334,18 @@ impl Unit {
     self.inventory[slot..].rotate_left(1);
     self.inventory[INVENTORY_LEN - 1] = [0; held::LEN];
     Some(item)
+  }
+
+  /// Unequips everything.
+  pub(crate) fn unequip(&mut self) {
+    for slot in &mut self.inventory {
+      // This can't fail, because the item already fit in the slot.
+      if let Ok(bytes) =
+        held::HeldItem::from_unit(*slot).unequipped().unit_bytes()
+      {
+        *slot = bytes;
+      }
+    }
   }
 
   /// Returns the name the player knows it by.
@@ -293,7 +372,20 @@ impl Unit {
   /// Returns its class.
   #[must_use]
   pub const fn class(&self) -> class::ClassId {
-    class::ClassId(self.main[0x0F])
+    class::ClassId(self.main[CLASS])
+  }
+
+  /// Returns its gender, which decides what classes it can have.
+  ///
+  /// Follows from who it is. A character without a known name has the gender
+  /// that its class is for, or `None` if that doesn't tell either.
+  #[must_use]
+  pub fn gender(&self) -> Option<character::Gender> {
+    let character = self.character().known();
+    let of_class = || self.class().known()?.gender();
+    character
+      .map(character::Character::gender)
+      .or_else(of_class)
   }
 
   /// Returns what sort of unit it is.
@@ -316,12 +408,36 @@ impl Unit {
 
   /// Returns the highest level it can reach, or `None` if its class isn't known.
   ///
-  /// Each Eternal Seal raises the limit of its class by 5, up to 99.
+  /// Each Eternal Seal raises the limit of its class by 5, up to 99. They don't
+  /// work in a base class, which can still promote.
   #[must_use]
   pub fn level_limit(&self) -> Option<u8> {
-    let class = self.class().known()?.level_limit();
+    let class = self.class().known()?;
+    if class.kind() == class::Kind::Base {
+      return Some(class.level_limit());
+    }
+    let class = class.level_limit();
     let seals = self.eternal_seals().saturating_mul(LEVELS_PER_SEAL);
     Some(class.saturating_add(seals).min(MAX_LEVEL))
+  }
+
+  /// Returns the level at which it promoted, or `None` if it never did.
+  ///
+  /// Felicia and Jakob join in an advanced class without having promoted.
+  #[must_use]
+  pub const fn promoted_at(&self) -> Option<u8> {
+    match self.main[PROMOTED_AT] {
+      0 => None,
+      level => Some(level),
+    }
+  }
+
+  /// Returns its current HP, which is full in a save made between battles.
+  ///
+  /// Unlike the other stats, this is the number the game shows.
+  #[must_use]
+  pub const fn current_hp(&self) -> u8 {
+    self.main[CURRENT_HP]
   }
 
   /// Returns how many times an Eternal Seal raised its level cap.

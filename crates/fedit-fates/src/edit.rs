@@ -14,6 +14,7 @@ use fedit_save::problem;
 use crate::campaign;
 use crate::check;
 use crate::check::Rule;
+use crate::class;
 use crate::draft;
 use crate::error;
 use crate::held;
@@ -42,6 +43,10 @@ pub enum Edit {
 /// A change to one unit, as a value.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UnitEdit {
+  /// Changes the class. The level and the points gained from leveling stay.
+  Class(class::Class),
+  /// Promotes the unit to an advanced class, where it starts over at level 1.
+  Promote(class::Class),
   /// Sets the level, up to what the class and Eternal Seals allow. Points
   /// gained from leveling stay.
   Level(u8),
@@ -57,6 +62,8 @@ pub enum UnitEdit {
     /// The inventory slot, from 0 to 4.
     slot: usize,
   },
+  /// Unequips the weapon that the unit has equipped.
+  Unequip,
   /// Sets the forge level of a carried weapon, up to 7.
   Forge {
     /// The inventory slot, from 0 to 4.

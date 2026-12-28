@@ -98,9 +98,11 @@ fn fates_save(name: &str) -> SaveOnDisk {
   let sword = fedit_fates::Item::BraveSword.id().0;
   let avatar = fates::Unit {
     character: fedit_fates::Character::ALL[0].id().0,
-    class: fedit_fates::Class::ALL[0].id().0,
+    class: fedit_fates::Class::NohrPrince.id().0,
     level: 12,
     exp: 34,
+    // 8 of its own, 17 from the class and 5 from the skill.
+    hp: 30,
     gained: [5, 4, 3, 2, 1, 0, -1, 7],
     equipped: [fedit_fates::Skill::ALL[0].id().0, 0, 0, 0, 0],
     learned: vec![1],
@@ -279,6 +281,63 @@ fn edits_a_fates_save() {
 }
 
 #[test]
+fn changes_the_class_of_a_fates_unit() {
+  let save = fates_save("fedit_class_fates_test");
+  let unit = || {
+    let unit = &save.json("roster")[0];
+    let numbers = ["level", "exp", "current_hp"];
+    let numbers = numbers.map(|name| unit[name].as_u64().expect("a number"));
+    let class = unit["class"].as_str().expect("a name").to_string();
+    (class, numbers)
+  };
+  let named = |class: &str, numbers| (class.to_string(), numbers);
+  let tester = |options: &[&str]| {
+    save.view("unit", &[&["--name", "tester"], options].concat())
+  };
+  // Either name stands for the version that fits the unit.
+  tester(&["--class", "nohr princess"]);
+  assert_eq!(unit(), named("Nohr Prince", [12, 34, 30]), "as before");
+  tester(&["--promote", "nohr noble"]);
+  assert_eq!(unit(), named("Nohr Noble", [1, 0, 31]), "promoted");
+  tester(&["--class", "Great Knight", "--level", "9"]);
+  assert_eq!(unit(), named("Great Knight", [9, 0, 34]), "both at once");
+  let printed = tester(&["--class", "archer", "--fix"]);
+  assert_has(&printed, &["Fixed Tester", "unequip it", "Updated Tester"]);
+  assert_eq!(unit(), named("Archer", [9, 0, 30]), "a base class again");
+  assert_eq!(
+    save.json("roster")[0]["items"][0]["equipped"],
+    false,
+    "sword"
+  );
+  tester(&["--promote", "sniper", "--level", "3", "--exp", "4"]);
+  assert_eq!(unit(), named("Sniper", [3, 4, 32]), "the level comes last");
+  let shown = save.view("unit", &["--index", "0"]);
+  assert_has(&shown, &["Sniper", "Current HP", "32"]);
+}
+
+#[test]
+fn refuses_classes_that_a_unit_cannot_have() {
+  let save = fates_save("fedit_refuse_class_test");
+  let index = ["--index", "0"];
+  for (options, reason) in [
+    (&["--class", "archer"][..], "Add --fix"),
+    (&["--class", "songstress"], "doesn't match their gender"),
+    (&["--class", "faceless"], "not a class for playable units"),
+    (&["--class", "wizard"], "no class called 'wizard'"),
+    (
+      &["--promote", "songstress"],
+      "can't promote from Nohr Prince",
+    ),
+    (
+      &["--promote", "hero", "--class", "hero"],
+      "cannot be used with",
+    ),
+  ] {
+    save.refuses("unit", &[&index[..], options].concat(), reason);
+  }
+}
+
+#[test]
 fn edits_an_echoes_save() {
   let save = echoes_save("fedit_edit_echoes_test");
   let options = ["--difficulty", "normal", "--silver", "9999", "--backup"];
@@ -351,6 +410,8 @@ fn refuses_options_that_a_game_does_not_have() {
     &[&index[..], &["--give", "Soup"]].concat(),
     "'--give'",
   );
+  let class = ["--class", "Mercenary"];
+  save.refuses("unit", &[&index[..], &class].concat(), "'--class'");
   let several = ["--add", "Soup", "--army", "alm", "--count", "2"];
   save.refuses("convoy", &several, "'--count'");
   let forged = ["--add", "Iron Sword +2", "--army", "alm"];

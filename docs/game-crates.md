@@ -59,6 +59,17 @@ three. Add to it when a crate gains something that another one already has.
 - **Two copies stay the same:** The file select header repeats some of the
   campaign. The campaign's copy is the one that is read, and an edit sets both.
 
+## Classes
+
+- **Changing one:** `set_class` keeps the level and the points gained, like a seal
+  that changes the class. In Fates, `promote` starts over at level 1.
+- **Which ones:** A class for the other gender, or one that only enemies have, is
+  refused with `Rule::ClassAllowed`. One the character doesn't normally have only
+  gives the warning `Rule::ClassUsual`.
+- **What it can use:** An equipped item that the new class can't use is refused
+  with `Rule::EquippedItem`, and the fix unequips it. Only the kind of weapon
+  counts. The rules don't look at weapon ranks.
+
 ## Items
 
 - **An `Item` is a new one:** `give` and `add` take a `HeldItem`, or an `Item`,
@@ -83,5 +94,12 @@ three. Add to it when a crate gains something that another one already has.
   item each, in a convoy for each army.
 - Awakening has no `Item::restriction` yet, and Echoes can't change what a unit
   holds, because its arts depend on it.
+- Fates has two numbers for most classes, one for each gender. `set_class` takes the
+  one it is given, and the fix for the wrong one is `Class::for_gender`.
+- Awakening has a rule for the current HP. Fates can't, because it doesn't know
+  what a character's own HP is. There, changing the class or the skill "HP +5"
+  changes the current HP by the same amount.
+- Awakening equips and unequips items with `equip`. Fates only has `unequip`.
+- Echoes can't change classes yet.
 - Weapon experience is an array in Awakening, and a struct with a field for each
   kind in Fates.
