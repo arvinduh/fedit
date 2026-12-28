@@ -184,6 +184,10 @@ pub enum Skill {
   Shadowgift,
   /// All Stats +2.
   AllStatsPlus2,
+  /// Paragon.
+  Paragon,
+  /// Iote's Shield.
+  IotesShield,
   /// Limit Breaker.
   LimitBreaker,
   /// Dragonskin.
@@ -202,10 +206,12 @@ pub enum Skill {
   AegisPlus,
   /// Resistance +10.
   ResistancePlus10,
-  /// Paragon.
-  Paragon,
-  /// Iote's Shield.
-  IotesShield,
+  /// Aggressor.
+  Aggressor,
+  /// Rally Heart.
+  RallyHeart,
+  /// Bond.
+  Bond,
   /// Unknown or unrecognized skill identifier.
   Unknown(u16),
 }
@@ -307,6 +313,8 @@ impl Skill {
       0x56 => Self::Conquest,
       0x57 => Self::Shadowgift,
       0x58 => Self::AllStatsPlus2,
+      0x59 => Self::Paragon,
+      0x5a => Self::IotesShield,
       0x5b => Self::LimitBreaker,
       0x5c => Self::Dragonskin,
       0x5d => Self::RightfulGod,
@@ -316,8 +324,9 @@ impl Skill {
       0x61 => Self::PavisePlus,
       0x62 => Self::AegisPlus,
       0x63 => Self::ResistancePlus10,
-      0xc0 => Self::Paragon,
-      0xc1 => Self::IotesShield,
+      0x64 => Self::Aggressor,
+      0x65 => Self::RallyHeart,
+      0x66 => Self::Bond,
       other => Self::Unknown(other),
     }
   }
@@ -430,6 +439,8 @@ impl Skill {
       Self::Conquest => 0x56,
       Self::Shadowgift => 0x57,
       Self::AllStatsPlus2 => 0x58,
+      Self::Paragon => 0x59,
+      Self::IotesShield => 0x5a,
       Self::LimitBreaker => 0x5b,
       Self::Dragonskin => 0x5c,
       Self::RightfulGod => 0x5d,
@@ -439,8 +450,9 @@ impl Skill {
       Self::PavisePlus => 0x61,
       Self::AegisPlus => 0x62,
       Self::ResistancePlus10 => 0x63,
-      Self::Paragon => 0xc0,
-      Self::IotesShield => 0xc1,
+      Self::Aggressor => 0x64,
+      Self::RallyHeart => 0x65,
+      Self::Bond => 0x66,
       Self::Unknown(id) => id,
     }
   }
@@ -541,6 +553,8 @@ impl Skill {
       Self::Conquest => "Conquest",
       Self::Shadowgift => "Shadowgift",
       Self::AllStatsPlus2 => "All Stats +2",
+      Self::Paragon => "Paragon",
+      Self::IotesShield => "Iote's Shield",
       Self::LimitBreaker => "Limit Breaker",
       Self::Dragonskin => "Dragonskin",
       Self::RightfulGod => "Rightful God",
@@ -550,8 +564,9 @@ impl Skill {
       Self::PavisePlus => "Pavise+",
       Self::AegisPlus => "Aegis+",
       Self::ResistancePlus10 => "Resistance +10",
-      Self::Paragon => "Paragon",
-      Self::IotesShield => "Iote's Shield",
+      Self::Aggressor => "Aggressor",
+      Self::RallyHeart => "Rally Heart",
+      Self::Bond => "Bond",
       Self::Unknown(_) => "Unknown Skill",
     }
   }
@@ -579,6 +594,13 @@ mod tests {
     assert_eq!(Skill::from_raw(0x54), Skill::Galeforce);
     assert_eq!(Skill::Galeforce.raw_id(), 0x54);
     assert_eq!(Skill::Galeforce.name(), "Galeforce");
+
+    for id in 0x01..=0x66 {
+      let skill = Skill::from_raw(id);
+      assert!(!matches!(skill, Skill::Unknown(_)), "skill {id:#x}");
+      assert_eq!(skill.raw_id(), id);
+    }
+    assert_eq!(Skill::from_raw(0x67), Skill::Unknown(0x67));
 
     assert_eq!(Skill::from_raw(0x999), Skill::Unknown(0x999));
     assert_eq!(Skill::Unknown(0x999).raw_id(), 0x999);

@@ -5,6 +5,9 @@
 
 use std::fmt;
 
+use super::class::Class;
+use crate::save::social::support;
+
 /// Canonical character unit identifier for Fire Emblem: Awakening.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum Character {
@@ -624,6 +627,60 @@ impl Character {
     }
   }
 
+  /// Returns the base classes this character can change between, with the one
+  /// they join in or were first in at the front. [`Class::promotions`] lists
+  /// what those lead to.
+  ///
+  /// Returns `None` if that depends on the player or on the parents, and for
+  /// the characters that come with `SpotPass`, whose classes fedit doesn't know.
+  #[must_use]
+  pub const fn base_classes(self) -> Option<[Class; 3]> {
+    use Class as C;
+    Some(match self {
+      Self::Chrom => [C::Lord, C::Cavalier, C::Archer],
+      Self::Lissa => [C::Cleric, C::PegasusKnight, C::Troubadour],
+      Self::Frederick => [C::Cavalier, C::Knight, C::WyvernRider],
+      Self::Sully => [C::Cavalier, C::Myrmidon, C::WyvernRider],
+      Self::Virion => [C::Archer, C::WyvernRider, C::Mage],
+      Self::Stahl => [C::Cavalier, C::Archer, C::Myrmidon],
+      Self::Vaike => [C::Fighter, C::Barbarian, C::Thief],
+      Self::Miriel => [C::Mage, C::Troubadour, C::DarkMage],
+      Self::Sumia => [C::PegasusKnight, C::Knight, C::Cleric],
+      Self::Kellam => [C::Knight, C::Thief, C::Priest],
+      Self::Donnel => [C::Villager, C::Fighter, C::Mercenary],
+      Self::LonQu => [C::Myrmidon, C::Thief, C::WyvernRider],
+      Self::Ricken => [C::Mage, C::Cavalier, C::Archer],
+      Self::Maribelle => [C::Troubadour, C::PegasusKnight, C::Mage],
+      Self::Panne => [C::Taguel, C::Thief, C::WyvernRider],
+      Self::Gaius => [C::Thief, C::Fighter, C::Myrmidon],
+      Self::Cordelia => [C::PegasusKnight, C::Mercenary, C::DarkMage],
+      Self::Gregor => [C::Mercenary, C::Barbarian, C::Myrmidon],
+      Self::Nowi | Self::Tiki => [C::Manakete, C::WyvernRider, C::Mage],
+      Self::Libra => [C::Priest, C::Mage, C::DarkMage],
+      Self::Tharja => [C::DarkMage, C::Knight, C::Archer],
+      Self::Anna => [C::Thief, C::Archer, C::Mage],
+      Self::Olivia => [C::Dancer, C::Myrmidon, C::PegasusKnight],
+      Self::Cherche => [C::WyvernRider, C::Troubadour, C::Cleric],
+      Self::Henry => [C::DarkMage, C::Barbarian, C::Thief],
+      Self::SayRi => [C::Myrmidon, C::PegasusKnight, C::WyvernRider],
+      Self::Basilio => [C::Fighter, C::Knight, C::Barbarian],
+      Self::Flavia => [C::Mercenary, C::Knight, C::Thief],
+      _ => return None,
+    })
+  }
+
+  /// Returns the highest support rank this character can reach with another.
+  ///
+  /// That is `None` for characters who don't support each other, and for pairs
+  /// whose support fedit can't find in a save.
+  #[must_use]
+  pub fn highest_support_with(self, other: Self) -> support::SupportRank {
+    if support::places(self, other).is_err() {
+      return support::SupportRank::None;
+    }
+    support::Pace::of(self, other).highest()
+  }
+
   /// Returns the canonical immutable mother or primary parent of this child unit.
   ///
   /// Returns `None` for non-child characters or characters with variable parentage.
@@ -769,5 +826,33 @@ mod tests {
     assert_eq!(Character::MorganF.gender(), Gender::Female);
     assert_eq!(Character::Chrom.gender(), Gender::Male);
     assert_eq!(Character::Lucina.gender(), Gender::Female);
+  }
+
+  #[test]
+  fn test_base_classes() {
+    for character in (0..=u16::from(u8::MAX)).map(Character::from_raw) {
+      for class in character.base_classes().into_iter().flatten() {
+        assert!(
+          class.is_eligible(character.gender())
+            && class.is_usual_for(character),
+          "{character:?} can't be a {class:?}"
+        );
+        for promoted in class.promotions() {
+          assert!(promoted.is_eligible(character.gender()), "{promoted:?}");
+        }
+      }
+    }
+    assert!(Character::Owain.base_classes().is_none(), "has a father");
+  }
+
+  #[test]
+  fn test_highest_support() {
+    use Character as C;
+    use support::SupportRank;
+    let highest = |a: C, b: C| a.highest_support_with(b);
+    assert_eq!(highest(C::Chrom, C::Sumia), SupportRank::S);
+    assert_eq!(highest(C::Chrom, C::Lissa), SupportRank::A, "siblings");
+    assert_eq!(highest(C::Chrom, C::Frederick), SupportRank::A, "friends");
+    assert_eq!(highest(C::Chrom, C::Tharja), SupportRank::None);
   }
 }

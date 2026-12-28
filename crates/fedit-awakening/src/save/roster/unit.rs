@@ -479,7 +479,7 @@ impl Unit {
     self.parents.as_ref()
   }
 
-  /// Copies Robin's asset and flaw to a child of Robin.
+  /// Copies Robin's asset and flaw to a child of Robin, whose caps they change.
   pub(crate) fn set_robin_parent_stats(
     &mut self,
     asset: avatar::StatFocus,
@@ -487,6 +487,7 @@ impl Unit {
   ) {
     if let Some(parents) = &mut self.parents {
       parents.set_robin_stats(asset, flaw);
+      self.rebase_stats();
     }
   }
 
@@ -555,12 +556,13 @@ impl Unit {
   }
 
   /// Returns what the character adds to the cap of each stat, with the asset and
-  /// flaw of an avatar.
+  /// flaw of an avatar, and what a child gets from its parents.
   ///
-  /// What a child gets from its parents is not included.
+  /// Whether the save tells all of it is up to [`Self::modifiers_known`].
   #[must_use]
   pub fn modifiers(&self) -> [i8; 8] {
-    let mut sum = self.character.modifiers();
+    let inherited = self.parents.and_then(|parents| parents.modifiers());
+    let mut sum = inherited.unwrap_or_else(|| self.character.modifiers());
     if let Some(avatar) = self.avatar() {
       let asset = avatar.asset.asset_modifiers();
       let flaw = avatar.flaw.flaw_modifiers();
@@ -569,6 +571,21 @@ impl Unit {
       }
     }
     sum
+  }
+
+  /// Returns whether [`Self::modifiers`] holds everything the game adds.
+  ///
+  /// It doesn't for characters fedit doesn't know, nor for a child whose parent
+  /// is a child too, such as some Morgans.
+  #[must_use]
+  pub fn modifiers_known(&self) -> bool {
+    match self.character {
+      Character::Unknown(_) => false,
+      child if child.primary_parent().is_some() || child.is_morgan() => self
+        .parents
+        .is_some_and(|parents| parents.modifiers().is_some()),
+      _ => true,
+    }
   }
 
   /// Returns the most HP the unit can have outside of battle.

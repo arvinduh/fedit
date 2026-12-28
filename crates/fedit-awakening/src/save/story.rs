@@ -183,7 +183,8 @@ impl Save {
   }
 
   /// Returns what a paralogue is still waiting for.
-  pub(crate) fn paralogue_need(&self, paralogue: u8) -> ParalogueNeed {
+  #[must_use]
+  pub fn paralogue_need(&self, paralogue: u8) -> ParalogueNeed {
     let Some(chapter) = social::paralogue::chapter_before(paralogue) else {
       return ParalogueNeed::Unknown;
     };

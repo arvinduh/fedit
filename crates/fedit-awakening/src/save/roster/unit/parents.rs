@@ -37,6 +37,25 @@ impl Parent {
     }
   }
 
+  /// Returns what the parent adds to the cap of each of a child's stats.
+  ///
+  /// `None` for a parent who is a child too, because what they got from their
+  /// own parents isn't in the record.
+  fn modifiers(self) -> Option<[i8; 8]> {
+    if self.character.primary_parent().is_some()
+      || matches!(self.character, Character::Unknown(_))
+    {
+      return None;
+    }
+    let mut sum = self.character.modifiers();
+    let (asset, flaw) =
+      (self.asset.asset_modifiers(), self.flaw.flaw_modifiers());
+    for (idx, value) in sum.iter_mut().enumerate() {
+      *value += asset[idx] + flaw[idx];
+    }
+    Some(sum)
+  }
+
   /// Writes the asset and flaw to the parent at `offset` in a record.
   fn write_stats(self, record: &mut [u8], offset: usize) {
     record[offset + 2] = self.asset.raw_id();
@@ -74,6 +93,19 @@ impl Parents {
     [self.father.character, self.mother.character]
   }
 
+  /// Returns what a child gets from its parents for the cap of each stat, or
+  /// `None` if the record doesn't tell.
+  ///
+  /// That is what both parents add, and 1 more for every stat but HP.
+  pub(crate) fn modifiers(&self) -> Option<[i8; 8]> {
+    let (father, mother) = (self.father.modifiers()?, self.mother.modifiers()?);
+    let mut sum = [0, 1, 1, 1, 1, 1, 1, 1];
+    for (idx, value) in sum.iter_mut().enumerate() {
+      *value += father[idx] + mother[idx];
+    }
+    Some(sum)
+  }
+
   /// Returns whether two children have a parent in common.
   #[must_use]
   pub fn are_shared_with(&self, other: &Self) -> bool {
@@ -89,5 +121,50 @@ impl Parents {
         parent.flaw = flaw;
       }
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Creates a parent who isn't Robin.
+  const fn parent(character: Character) -> Parent {
+    Parent {
+      character,
+      asset: StatFocus::Unknown(0),
+      flaw: StatFocus::Unknown(0),
+    }
+  }
+
+  #[test]
+  fn test_child_gets_both_parents_and_one_more() {
+    let parents = Parents {
+      father: parent(Character::Vaike),
+      mother: parent(Character::Miriel),
+    };
+    assert_eq!(parents.modifiers(), Some([0, 2, 2, 3, 3, 0, -1, -1]));
+  }
+
+  #[test]
+  fn test_robin_passes_on_the_asset_and_flaw() {
+    let parents = Parents {
+      father: parent(Character::Chrom),
+      mother: Parent {
+        character: Character::RobinF,
+        asset: StatFocus::Defense,
+        flaw: StatFocus::Luck,
+      },
+    };
+    assert_eq!(parents.modifiers(), Some([0, 1, 0, 2, 2, 1, 4, 2]));
+  }
+
+  #[test]
+  fn test_a_child_as_parent_is_not_known() {
+    let parents = Parents {
+      father: parent(Character::RobinM),
+      mother: parent(Character::Lucina),
+    };
+    assert_eq!(parents.modifiers(), None);
   }
 }
