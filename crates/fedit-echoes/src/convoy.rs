@@ -53,6 +53,17 @@ impl Convoys {
     bytes
   }
 
+  /// Returns one army's slots to change what is in them.
+  pub(crate) fn slots_mut(
+    &mut self,
+    army: army::Army,
+  ) -> &mut [Option<held::HeldItem>] {
+    match army {
+      army::Army::Alm => &mut self.alm,
+      army::Army::Celica => &mut self.celica,
+    }
+  }
+
   /// Returns one army's slots.
   pub(crate) fn slots(&self, army: army::Army) -> &[Option<held::HeldItem>] {
     match army {

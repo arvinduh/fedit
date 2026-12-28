@@ -11,10 +11,12 @@ pub const PREVIEW_LEN: usize = 0xC0;
 const INDEX_LEN: usize = 0x84;
 
 /// An item to write.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Item {
   pub id: u64,
   pub number: u16,
+  /// Number of a custom name, or 0 for none.
+  pub name: u8,
   pub forge_level: u8,
 }
 
@@ -25,7 +27,8 @@ fn slot(item: Option<Item>) -> Vec<u8> {
   };
   let mut bytes = vec![2, 1];
   bytes.extend(item.number.to_le_bytes());
-  bytes.extend([0, item.forge_level << 4 | 0x08]);
+  let high_number = if item.number >= 400 { 0x08 } else { 0 };
+  bytes.extend([item.name, item.forge_level << 4 | high_number]);
   bytes.extend(item.id.to_le_bytes());
   bytes
 }

@@ -9,8 +9,10 @@ use fedit_save;
 
 use crate::character;
 use crate::check;
+use crate::item;
 use crate::roster;
 use crate::unit;
+use crate::weapon_name;
 
 /// Errors raised while reading or editing a Fates chapter save.
 #[derive(Debug, thiserror::Error)]
@@ -109,5 +111,59 @@ pub enum Error {
     slot: usize,
     /// The new forge level.
     level: u8,
+  },
+  /// An edit would forge an item that isn't a known weapon, or to a level that
+  /// can't be stored.
+  #[error("{item} can't be forged to +{level}")]
+  CannotForgeItem {
+    /// The item.
+    item: item::ItemId,
+    /// The new forge level.
+    level: u8,
+  },
+  /// An edit was for an inventory slot that is empty or doesn't exist.
+  #[error("{unit} has nothing in slot {slot}")]
+  EmptySlot {
+    /// Name of the unit.
+    unit: String,
+    /// The inventory slot, from 0.
+    slot: usize,
+  },
+  /// An edit would give an item to a unit that has no room for it.
+  #[error("{unit} carries as many items as there are slots")]
+  InventoryFull {
+    /// Name of the unit.
+    unit: String,
+  },
+  /// An edit would give a unit an item with more uses than it can store.
+  #[error("{uses} uses are more than the {max} that a unit's item can have")]
+  TooManyUses {
+    /// Uses of the item.
+    uses: u8,
+    /// Most uses there can be.
+    max: u8,
+  },
+  /// An edit was for a convoy entry that doesn't exist.
+  #[error("the convoy has no entry {entry}")]
+  NoSuchEntry {
+    /// Place in the convoy, from 0.
+    entry: usize,
+  },
+  /// An edit would store more of an item than the save has room for.
+  #[error("the save has no room for another {item} in the convoy")]
+  ConvoyFull {
+    /// The item.
+    item: item::ItemId,
+  },
+  /// An edit would add an item with a custom name that isn't in the save.
+  ///
+  /// Such an item comes from another save, or from an earlier edit that took the
+  /// last one with its name.
+  #[error("the custom name of {item} is not in this save")]
+  NoSuchName {
+    /// The item.
+    item: item::ItemId,
+    /// The number of its name.
+    name: weapon_name::WeaponNameId,
   },
 }

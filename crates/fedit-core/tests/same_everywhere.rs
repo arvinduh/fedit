@@ -266,7 +266,7 @@ works_in!(fates_game, fedit_fates, fates_save, Takumi, Elise);
 works_in!(echoes_game, fedit_echoes, echoes_save, Alm, Mae);
 
 /// Tests what more than one of the games has, but not all.
-macro_rules! gold_mode_and_skills_work_in {
+macro_rules! more_works_in {
   (
     $name:ident, $game:ident, $save:ident, $present:ident, $skill:ident
   ) => {
@@ -330,21 +330,62 @@ macro_rules! gold_mode_and_skills_work_in {
         });
         assert!(too_many.is_err(), "there are five slots: {too_many:?}");
       }
+
+      #[test]
+      fn items() {
+        let mut save = open();
+        let id = save.find($game::Character::$present).expect("there is one");
+        let item = $game::Item::SilverSword;
+        let count = |save: &Save| {
+          let unit = save.unit(id).expect("it is there");
+          let items = unit.inventory();
+          let held = items.iter().flatten().map(|held| held.item());
+          held.filter(|held| *held == item.into()).count()
+        };
+        let before = count(&save);
+        save
+          .edit(|draft| {
+            let slot: usize = draft.unit(id)?.give(item)?;
+            let held = draft.unit(id)?.inventory()[slot];
+            assert_eq!(held, Some($game::HeldItem::from(item)), "a new one");
+            Ok(())
+          })
+          .expect("there is room");
+        assert_eq!(count(&save), before + 1, "one more");
+
+        let mut slot = 0;
+        save
+          .edit(|draft| {
+            let mut unit = draft.unit(id)?;
+            let slots = unit.inventory();
+            let place = slots.iter().position(|held| {
+              held.is_some_and(|held| held.item() == item.into())
+            });
+            slot = place.expect("it was given one");
+            let taken: $game::HeldItem = unit.take(slot)?;
+            draft.convoy().add(taken)?;
+            Ok(())
+          })
+          .expect("it can be stored");
+        assert_eq!(count(&save), before, "as many as at first");
+
+        let missing = save.edit(|draft| draft.unit(id)?.take(9).map(drop));
+        assert!(missing.is_err(), "there are five slots: {missing:?}");
+        let too_many = save.edit(|draft| {
+          let mut unit = draft.unit(id)?;
+          (0..6).try_for_each(|_| unit.give(item).map(drop))
+        });
+        assert!(too_many.is_err(), "there are five slots: {too_many:?}");
+      }
     }
   };
 }
 
-gold_mode_and_skills_work_in!(
+more_works_in!(
   awakening_more,
   fedit_awakening,
   awakening_save,
   Stahl,
   Discipline
 );
-gold_mode_and_skills_work_in!(
-  fates_more,
-  fedit_fates,
-  fates_save,
-  Takumi,
-  HpPlus5
-);
+more_works_in!(fates_more, fedit_fates, fates_save, Takumi, HpPlus5);

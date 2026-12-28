@@ -7,17 +7,21 @@
 
 use std::ops;
 
+use crate::army;
 use crate::campaign;
+use crate::edit::ConvoyEdit;
 use crate::edit::Edit;
 use crate::edit::UnitEdit;
 use crate::error;
+use crate::held;
 use crate::roster::UnitId;
 use crate::save::Save;
 use crate::unit;
 
 /// A copy of a save that can be changed.
 ///
-/// Everything that can be read from a [`Save`] can be read from this too.
+/// Everything that can be read from a [`Save`] can be read from this too. Only
+/// `unit` and `convoy` are different: they return what can be changed.
 #[derive(Debug)]
 pub struct Draft<'a> {
   /// The copy.
@@ -76,6 +80,12 @@ impl Draft<'_> {
     Ok(UnitDraft { unit })
   }
 
+  /// Returns an army's convoy to change.
+  pub const fn convoy(&mut self, army: army::Army) -> ConvoyDraft<'_> {
+    let save = &mut *self.save;
+    ConvoyDraft { save, army }
+  }
+
   /// Makes a change that is given as a value, such as a suggested fix.
   ///
   /// # Errors
@@ -86,6 +96,7 @@ impl Draft<'_> {
       Edit::Difficulty(difficulty) => self.set_difficulty(difficulty),
       Edit::JointMarks(marks) => self.set_joint_marks(marks)?,
       Edit::Unit(id, ref edit) => self.unit(id)?.make(edit)?,
+      Edit::Convoy(army, ref edit) => self.convoy(army).make(edit)?,
     }
     Ok(())
   }
@@ -142,5 +153,79 @@ impl UnitDraft<'_> {
       UnitEdit::Exp(exp) => self.set_exp(exp),
     }
     Ok(())
+  }
+}
+
+/// An army's convoy in a copy of a save, which can be changed.
+///
+/// It can be read like a slice of slots, where `None` is an empty one. Slots
+/// count from 0.
+#[derive(Debug)]
+pub struct ConvoyDraft<'a> {
+  /// The copy.
+  save: &'a mut Save,
+  /// Whose convoy it is.
+  army: army::Army,
+}
+
+impl ops::Deref for ConvoyDraft<'_> {
+  type Target = [Option<held::HeldItem>];
+
+  fn deref(&self) -> &[Option<held::HeldItem>] {
+    self.save.convoys.slots(self.army)
+  }
+}
+
+impl ConvoyDraft<'_> {
+  /// Puts an item in the first empty slot, and returns that slot.
+  ///
+  /// An [`item::Item`](crate::item::Item) is added as a new one that isn't
+  /// forged. Items that belong to the story, or that aren't part of the base
+  /// game, are refused.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`error::Error::ConvoyFull`] if every slot holds something.
+  pub fn add(
+    &mut self,
+    item: impl Into<held::HeldItem>,
+  ) -> Result<usize, error::Error> {
+    let army = self.army;
+    let slots = self.save.convoys.slots_mut(army);
+    let empty = slots.iter().position(Option::is_none);
+    let slot = empty.ok_or(error::Error::ConvoyFull { army })?;
+    slots[slot] = Some(item.into());
+    Ok(slot)
+  }
+
+  /// Removes the item in a slot, and returns it. The other slots stay as they
+  /// are.
+  ///
+  /// It can be added to the other convoy in the same edit. Items that belong to
+  /// the story have to stay in the save.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`error::Error::EmptySlot`] if the slot is empty or doesn't exist.
+  pub fn remove(
+    &mut self,
+    slot: usize,
+  ) -> Result<held::HeldItem, error::Error> {
+    let army = self.army;
+    let slots = self.save.convoys.slots_mut(army);
+    let item = slots.get_mut(slot).and_then(Option::take);
+    item.ok_or(error::Error::EmptySlot { army, slot })
+  }
+
+  /// Makes a change that is given as a value.
+  ///
+  /// # Errors
+  ///
+  /// Fails if there is no place for the change.
+  pub fn make(&mut self, edit: &ConvoyEdit) -> Result<(), error::Error> {
+    match *edit {
+      ConvoyEdit::Add(item) => self.add(item).map(drop),
+      ConvoyEdit::Remove { slot } => self.remove(slot).map(drop),
+    }
   }
 }

@@ -8,14 +8,21 @@
 //! The limits come from public saves of all three stories and from public
 //! guides. Nothing has been compared with the game itself.
 
+use std::collections;
+
 use fedit_save::problem;
 
 use crate::campaign;
 use crate::campaign::Difficulty;
 use crate::campaign::Mode;
+use crate::convoy;
+use crate::convoy::ConvoyItem;
+use crate::edit::ConvoyEdit;
 use crate::edit::Edit;
 use crate::edit::UnitEdit;
-use crate::item;
+use crate::held::HeldItem;
+use crate::item::Item;
+use crate::item::Restriction;
 use crate::roster::Group;
 use crate::roster::UnitId;
 use crate::save::Save;
@@ -53,6 +60,18 @@ pub enum Rule {
   SkillGap,
   /// The forge level is one the smithy can reach.
   ForgeLimit,
+  /// Only units with the army carry items.
+  ItemsWithArmy,
+  /// Items that belong to the story are neither given out nor taken away.
+  StoryItem,
+  /// Edits don't give out items that players can't have.
+  RestrictedItem,
+  /// Edits don't give out items that fedit doesn't know.
+  KnownId,
+  /// A stack in the convoy has no more items than the game allows.
+  StackLimit,
+  /// The convoy has no more items than the game allows.
+  ConvoyLimit,
 }
 
 /// A problem in a Fates save.
@@ -77,7 +96,11 @@ pub(crate) fn find(save: &Save) -> Vec<Problem> {
     problems.extend(exp(unit, id, &name));
     problems.extend(skills(unit, id, &name));
     problems.extend(forge_levels(unit, id, &name));
+    problems.extend(items_away(unit, id, &name));
   }
+  problems.extend(stacks(save));
+  problems.extend(convoy_total(save));
+  problems.extend(item_counts(save));
   problems
 }
 
@@ -220,26 +243,153 @@ fn skills(unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
 /// Checks how far a unit's weapons are forged.
 fn forge_levels(unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
   let slots = unit.inventory().into_iter().enumerate();
-  let too_high = slots.filter_map(|(slot, carried)| {
-    let carried = carried?;
-    let limit = carried.forge_limit()?;
-    (carried.forge_or_uses() > limit).then_some((slot, carried, limit))
-  });
-  let problems = too_high.map(|(slot, carried, limit)| {
-    let (weapon, level) = (carried.item(), carried.forge_or_uses());
-    let detail = if limit == 0 {
-      format!("{weapon} +{level} can't exist, because it can't be forged")
-    } else {
-      let max = item::MAX_FORGE_LEVEL;
-      format!("{weapon} +{level} is forged past the limit of +{max}")
-    };
-    unit_problem(
+  let problems = slots.filter_map(|(slot, carried)| {
+    let (detail, level) = forge_level(carried?)?;
+    Some(unit_problem(
       Rule::ForgeLimit,
       (id, name),
       detail,
-      format!("make it +{limit}"),
-      UnitEdit::Forge { slot, level: limit },
-    )
+      format!("make it +{level}"),
+      UnitEdit::Forge { slot, level },
+    ))
+  });
+  problems.collect()
+}
+
+/// Checks how far one weapon is forged.
+///
+/// Returns what is wrong, and the closest level it can have.
+fn forge_level(held: HeldItem) -> Option<(String, u8)> {
+  let limit = held.forge_limit()?;
+  let (weapon, level) = (held.item(), held.forge_or_uses());
+  if level <= limit {
+    return None;
+  }
+  let detail = if limit == 0 {
+    format!("{weapon} +{level} can't exist, because it can't be forged")
+  } else {
+    format!("{weapon} +{level} is forged past the limit of +{limit}")
+  };
+  Some((detail, limit))
+}
+
+/// Checks that a unit outside the army carries nothing.
+fn items_away(unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
+  if id.group.is_with_army() {
+    return Vec::new();
+  }
+  // There is no fix, because it would undo what was asked for.
+  let items = unit.inventory().into_iter().flatten();
+  let problems = items.map(|held| {
+    let item = held.item();
+    let detail =
+      format!("it can't carry {item}, because it isn't with the army");
+    Problem::block(Rule::ItemsWithArmy, name, detail)
+  });
+  problems.collect()
+}
+
+/// Checks each stack in the convoy.
+fn stacks(save: &Save) -> Vec<Problem> {
+  let mut problems = Vec::new();
+  for (entry, stack) in save.convoy().iter().enumerate() {
+    let (item, held) = (stack.item(), stack.held());
+    // Entries move when others are removed, so their place can't be part of it.
+    let name = match (held.forge_limit(), held.forge_or_uses()) {
+      (None, _) | (_, 0) => format!("{item} (Convoy)"),
+      (_, level) => format!("{item} +{level} (Convoy)"),
+    };
+    if let Some((detail, level)) = forge_level(held) {
+      let edit = Edit::Convoy(ConvoyEdit::Forge { entry, level });
+      let problem = Problem::block(Rule::ForgeLimit, &name, detail);
+      problems.push(problem.with_fix(format!("make it +{level}"), edit));
+    }
+    let (quantity, max) = (stack.quantity(), convoy::MAX_QUANTITY);
+    if quantity > max {
+      let detail = format!("{quantity} is more than a stack's limit of {max}");
+      let before = save.opened().convoy().iter();
+      let before = before.filter(|old| old.held() == held);
+      let before = before.map(ConvoyItem::quantity).max();
+      let is_worse = before.is_none_or(|before| quantity > before);
+      let problem = over_limit(is_worse)(Rule::StackLimit, name, detail);
+      let edit = ConvoyEdit::Quantity {
+        entry,
+        quantity: max,
+      };
+      problems
+        .push(problem.with_fix(format!("keep {max}"), Edit::Convoy(edit)));
+    }
+  }
+  problems
+}
+
+/// Checks how many items the convoy has altogether.
+fn convoy_total(save: &Save) -> Option<Problem> {
+  let total = |save: &Save| -> u32 {
+    let stacks = save.convoy().iter();
+    stacks.map(|stack| u32::from(stack.quantity())).sum()
+  };
+  let (count, max) = (total(save), convoy::MAX_ITEMS);
+  if count <= max {
+    return None;
+  }
+  // There is no fix, because any of the items could be the ones to remove.
+  let detail = format!("{count} items are more than the limit of {max}");
+  let is_worse = count > total(save.opened());
+  Some(over_limit(is_worse)(
+    Rule::ConvoyLimit,
+    "convoy".into(),
+    detail,
+  ))
+}
+
+/// Returns how to describe a number of items over a limit.
+///
+/// If there were already as many when the save was opened, removing some is an
+/// improvement, so that isn't refused.
+const fn over_limit(is_worse: bool) -> fn(Rule, String, String) -> Problem {
+  if is_worse {
+    Problem::block
+  } else {
+    Problem::warn
+  }
+}
+
+/// Checks that edits only add or remove items they can.
+fn item_counts(save: &Save) -> Vec<Problem> {
+  let count = |save: &Save| {
+    let mut counts = collections::BTreeMap::new();
+    for (held, count) in save.items() {
+      *counts.entry(held.item()).or_insert(0) += count;
+    }
+    counts
+  };
+  let (before, after) = (count(save.opened()), count(save));
+  let items: collections::BTreeSet<_> =
+    before.keys().chain(after.keys()).collect();
+  let problems = items.into_iter().filter_map(|item| {
+    let [before, after] =
+      [&before, &after].map(|of| of.get(item).copied().unwrap_or(0));
+    let (rule, why) = match item.known().map(Item::restriction) {
+      Some(None) => return None,
+      Some(Some(why)) => {
+        let rule = match why {
+          Restriction::Story => Rule::StoryItem,
+          Restriction::Enemy | Restriction::Unseen => Rule::RestrictedItem,
+        };
+        (rule, why.to_string())
+      }
+      None => (Rule::KnownId, "fedit doesn't know it".to_string()),
+    };
+    let what = if after > before {
+      "given out"
+    } else if after < before && rule == Rule::StoryItem {
+      "taken away"
+    } else {
+      return None;
+    };
+    let detail = format!("it can't be {what}, because {why}");
+    Some(Problem::block(rule, item.to_string(), detail))
   });
   problems.collect()
 }

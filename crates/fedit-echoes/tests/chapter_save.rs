@@ -22,6 +22,7 @@ const READ_BLOCKS: [usize; 3] = [0, 2, 3];
 const RAPIER: synthetic::Item = synthetic::Item {
   id: fedit_echoes::Item::Rapier.id().0,
   number: 19,
+  name: 0,
   forge_level: 3,
 };
 

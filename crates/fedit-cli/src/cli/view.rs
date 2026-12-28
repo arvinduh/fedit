@@ -27,7 +27,7 @@ pub fn print_fields(fields: &[Field]) {
 }
 
 /// Prints JSON over several lines.
-fn print_json(rows: &[serde_json::Value]) -> Result<(), error::Error> {
+pub fn print_json(rows: &[serde_json::Value]) -> Result<(), error::Error> {
   println!("{}", serde_json::to_string_pretty(rows)?);
   Ok(())
 }

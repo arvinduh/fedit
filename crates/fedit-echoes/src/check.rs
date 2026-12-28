@@ -8,11 +8,15 @@
 //! The limits come from public saves of acts 2 to 6 and from public guides.
 //! Nothing has been compared with the game itself.
 
+use std::collections;
+
 use fedit_save::problem;
 
 use crate::campaign::Marks;
 use crate::edit::Edit;
 use crate::edit::UnitEdit;
+use crate::item::Item;
+use crate::item::Restriction;
 use crate::roster::UnitId;
 use crate::save::Save;
 use crate::unit;
@@ -33,6 +37,14 @@ pub enum Rule {
   LevelLimit,
   /// The experience is below that of the next level.
   ExpLimit,
+  /// Items that belong to the story are neither given out nor taken away.
+  StoryItem,
+  /// Edits don't give out items that aren't part of the base game.
+  RestrictedItem,
+  /// Edits don't give out items that fedit doesn't know.
+  KnownId,
+  /// Edits don't make more items with a custom name.
+  NamedItem,
 }
 
 /// A problem in an Echoes save.
@@ -62,6 +74,7 @@ pub(crate) fn find(save: &Save) -> Vec<Problem> {
     problems.extend(level(unit, id, &name));
     problems.extend(exp(unit, id, &name));
   }
+  problems.extend(item_counts(save));
   problems
 }
 
@@ -104,4 +117,51 @@ fn exp(unit: &unit::Unit, id: UnitId, name: &str) -> Option<Problem> {
   let edit = Edit::Unit(id, UnitEdit::Exp(MAX_EXP));
   let problem = Problem::block(Rule::ExpLimit, name, detail);
   Some(problem.with_fix(format!("set the EXP to {MAX_EXP}"), edit))
+}
+
+/// Checks that edits only add or remove items they can.
+fn item_counts(save: &Save) -> Vec<Problem> {
+  let count = |save: &Save| {
+    let mut counts = collections::BTreeMap::new();
+    for held in save.items() {
+      let name = held.name_number();
+      *counts.entry((held.item(), name)).or_insert(0_u32) += 1;
+    }
+    counts
+  };
+  let (before, after) = (count(save.opened()), count(save));
+  let items: collections::BTreeSet<_> =
+    before.keys().chain(after.keys()).collect();
+  let problems = items.into_iter().filter_map(|kind| {
+    let [before, after] =
+      [&before, &after].map(|of| of.get(kind).copied().unwrap_or(0));
+    let (item, name) = kind;
+    let (rule, why) = match item.known().map(Item::restriction) {
+      Some(Some(why)) => {
+        let rule = match why {
+          Restriction::Story => Rule::StoryItem,
+          Restriction::Extra => Rule::RestrictedItem,
+        };
+        (rule, why.to_string())
+      }
+      None => (Rule::KnownId, "fedit doesn't know it".to_string()),
+      // The names are in a block of their own, and each is for one item. So an
+      // item from another save could get any of them.
+      Some(None) if name.is_some() => {
+        let why = "its custom name belongs to one that already exists";
+        (Rule::NamedItem, why.to_string())
+      }
+      Some(None) => return None,
+    };
+    let what = if after > before {
+      "given out"
+    } else if after < before && rule == Rule::StoryItem {
+      "taken away"
+    } else {
+      return None;
+    };
+    let detail = format!("it can't be {what}, because {why}");
+    Some(Problem::block(rule, item.to_string(), detail))
+  });
+  problems.collect()
 }

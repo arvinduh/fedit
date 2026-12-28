@@ -16,6 +16,7 @@ use crate::check;
 use crate::check::Rule;
 use crate::draft;
 use crate::error;
+use crate::held;
 use crate::roster::UnitId;
 use crate::save::Save;
 use crate::skill;
@@ -34,6 +35,8 @@ pub enum Edit {
   Mode(campaign::Mode),
   /// Changes one unit.
   Unit(UnitId, UnitEdit),
+  /// Changes the convoy.
+  Convoy(ConvoyEdit),
 }
 
 /// A change to one unit, as a value.
@@ -47,10 +50,43 @@ pub enum UnitEdit {
   Exp(u8),
   /// Replaces the equipped skills with up to five that the unit has learned.
   Skills(Vec<skill::SkillId>),
+  /// Puts an item in the first empty slot.
+  Give(held::HeldItem),
+  /// Removes a carried item. The items after it move up.
+  Take {
+    /// The inventory slot, from 0 to 4.
+    slot: usize,
+  },
   /// Sets the forge level of a carried weapon, up to 7.
   Forge {
     /// The inventory slot, from 0 to 4.
     slot: usize,
+    /// The new level, where 0 is a weapon that isn't forged.
+    level: u8,
+  },
+}
+
+/// A change to the convoy, as a value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConvoyEdit {
+  /// Adds one item.
+  Add(held::HeldItem),
+  /// Removes an entry with all its items. The entries after it move up.
+  Remove {
+    /// The entry's place, from 0.
+    entry: usize,
+  },
+  /// Sets how many items an entry has, up to 99, where 0 removes it.
+  Quantity {
+    /// The entry's place, from 0.
+    entry: usize,
+    /// How many.
+    quantity: u8,
+  },
+  /// Sets the forge level of every weapon in an entry, up to 7.
+  Forge {
+    /// The entry's place, from 0.
+    entry: usize,
     /// The new level, where 0 is a weapon that isn't forged.
     level: u8,
   },
@@ -78,6 +114,10 @@ impl edit::Editable for Save {
     draft.make(edit)
   }
 
+  fn finish(draft: &mut draft::Draft<'_>) {
+    draft.finish();
+  }
+
   fn find_problems(&self) -> Vec<check::Problem> {
     self.problems()
   }
@@ -85,7 +125,7 @@ impl edit::Editable for Save {
   fn read_back(&self) -> Result<(), String> {
     let stored = self.container().and_then(|stored| Self::read(&stored));
     let mut stored = stored.map_err(|err| err.to_string())?;
-    stored.opened_with.clone_from(&self.opened_with);
+    stored.opened.clone_from(&self.opened);
     if stored == *self {
       Ok(())
     } else {
@@ -103,8 +143,9 @@ impl Save {
   /// difficulty.
   ///
   /// ```no_run
-  /// use fedit_fates::Save;
   /// use fedit_fates::Character;
+  /// use fedit_fates::Item;
+  /// use fedit_fates::Save;
   ///
   /// let mut save = Save::from_bytes(&std::fs::read("Chapter0")?)?;
   /// let leo = save.find(Character::Leo)?;
@@ -113,6 +154,7 @@ impl Save {
   ///   let mut leo = draft.unit(leo)?;
   ///   leo.set_level(20);
   ///   leo.set_exp(0);
+  ///   leo.give(Item::Vulnerary)?;
   ///   Ok(())
   /// })?;
   /// std::fs::write("Chapter0-edited", save.to_bytes()?)?;
@@ -169,7 +211,7 @@ impl Save {
   #[must_use]
   pub fn problems(&self) -> Vec<check::Problem> {
     let mut problems = check::find(self);
-    problem::mark_existing(&mut problems, &self.opened_with);
+    problem::mark_existing(&mut problems, &check::find(self.opened()));
     problems
   }
 

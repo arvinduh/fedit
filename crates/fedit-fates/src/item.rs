@@ -3,6 +3,8 @@
 //! The names, and the order that numbers them, come from the constants of
 //! exalt-rs, which is MIT licensed. Its notice is in `third-party/exalt-rs-LICENSE.md`.
 
+use std::fmt;
+
 use crate::named;
 
 named::named! {
@@ -407,5 +409,102 @@ impl Item {
         }
       }
     }
+  }
+
+  /// Returns the uses of a new one, or `None` for weapons and for items that no
+  /// known save has a new one of.
+  ///
+  /// Some items count no uses, and have 0.
+  #[must_use]
+  pub const fn full_uses(self) -> Option<u8> {
+    match self {
+      Self::Heal | Self::BloomFestal => Some(20),
+      Self::Mend | Self::SunFestal => Some(15),
+      Self::SakurasRod => Some(10),
+      Self::Physic
+      | Self::Recover
+      | Self::CandyCane
+      | Self::MushroomStaff
+      | Self::WaneFestal
+      | Self::MoonFestal
+      | Self::Lantern => Some(5),
+      Self::Freeze | Self::Enfeeble | Self::Silence => Some(4),
+      Self::BouquetStaff
+      | Self::HexingRod
+      | Self::DumplingRod
+      | Self::BambooBranch
+      | Self::Vulnerary => Some(3),
+      Self::Fortify
+      | Self::Entrap
+      | Self::GreatFestal
+      | Self::Rescue
+      | Self::Concoction => Some(2),
+      Self::GoldBar
+      | Self::BattleSeal
+      | Self::VisitationSeal
+      | Self::MasterEmblem => Some(0),
+      _ if self.forge_limit().is_some() || self.restriction().is_some() => None,
+      // The remaining staves, tonics, stat boosters, seals and scrolls.
+      _ => Some(1),
+    }
+  }
+
+  /// Returns why it can't be handed out, or `None` if it can.
+  #[must_use]
+  pub const fn restriction(self) -> Option<Restriction> {
+    match self {
+      Self::Siegfried
+      | Self::Yato
+      | Self::NobleYato
+      | Self::BlazingYato
+      | Self::GrimYato
+      | Self::ShadowYato
+      | Self::AlphaYato
+      | Self::OmegaYato
+      | Self::Raijinto
+      | Self::FujinYumi
+      | Self::FujinYumi2
+      | Self::Brynhildr => Some(Restriction::Story),
+      Self::EntrapB027
+      | Self::DraconicRage
+      | Self::DarkBreath
+      | Self::DragonBreath
+      | Self::DragonBreath2
+      | Self::ShackledFist
+      | Self::Gauntlet
+      | Self::Rock
+      | Self::MassiveRock
+      | Self::AstralBreath
+      | Self::AstralBlessing => Some(Restriction::Enemy),
+      Self::Ganglari
+      | Self::Saw
+      | Self::BigSaw
+      | Self::DoorKey
+      | Self::ChestKey
+      | Self::MasterKey => Some(Restriction::Unseen),
+      _ => None,
+    }
+  }
+}
+
+/// Why an item can't be handed out.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Restriction {
+  /// The story gives it to someone, and can count on it being there. It can't be
+  /// taken away either.
+  Story,
+  /// Only enemies use it.
+  Enemy,
+  /// No known save holds one.
+  Unseen,
+}
+
+impl fmt::Display for Restriction {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(match self {
+      Self::Story => "it belongs to the story",
+      Self::Enemy => "it is only for enemies",
+      Self::Unseen => "no known save has one",
+    })
   }
 }

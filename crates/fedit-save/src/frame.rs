@@ -9,9 +9,13 @@ use crate::blocks;
 use crate::error;
 
 /// A payload without the blocks that a game's crate writes itself.
+///
+/// Where the blocks were isn't part of it, because that follows from their sizes.
+/// So two of these are equal if they build the same payload from the same
+/// blocks.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Frame {
-  /// The index, and the padding after it.
+  /// The index, with zeros for where the blocks are, and the padding after it.
   index: Vec<u8>,
   /// Length of the preview header in front of the payload.
   preview_len: usize,
@@ -24,8 +28,8 @@ pub struct Frame {
 struct Slot {
   /// The block's name.
   tag: blocks::Tag,
-  /// Where the block was in the file, as the index stores it.
-  offset: [u8; 4],
+  /// Where the block was in the file, if it stores that itself.
+  position: Option<[u8; 4]>,
   /// The whole block, or `None` if a game's crate writes it.
   bytes: Option<Vec<u8>>,
 }
@@ -44,19 +48,24 @@ impl Frame {
     for &tag in written {
       index.require(tag)?;
     }
-    let mut offset = index.preview_len() + index.index_bytes().len();
+    let mut kept = index.index_bytes().to_vec();
+    let mut offset = index.preview_len() + kept.len();
     let mut slots = Vec::new();
-    for block in index.blocks() {
+    for (block, entry) in index.blocks().zip(entries(&mut kept)) {
       let (tag, bytes) = (block.tag(), block.bytes());
+      let position = stored(offset)?;
+      // Blocks known to store their own position all have it at their end.
+      let has_position = bytes.last_chunk() == Some(&position);
       slots.push(Slot {
         tag,
-        offset: stored(offset)?,
+        position: has_position.then_some(position),
         bytes: (!written.contains(&tag)).then(|| bytes.to_vec()),
       });
+      *entry = [0; 4];
       offset += bytes.len();
     }
     Ok(Self {
-      index: index.index_bytes().to_vec(),
+      index: kept,
       preview_len: index.preview_len(),
       slots,
     })
@@ -91,24 +100,26 @@ impl Frame {
     }
     let mut index = self.index.clone();
     let mut data = Vec::new();
-    let (words, _) = index.as_chunks_mut();
-    // The first word is the signature.
-    let entries = words.iter_mut().skip(1);
-    for (slot, entry) in self.slots.iter().zip(entries) {
+    for (slot, entry) in self.slots.iter().zip(entries(&mut index)) {
       let tag = slot.tag;
       let given = || written.iter().find(|(name, _)| *name == tag);
       let bytes = slot.bytes.as_ref().or_else(|| Some(&given()?.1));
       let bytes = bytes.ok_or(error::Error::MissingBlock { tag })?;
       *entry = stored(self.preview_len + self.index.len() + data.len())?;
-      // Blocks known to store their own position all have it at their end.
-      let has_position = bytes.last_chunk() == Some(&slot.offset);
-      if *entry != slot.offset && has_position {
+      if slot.position.is_some_and(|position| position != *entry) {
         return Err(error::Error::FixedBlock { tag });
       }
       data.extend_from_slice(bytes);
     }
     Ok([index, data].concat())
   }
+}
+
+/// Returns the parts of an index that say where the blocks are.
+fn entries(index: &mut [u8]) -> impl Iterator<Item = &mut [u8; 4]> {
+  let (words, _) = index.as_chunks_mut();
+  // The first word is the signature.
+  words.iter_mut().skip(1)
 }
 
 /// Returns an offset in the file as the index stores it.
@@ -159,7 +170,9 @@ mod tests {
     let frame = frame(whole, &[B]);
     let bigger = frame.build(&[(B, b"BBBB3456".to_vec())]);
     let expected = payload([30, 36, 44], b"AAAA12BBBB3456CCCC56");
-    assert_eq!(bigger, Ok(expected), "only the last block moved");
+    assert_eq!(bigger, Ok(expected.clone()), "only the last block moved");
+    let moved = self::frame(expected, &[B]);
+    assert_eq!(moved, frame, "where blocks are makes no difference");
   }
 
   #[test]

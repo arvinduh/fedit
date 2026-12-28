@@ -21,10 +21,10 @@ three. Add to it when a crate gains something that another one already has.
 ## Names
 
 - **Crate root:** The types that most code needs can be imported from the root:
-  `Save`, `Draft`, `UnitDraft`, `Edit`, `UnitEdit`, `UnitId`, `Group`, `Unit`,
-  `Applied`, `Rejected`, `Problem`, `Fix`, `Rule`, `Error`, `Character`,
-  `Class`, `Item`, `HeldItem`, `Difficulty` and `PlayTime`, and also `Mode` and
-  `Skill` where the game has them.
+  `Save`, `Draft`, `UnitDraft`, `ConvoyDraft`, `Edit`, `UnitEdit`, `ConvoyEdit`,
+  `UnitId`, `Group`, `Unit`, `Applied`, `Rejected`, `Problem`, `Fix`, `Rule`,
+  `Error`, `Character`, `Class`, `Item`, `HeldItem`, `Difficulty` and
+  `PlayTime`, and also `Mode` and `Skill` where the game has them.
 - **Reading mirrors writing:** `save.gold()` goes with `draft.set_gold(..)`, and
   `unit.level()` with `unit.set_level(..)`. A draft can also be read like what it
   changes, and shows the changes so far.
@@ -59,6 +59,17 @@ three. Add to it when a crate gains something that another one already has.
 - **Two copies stay the same:** The file select header repeats some of the
   campaign. The campaign's copy is the one that is read, and an edit sets both.
 
+## Items
+
+- **An `Item` is a new one:** `give` and `add` take a `HeldItem`, or an `Item`,
+  which stands for a new one with all its uses.
+- **Moving one:** What `take` and `remove` return can be given to someone else, as
+  it was. The rules only look at the result, so an item can be moved within one
+  `edit` even if it has to stay in the save.
+- **Not everything can be given out:** In Fates and Echoes, `Item::restriction`
+  says why not. An item with one, or one with no known name, can only be moved or
+  removed, and an item of the story only moved.
+
 ## What Still Differs
 
 - Awakening lists some edits that are always refused, because `fedit` can't store
@@ -67,5 +78,10 @@ three. Add to it when a crate gains something that another one already has.
 - A number with no known name is a variant in Awakening, such as
   `Item::Unknown(300)`. In the other two it is an ID, such as `ItemId(300)`, whose
   `known()` returns the named value if there is one.
+- Each game stores items in its own way. Awakening's convoy adds up the uses of an
+  item. Fates stacks identical items in entries, and Echoes has slots with one
+  item each, in a convoy for each army.
+- Awakening has no `Item::restriction` yet, and Echoes can't change what a unit
+  holds, because its arts depend on it.
 - Weapon experience is an array in Awakening, and a struct with a field for each
   kind in Fates.

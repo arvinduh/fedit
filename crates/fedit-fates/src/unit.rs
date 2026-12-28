@@ -11,10 +11,10 @@ use fedit_save::text;
 use crate::character;
 use crate::class;
 use crate::error;
+use crate::held;
 use crate::item;
 use crate::roster;
 use crate::skill;
-use crate::weapon_name;
 
 /// Highest level of any unit.
 pub const MAX_LEVEL: u8 = 99;
@@ -36,12 +36,6 @@ const EXP: usize = 0x0A;
 
 /// Offset of the equipped skills in the main section.
 const EQUIPPED_SKILLS: usize = 0x59;
-
-/// Offset of the forge level or uses, and the equipped flag, in an item slot.
-const ITEM_STATE: usize = 4;
-
-/// Flag of an item that is equipped.
-const EQUIPPED: u8 = 0x40;
 
 /// Value of the map position of a unit that isn't on the map.
 const NOT_ON_MAP: u8 = 0xFF;
@@ -86,49 +80,6 @@ pub struct WeaponExp {
   pub staff: u8,
   /// Dragonstones and beaststones.
   pub stone: u8,
-}
-
-/// An item a unit is carrying.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HeldItem {
-  /// Slot bytes.
-  bytes: [u8; 5],
-}
-
-impl HeldItem {
-  /// Returns which item it is.
-  #[must_use]
-  pub const fn item(&self) -> item::ItemId {
-    item::ItemId(u16::from_le_bytes([self.bytes[1], self.bytes[2]]))
-  }
-
-  /// Returns the name the player gave it, if any.
-  #[must_use]
-  pub const fn name_id(&self) -> Option<weapon_name::WeaponNameId> {
-    weapon_name::WeaponNameId::from_reference(self.bytes[3])
-  }
-
-  /// Returns the forge level of a weapon, or the uses left in anything else.
-  #[must_use]
-  pub const fn forge_or_uses(&self) -> u8 {
-    self.bytes[ITEM_STATE] & !EQUIPPED
-  }
-
-  /// Returns the highest forge level it can have, or `None` if it isn't known
-  /// to be a weapon.
-  #[must_use]
-  pub const fn forge_limit(&self) -> Option<u8> {
-    match self.item().known() {
-      Some(item) => item.forge_limit(),
-      None => None,
-    }
-  }
-
-  /// Returns whether the unit has it equipped.
-  #[must_use]
-  pub const fn is_equipped(&self) -> bool {
-    self.bytes[ITEM_STATE] & EQUIPPED != 0
-  }
 }
 
 /// What only a player's avatar has.
@@ -179,7 +130,7 @@ pub struct Unit {
   /// Identity, level, stats, flags and equipped skills.
   main: [u8; 0x63],
   /// Carried items.
-  inventory: [[u8; 5]; INVENTORY_LEN],
+  inventory: [[u8; held::LEN]; INVENTORY_LEN],
   /// Support points, one byte for each possible partner.
   supports: Vec<u8>,
   /// Bonuses, hair color and data that isn't understood yet.
@@ -203,7 +154,7 @@ impl Unit {
     let tag = roster::TAG;
     let damaged = |source| error::Error::Block { tag, source };
     let main = cursor.array().map_err(damaged)?;
-    let mut inventory = [[0; 5]; INVENTORY_LEN];
+    let mut inventory = [[0; held::LEN]; INVENTORY_LEN];
     for slot in &mut inventory {
       *slot = cursor.array().map_err(damaged)?;
     }
@@ -298,18 +249,24 @@ impl Unit {
     true
   }
 
-  /// Sets the forge level of the weapon in a slot.
+  /// Puts an item in a slot, in place of what was there.
+  pub(crate) fn set_item(
+    &mut self,
+    slot: usize,
+    item: held::HeldItem,
+  ) -> Result<(), error::Error> {
+    self.inventory[slot] = item.unit_bytes()?;
+    Ok(())
+  }
+
+  /// Empties a slot, and moves the items after it up, as the game does.
   ///
-  /// Returns `false` and changes nothing if the slot doesn't hold a weapon.
-  pub(crate) fn set_forge_level(&mut self, slot: usize, level: u8) -> bool {
-    let item = self.inventory().get(slot).copied().flatten();
-    let is_weapon = item.is_some_and(|item| item.forge_limit().is_some());
-    let is_level = level & EQUIPPED == 0;
-    if is_weapon && is_level {
-      let state = &mut self.inventory[slot][ITEM_STATE];
-      *state = *state & EQUIPPED | level;
-    }
-    is_weapon && is_level
+  /// Returns `None` and changes nothing if the slot holds nothing.
+  pub(crate) fn remove_item(&mut self, slot: usize) -> Option<held::HeldItem> {
+    let item = self.item(slot)?;
+    self.inventory[slot..].rotate_left(1);
+    self.inventory[INVENTORY_LEN - 1] = [0; held::LEN];
+    Some(item)
   }
 
   /// Returns the name the player knows it by.
@@ -442,11 +399,17 @@ impl Unit {
 
   /// Returns its carried items, with `None` for an empty slot.
   #[must_use]
-  pub fn inventory(&self) -> [Option<HeldItem>; INVENTORY_LEN] {
+  pub fn inventory(&self) -> [Option<held::HeldItem>; INVENTORY_LEN] {
     self.inventory.map(|bytes| {
-      let carried = HeldItem { bytes };
+      let carried = held::HeldItem::from_unit(bytes);
       (carried.item() != item::ItemId(0)).then_some(carried)
     })
+  }
+
+  /// Returns the item in a slot, or `None` if there is no item or no such slot.
+  #[must_use]
+  pub fn item(&self, slot: usize) -> Option<held::HeldItem> {
+    self.inventory().get(slot).copied().flatten()
   }
 
   /// Returns its support points, one number for each possible partner.

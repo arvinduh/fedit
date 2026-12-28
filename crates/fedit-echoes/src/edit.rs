@@ -11,11 +11,13 @@
 use fedit_save::edit;
 use fedit_save::problem;
 
+use crate::army;
 use crate::campaign;
 use crate::check;
 use crate::check::Rule;
 use crate::draft;
 use crate::error;
+use crate::held;
 use crate::roster::UnitId;
 use crate::save::Save;
 
@@ -31,6 +33,8 @@ pub enum Edit {
   JointMarks(campaign::Marks),
   /// Changes one unit.
   Unit(UnitId, UnitEdit),
+  /// Changes one army's convoy.
+  Convoy(army::Army, ConvoyEdit),
 }
 
 /// A change to one unit, as a value.
@@ -40,6 +44,18 @@ pub enum UnitEdit {
   Level(u8),
   /// Sets the experience towards the next level, up to 99.
   Exp(u8),
+}
+
+/// A change to a convoy, as a value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConvoyEdit {
+  /// Puts an item in the first empty slot.
+  Add(held::HeldItem),
+  /// Removes the item in a slot. The other slots stay as they are.
+  Remove {
+    /// The slot, from 0.
+    slot: usize,
+  },
 }
 
 /// What an accepted edit led to.
@@ -71,7 +87,7 @@ impl edit::Editable for Save {
   fn read_back(&self) -> Result<(), String> {
     let stored = self.container().and_then(|stored| Self::read(&stored));
     let mut stored = stored.map_err(|err| err.to_string())?;
-    stored.opened_with.clone_from(&self.opened_with);
+    stored.opened.clone_from(&self.opened);
     if stored == *self {
       Ok(())
     } else {
@@ -154,7 +170,7 @@ impl Save {
   #[must_use]
   pub fn problems(&self) -> Vec<check::Problem> {
     let mut problems = check::find(self);
-    problem::mark_existing(&mut problems, &self.opened_with);
+    problem::mark_existing(&mut problems, &check::find(self.opened()));
     problems
   }
 

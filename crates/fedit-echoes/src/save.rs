@@ -4,16 +4,18 @@
 //! A save is either read in full or refused, so a value never comes from a
 //! block that was misread. Changing one is up to [`crate::edit`].
 
+use std::sync;
+
 use fedit_compress;
 use fedit_save;
 
 use crate::army;
 use crate::campaign;
 use crate::character;
-use crate::check;
 use crate::convoy;
 use crate::error;
 use crate::held;
+use crate::item;
 use crate::preview;
 use crate::roster;
 use crate::unit;
@@ -31,11 +33,11 @@ pub struct Save {
   /// Units by where they are.
   pub(crate) groups: Vec<roster::UnitGroup>,
   /// Items in storage.
-  convoys: convoy::Convoys,
+  pub(crate) convoys: convoy::Convoys,
   /// The index, and every block that isn't understood yet.
   frame: fedit_save::Frame,
-  /// What was wrong with the save when it was opened.
-  pub(crate) opened_with: Vec<check::Problem>,
+  /// The save as it was opened, unless this is that save.
+  pub(crate) opened: Option<sync::Arc<Self>>,
 }
 
 impl Save {
@@ -58,15 +60,16 @@ impl Save {
   pub fn from_container(
     container: &fedit_compress::Container,
   ) -> Result<Self, error::Error> {
-    let mut save = Self::read(container)?;
-    if save.container()? != *container {
+    let opened = Self::read(container)?;
+    if opened.container()? != *container {
       return Err(error::Error::Unaccounted);
     }
-    save.opened_with = check::find(&save);
+    let mut save = opened.clone();
+    save.opened = Some(sync::Arc::new(opened));
     Ok(save)
   }
 
-  /// Reads an unpacked save, without looking for problems in it.
+  /// Reads an unpacked save, without keeping how it was opened.
   pub(crate) fn read(
     container: &fedit_compress::Container,
   ) -> Result<Self, error::Error> {
@@ -87,7 +90,7 @@ impl Save {
       groups: roster::parse(&index)?,
       convoys: convoy::Convoys::parse(&index)?,
       frame: fedit_save::Frame::new(&index, &WRITTEN)?,
-      opened_with: Vec::new(),
+      opened: None,
     })
   }
 
@@ -110,6 +113,25 @@ impl Save {
       preview: self.preview.bytes().to_vec(),
       payload,
     })
+  }
+
+  /// Returns the save as it was opened.
+  pub(crate) fn opened(&self) -> &Self {
+    self.opened.as_deref().unwrap_or(self)
+  }
+
+  /// Returns every item that units hold or a convoy stores.
+  pub(crate) fn items(&self) -> impl Iterator<Item = &held::HeldItem> {
+    let carried = self.units().flat_map(|(_, unit)| unit.inventory());
+    let stored = army::Army::ALL.into_iter();
+    let stored = stored.flat_map(|army| self.convoys.slots(army));
+    carried.chain(stored).flatten()
+  }
+
+  /// Returns how many of an item units hold and the convoys store.
+  #[must_use]
+  pub fn count(&self, item: item::Item) -> usize {
+    self.items().filter(|held| held.item() == item.id()).count()
   }
 
   /// Returns the header the game shows on its file select screen.

@@ -53,6 +53,14 @@ impl Group {
     Self::KilledByStory,
   ];
 
+  /// Returns whether units there are with the army, and can carry items.
+  ///
+  /// No known save has an item on any other unit.
+  #[must_use]
+  pub const fn is_with_army(self) -> bool {
+    matches!(self, Self::Deployed | Self::Camp)
+  }
+
   /// Returns the number the save uses.
   const fn number(self) -> u8 {
     match self {
