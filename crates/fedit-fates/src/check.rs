@@ -1,6 +1,6 @@
 //! The rules every edit must pass before it is accepted.
 //!
-//! [`ChapterSave::edit`](crate::ChapterSave::edit) runs them on a copy of the
+//! [`Save::edit`](crate::Save::edit) runs them on a copy of the
 //! save with the edit made. They look at the whole copy, so a new kind of edit
 //! can't skip one. They never change anything: fixes are offered with each
 //! problem.
@@ -16,9 +16,9 @@ use crate::campaign::Mode;
 use crate::edit::Edit;
 use crate::edit::UnitEdit;
 use crate::item;
-use crate::roster::GroupKind;
+use crate::roster::Group;
 use crate::roster::UnitId;
-use crate::save::ChapterSave;
+use crate::save::Save;
 use crate::skill::SkillId;
 use crate::unit::Unit;
 
@@ -67,13 +67,12 @@ pub type Rejected = problem::Rejected<Rule, Edit>;
 /// Finds everything wrong with a save.
 ///
 /// Telling new problems from those it was opened with is up to the caller.
-pub(crate) fn find(save: &ChapterSave) -> Vec<Problem> {
+pub(crate) fn find(save: &Save) -> Vec<Problem> {
   let mut problems = Vec::new();
   problems.extend(campaign(save));
-  for (index, unit) in save.units().enumerate() {
-    let id = UnitId(index);
+  for (id, unit) in save.units() {
     // Units can share a name, so the place has to be part of it.
-    let name = format!("{} (unit {index})", unit.name());
+    let name = format!("{} ({id})", unit.name());
     problems.extend(level(unit, id, &name));
     problems.extend(exp(unit, id, &name));
     problems.extend(skills(unit, id, &name));
@@ -94,30 +93,31 @@ fn unit_problem(
 }
 
 /// Checks what belongs to the whole playthrough.
-fn campaign(save: &ChapterSave) -> Vec<Problem> {
-  let campaign = save.campaign();
+fn campaign(save: &Save) -> Vec<Problem> {
   let mut problems = Vec::new();
-  if let Some(value) = save.preview().difference(campaign) {
+  for (value, edit) in save.preview().differences(save) {
     let detail = format!("the {value} differs from the campaign's");
-    problems.push(Problem::block(Rule::HeaderMatches, "header", detail));
+    let problem = Problem::block(Rule::HeaderMatches, "header", detail);
+    problems.push(match edit {
+      Some(edit) => problem.with_fix("use the campaign's", edit),
+      None => problem,
+    });
   }
-  let (gold, max) = (campaign.gold(), campaign::MAX_GOLD);
+  let (gold, max) = (save.gold(), campaign::MAX_GOLD);
   if gold > max {
     let detail = format!("{gold} is more than the limit of {max}");
     let problem = Problem::block(Rule::GoldLimit, "gold", detail);
     problems
       .push(problem.with_fix(format!("set it to {max}"), Edit::Gold(max)));
   }
-  let (mode, difficulty) = (campaign.mode(), campaign.difficulty());
+  let (mode, difficulty) = (save.mode(), save.difficulty());
   if mode == Mode::Phoenix && difficulty != Difficulty::Normal {
     // There is no fix, because either one would undo what was asked for.
     let detail =
       format!("Phoenix is only for Normal difficulty, not {difficulty}");
     problems.push(Problem::block(Rule::PhoenixOnNormal, "mode", detail));
   }
-  let fallen = save.groups().iter();
-  let fallen = fallen.filter(|group| group.kind() == GroupKind::Fallen);
-  let count: usize = fallen.map(|group| group.units().len()).sum();
+  let count = save.group(Group::Fallen).len();
   if count > 0 && mode != Mode::Classic {
     let units = if count == 1 {
       "a unit has"

@@ -3,25 +3,25 @@
 
 use std::slice;
 
-use fedit_awakening as awakening;
-
-use awakening::Edit;
-use awakening::ForgeEdit;
-use awakening::Forging;
-use awakening::Save;
-use awakening::UnitEdit;
-use awakening::check::Problem;
-use awakening::check::Rule;
-use awakening::check::UnitId;
-use awakening::convoy::Item;
-use awakening::convoy::ItemKind;
-use awakening::convoy::ItemType;
-use awakening::roster::Character;
-use awakening::roster::Class;
-use awakening::roster::Skill;
-use awakening::roster::StatKind;
-use awakening::roster::Unit;
-use awakening::save::Error;
+use fedit_awakening::Character;
+use fedit_awakening::Class;
+use fedit_awakening::ConvoyEdit;
+use fedit_awakening::Edit;
+use fedit_awakening::Error;
+use fedit_awakening::Forging;
+use fedit_awakening::Group;
+use fedit_awakening::HeldItem;
+use fedit_awakening::Item;
+use fedit_awakening::ItemKind;
+use fedit_awakening::PlayTime;
+use fedit_awakening::Problem;
+use fedit_awakening::Rule;
+use fedit_awakening::Save;
+use fedit_awakening::Skill;
+use fedit_awakening::StatKind;
+use fedit_awakening::Unit;
+use fedit_awakening::UnitEdit;
+use fedit_awakening::UnitId;
 
 const CHAPTER0: &[u8] = include_bytes!("fixtures/20200831-225628/Chapter0");
 const CHAPTER1: &[u8] = include_bytes!("fixtures/20200831-225628/Chapter1");
@@ -34,15 +34,13 @@ fn load(raw: &[u8]) -> Save {
 }
 
 fn index_of(save: &Save, character: Character) -> usize {
-  save
-    .roster()
-    .iter()
-    .position(|u| u.character() == character)
-    .expect("character in roster")
+  let id = save.find(character).expect("character in the army");
+  assert_eq!(id.group, Group::Camp, "{character} is in the camp");
+  id.index
 }
 
 fn unit(save: &Save, character: Character) -> &Unit {
-  &save.roster()[index_of(save, character)]
+  &save.group(Group::Camp)[index_of(save, character)]
 }
 
 /// Edits Stahl, who is in the same place in the save after every edit.
@@ -128,7 +126,7 @@ fn test_equipped_item_must_suit_the_class() {
   assert_refused(CHAPTER1, rule, 1, &[class]);
   let item = robin(UnitEdit::Item {
     slot,
-    item: Some(Item::new(ItemType::Vulnerary)),
+    item: Some(HeldItem::new(Item::Vulnerary)),
   });
   assert_refused(CHAPTER1, rule, 1, &[item]);
 }
@@ -137,18 +135,18 @@ fn test_equipped_item_must_suit_the_class() {
 fn test_equipped_forged_weapon_counts_as_its_base() {
   let mut save = load(CHAPTER1);
   let index = index_of(&save, Character::RobinF);
-  let slot = save.roster()[index].equipped_slot().expect("holds a sword");
-  let forge = Edit::Forge(ForgeEdit::Carried {
-    unit: UnitId::camp(index),
-    slot,
-    forging: Forging {
-      name: "Sharp".to_string(),
-      might: 1,
-      ..Forging::default()
-    },
-  });
+  let slot = save.group(Group::Camp)[index]
+    .equipped_slot()
+    .expect("holds a sword");
+  let forging = Forging {
+    name: "Sharp".to_string(),
+    might: 1,
+    ..Forging::default()
+  };
+  let forge = UnitEdit::Forge { slot, forging };
+  let forge = Edit::Unit(UnitId::camp(index), forge);
   save.edit(|draft| draft.make(&forge)).expect("forge weapon");
-  assert_eq!(save.roster()[index].equipped_slot(), Some(slot));
+  assert_eq!(save.group(Group::Camp)[index].equipped_slot(), Some(slot));
 
   let class = robin(UnitEdit::Class(Class::Cleric));
   let Err(Error::Rejected(rejected)) = save.edit(|draft| draft.make(&class))
@@ -161,11 +159,11 @@ fn test_equipped_forged_weapon_counts_as_its_base() {
 #[test]
 fn test_equipped_skills_must_be_learned_once() {
   let save = load(CHAPTER0);
-  let known = unit(&save, Character::Stahl).skills()[0];
-  assert!(!known.is_none(), "Stahl has a skill");
+  let known = unit(&save, Character::Stahl).equipped_skills()[0];
+  let known = known.expect("Stahl has a skill");
   assert!(!unit(&save, Character::Stahl).has_learned(Skill::Aether));
 
-  let equip = |skill| stahl(UnitEdit::Skill { slot: 4, skill });
+  let equip = |skill| stahl(UnitEdit::Skills(vec![known, skill]));
   assert_refused(CHAPTER0, Rule::SkillLearned, 2, &[equip(Skill::Aether)]);
   assert_refused(CHAPTER0, Rule::SkillOnce, 1, &[equip(known)]);
 }
@@ -178,7 +176,10 @@ fn test_level_must_fit_the_class() {
   let mut save = load(CHAPTER0);
   let olivia = UnitId::camp(index_of(&save, Character::Olivia));
   save
-    .edit(|draft| draft.unit(olivia)?.set_level(30))
+    .edit(|draft| {
+      draft.unit(olivia)?.set_level(30);
+      Ok(())
+    })
     .expect("Dancers reach level 30");
   let class = Edit::Unit(olivia, UnitEdit::Class(Class::Mage));
   assert!(
@@ -211,31 +212,69 @@ fn test_unusual_values_warn() {
 }
 
 #[test]
-fn test_out_of_range_values_are_refused() {
-  let exp = stahl(UnitEdit::WeaponExp(ItemKind::Sword, 91));
-  assert_refused(CHAPTER0, Rule::WeaponRank, 0, &[exp]);
+fn test_values_past_a_limit_have_a_fix() {
+  let sword = |exp| UnitEdit::WeaponExp(ItemKind::Sword, exp);
+  for (rule, edit) in [
+    (Rule::GoldLimit, Edit::Gold(1_000_000)),
+    (Rule::RenownLimit, Edit::Renown(1_000_000)),
+    (
+      Rule::PlayTimeLimit,
+      Edit::PlayTime(PlayTime::from_secs(1000 * 3600)),
+    ),
+    (Rule::LevelLimit, stahl(UnitEdit::Level(0))),
+    (Rule::LevelLimit, stahl(UnitEdit::Level(31))),
+    (Rule::ExpLimit, stahl(UnitEdit::Exp(100))),
+    (Rule::BootsLimit, stahl(UnitEdit::Boots(92))),
+    (Rule::WeaponRank, stahl(sword(91))),
+    (Rule::CurrentHp, stahl(UnitEdit::CurrentHp(100))),
+  ] {
+    assert_refused(CHAPTER0, rule, 1, &[edit]);
+  }
+}
 
-  let too_long = awakening::PlayTime::from_secs(1000 * 3600);
+#[test]
+fn test_edits_without_a_place_are_refused() {
   for edit in [
-    Edit::Gold(1_000_000),
-    Edit::Renown(1_000_000),
-    Edit::PlayTime(too_long),
-    stahl(UnitEdit::Level(0)),
-    stahl(UnitEdit::Level(31)),
-    stahl(UnitEdit::Exp(100)),
     stahl(UnitEdit::Stat(StatKind::Speed, 100)),
     stahl(UnitEdit::Growth(StatKind::Speed, 255)),
-    stahl(UnitEdit::CurrentHp(100)),
     stahl(UnitEdit::WeaponExp(ItemKind::Seal, 1)),
-    stahl(UnitEdit::Boots(92)),
     stahl(UnitEdit::Equip(Some(5))),
+    stahl(UnitEdit::Take { slot: 5 }),
+    stahl(UnitEdit::Skills(vec![Skill::Aether; 6])),
     Edit::Unit(UnitId::camp(99), UnitEdit::Level(1)),
+    Edit::Convoy(ConvoyEdit::Remove(Item::Ragnell)),
   ] {
+    let refused = problems_of(CHAPTER0, slice::from_ref(&edit));
     assert!(
-      problems_of(CHAPTER0, slice::from_ref(&edit)).is_err(),
+      refused.is_err_and(|err| !matches!(err, Error::Rejected(_))),
       "{edit:?}"
     );
   }
+}
+
+#[test]
+fn test_items_can_be_given_and_taken() {
+  let mut save = load(CHAPTER0);
+  let id = UnitId::camp(index_of(&save, Character::Stahl));
+  save
+    .edit(|draft| {
+      let mut unit = draft.unit(id)?;
+      while unit.inventory().iter().any(Option::is_none) {
+        unit.give(Item::Vulnerary)?;
+      }
+      let full = unit.give(Item::Vulnerary);
+      assert!(full.is_err(), "there are five slots: {full:?}");
+      let taken = unit.take(4)?;
+      assert_eq!(taken, HeldItem::new(Item::Vulnerary), "what was given");
+      assert!(unit.take(4).is_err(), "nothing is left there");
+      draft.convoy().add(taken)
+    })
+    .expect("give and take");
+  let stored = save.convoy().find(Item::Vulnerary).expect("is stored");
+  let before = load(CHAPTER0);
+  let before = before.convoy().find(Item::Vulnerary);
+  let before = before.map_or(0, HeldItem::uses);
+  assert_eq!(stored.uses(), before + 3, "a new one has 3 uses");
 }
 
 #[test]
@@ -250,7 +289,7 @@ fn test_max_hp_stops_at_the_class_cap() {
 
 #[test]
 fn test_tonics_add_hp_in_battle() {
-  let max = load(MAP1).roster()[0].max_hp();
+  let max = load(MAP1).group(Group::Camp)[0].max_hp();
   let heal = |hp| [Edit::Unit(UnitId::camp(0), UnitEdit::CurrentHp(hp))];
   assert!(problems_of(MAP1, &heal(max + 5)).is_ok());
   assert_refused(MAP1, Rule::CurrentHp, 1, &heal(max + 6));
@@ -260,13 +299,10 @@ fn test_tonics_add_hp_in_battle() {
 fn test_unknown_ids_are_never_added() {
   let rule = Rule::KnownId;
   let class = stahl(UnitEdit::Class(Class::from_id(99)));
-  let skill = stahl(UnitEdit::Skill {
-    slot: 4,
-    skill: Skill::from_id(5000),
-  });
+  let skill = stahl(UnitEdit::Skills(vec![Skill::from_id(5000)]));
   let item = stahl(UnitEdit::Item {
     slot: 4,
-    item: Some(Item::new(ItemType::from_id(9000))),
+    item: Some(HeldItem::new(Item::from_id(9000))),
   });
   for edit in [class, skill, item] {
     assert_refused(CHAPTER0, rule, 0, &[edit]);
@@ -278,13 +314,13 @@ fn test_forged_items_need_their_weapon() {
   let rule = Rule::ForgeExists;
   let item = stahl(UnitEdit::Item {
     slot: 4,
-    item: Some(Item::new(ItemType::from_id(202))),
+    item: Some(HeldItem::new(Item::from_id(202))),
   });
   assert_refused(CHAPTER0, rule, 0, &[item]);
-  let stored = Edit::Convoy {
-    item: ItemType::from_id(210),
+  let stored = Edit::Convoy(ConvoyEdit::Uses {
+    item: Item::from_id(210),
     uses: 5,
-  };
+  });
   assert_refused(CHAPTER0, rule, 0, &[stored]);
 }
 
@@ -293,13 +329,13 @@ fn test_values_that_would_be_lost_are_refused() {
   // Item 0 means an empty slot, so the item would disappear.
   let item = stahl(UnitEdit::Item {
     slot: 4,
-    item: Some(Item::new(ItemType::from_id(0))),
+    item: Some(HeldItem::new(Item::from_id(0))),
   });
   assert!(problems_of(CHAPTER0, &[item]).is_err());
 
   // The name field ends at the first null character.
-  let forge = Edit::Forge(ForgeEdit::Stored {
-    item: ItemType::from_id(2),
+  let forge = Edit::Convoy(ConvoyEdit::Forge {
+    item: Item::from_id(2),
     forging: Forging {
       name: "Cut\0short".to_string(),
       might: 1,
@@ -336,8 +372,10 @@ fn test_only_new_problems_are_reported() {
 
   let above_cap = |p: &Problem| p.rule == Rule::StatCap && p.existing;
   assert!(save.problems().iter().any(above_cap));
-  let applied = save.edit(|draft| draft.set_gold(5)).expect("set gold");
-  assert_eq!(applied, awakening::Applied::default());
+  let applied = save
+    .edit(|draft| draft.make(&Edit::Gold(5)))
+    .expect("set gold");
+  assert_eq!(applied, fedit_awakening::Applied::default());
   assert!(save.problems().iter().any(above_cap));
   assert!(
     save.to_bytes().is_ok(),
@@ -352,5 +390,5 @@ fn test_boots_bonus_is_written() {
     .edit(|draft| draft.make(&stahl(UnitEdit::Boots(2))))
     .expect("set boots");
   let reloaded = load(&save.to_bytes().expect("pack save"));
-  assert_eq!(unit(&reloaded, Character::Stahl).boots_movement(), 2);
+  assert_eq!(unit(&reloaded, Character::Stahl).boots(), 2);
 }

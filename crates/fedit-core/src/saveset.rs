@@ -7,8 +7,10 @@
 use std::fs;
 use std::path;
 
-use awakening::PlayTime;
-use awakening::header;
+use fedit_awakening::Difficulty;
+use fedit_awakening::Mode;
+use fedit_awakening::PlayTime;
+use fedit_awakening::Preview;
 
 use crate::error;
 use crate::write;
@@ -69,13 +71,20 @@ pub struct SlotSummary {
   /// Formatted chapter name (e.g. "Chapter 19: The Conqueror").
   pub chapter_title: Option<String>,
   /// Game difficulty setting if available.
-  pub difficulty: Option<header::Difficulty>,
+  pub difficulty: Option<Difficulty>,
   /// Permadeath game mode (Classic vs Casual).
-  pub mode: Option<header::GameMode>,
+  pub mode: Option<Mode>,
   /// Recorded campaign playtime duration.
   pub play_time: Option<PlayTime>,
-  /// Raw 192-byte preview header buffer if parsed.
-  pub raw_preview: Option<[u8; header::PREVIEW_LEN]>,
+}
+
+/// Writes a chapter's label and title together, such as "Chapter 19: The
+/// Conqueror".
+#[must_use]
+pub fn chapter_name(preview: &Preview) -> String {
+  let mut parts = vec![preview.chapter_label(), preview.chapter_title()];
+  parts.retain(|part| !part.is_empty());
+  parts.join(": ")
 }
 
 /// Multi-slot save directory container.
@@ -221,7 +230,7 @@ impl SaveSet {
   pub fn load_slot(
     &self,
     filename: &str,
-  ) -> Result<awakening::Save, error::Error> {
+  ) -> Result<fedit_awakening::Save, error::Error> {
     let summary =
       self
         .find_slot(filename)
@@ -235,7 +244,7 @@ impl SaveSet {
       source,
     })?;
 
-    let slot = awakening::Save::from_bytes(&bytes)?;
+    let slot = fedit_awakening::Save::from_bytes(&bytes)?;
     Ok(slot)
   }
 
@@ -246,7 +255,9 @@ impl SaveSet {
   /// Returns [`error::Error::SlotNotFound`] if `Global` is not in this save set,
   /// [`error::Error::Io`] on read failure, or [`error::Error::Awakening`] if
   /// parsing fails.
-  pub fn load_global(&self) -> Result<awakening::GlobalSave, error::Error> {
+  pub fn load_global(
+    &self,
+  ) -> Result<fedit_awakening::GlobalSave, error::Error> {
     let summary =
       self
         .find_slot("Global")
@@ -260,7 +271,7 @@ impl SaveSet {
       source,
     })?;
 
-    let global = awakening::GlobalSave::from_bytes(&bytes)?;
+    let global = fedit_awakening::GlobalSave::from_bytes(&bytes)?;
     Ok(global)
   }
 
@@ -273,7 +284,7 @@ impl SaveSet {
   pub fn save_slot(
     &self,
     filename: &str,
-    slot: &awakening::Save,
+    slot: &fedit_awakening::Save,
   ) -> Result<(), error::Error> {
     write::write_save(slot, &self.slot_path(filename)?)?;
     Ok(())
@@ -288,7 +299,7 @@ impl SaveSet {
   /// or any error from [`write::write_save`].
   pub fn save_global(
     &self,
-    global: &awakening::GlobalSave,
+    global: &fedit_awakening::GlobalSave,
   ) -> Result<(), error::Error> {
     write::write_save(global, &self.slot_path("Global")?)?;
     Ok(())
@@ -322,7 +333,6 @@ impl SaveSet {
         difficulty: None,
         mode: None,
         play_time: None,
-        raw_preview: None,
       });
     }
 
@@ -331,16 +341,9 @@ impl SaveSet {
       source,
     })?;
 
-    if bytes.len() >= header::PREVIEW_LEN {
-      let mut raw = [0u8; header::PREVIEW_LEN];
-      raw.copy_from_slice(&bytes[..header::PREVIEW_LEN]);
-      let view = header::PreviewRef::from_bytes(&raw);
-
-      let avatar_name = view.avatar_name();
-      let chapter_title = view.chapter_title();
-      let difficulty = view.difficulty();
-      let mode = Some(view.mode());
-      let play_time = view.play_time();
+    if let Ok(preview) = Preview::from_bytes(&bytes) {
+      let avatar_name = preview.avatar_name();
+      let chapter_title = chapter_name(&preview);
 
       let prefix = match kind {
         SlotKind::Chapter(idx) => format!("Slot {}", idx + 1),
@@ -361,10 +364,9 @@ impl SaveSet {
         display_title,
         avatar_name: Some(avatar_name),
         chapter_title: Some(chapter_title),
-        difficulty,
-        mode,
-        play_time: Some(play_time),
-        raw_preview: Some(raw),
+        difficulty: preview.difficulty(),
+        mode: Some(preview.mode()),
+        play_time: Some(preview.play_time()),
       })
     } else {
       Ok(SlotSummary {
@@ -377,7 +379,6 @@ impl SaveSet {
         difficulty: None,
         mode: None,
         play_time: None,
-        raw_preview: None,
       })
     }
   }
@@ -414,7 +415,7 @@ mod tests {
     // Verify verified loading works
     let loaded_slot =
       set.load_slot("Chapter0").expect("failed to load Chapter0");
-    assert!(!loaded_slot.roster().is_empty());
+    assert!(loaded_slot.units().next().is_some());
 
     let loaded_global = set.load_global().expect("failed to load Global");
     assert!(loaded_global.payload_len() > 0);

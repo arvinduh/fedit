@@ -1,0 +1,350 @@
+//! Tests that code written for one game also works for the others.
+//!
+//! The games share no type for a save, because their saves hold different
+//! things. What they do share has the same names and rules everywhere, and
+//! compiling the same code for each game keeps it that way. The conventions
+//! themselves are in `docs/game-crates.md`.
+
+use fedit_compress;
+use fedit_echoes;
+use fedit_fates;
+
+#[path = "../../fedit-echoes/tests/synthetic/mod.rs"]
+mod echoes;
+#[path = "../../fedit-fates/tests/synthetic/mod.rs"]
+mod fates;
+
+/// Returns a real Awakening save.
+fn awakening_save() -> fedit_compress::Container {
+  let file: &[u8] = include_bytes!(
+    "../../fedit-awakening/tests/fixtures/20200831-225628/Chapter0"
+  );
+  fedit_compress::unpack(file).expect("fixture unpacks")
+}
+
+/// Builds a Fates save with a unit on the map, and with one of each kind and
+/// one that is there twice in the camp.
+fn fates_save() -> fedit_compress::Container {
+  let unit = |character: fedit_fates::Character| fates::Unit {
+    character: character.id().0,
+    class: fedit_fates::Class::SamuraiMale.id().0,
+    learned: vec![1, 2],
+    ..Default::default()
+  };
+  let avatar = fates::Unit {
+    ending: fates::Ending::Avatar { name: "Tester" },
+    ..unit(fedit_fates::Character::CorrinMale)
+  };
+  let child = fates::Unit {
+    ending: fates::Ending::Child {
+      father: fedit_fates::Character::Leo.id().0,
+    },
+    ..unit(fedit_fates::Character::Forrest)
+  };
+  let mut camp = [
+    fedit_fates::Character::Takumi,
+    fedit_fates::Character::Leo,
+    fedit_fates::Character::Leo,
+  ]
+  .map(unit)
+  .to_vec();
+  camp.push(child);
+  let save = fates::Save {
+    groups: vec![(0, vec![avatar]), (3, camp)],
+    ..Default::default()
+  };
+  save.container()
+}
+
+/// Builds an Echoes save with two units, of whom one is there twice.
+fn echoes_save() -> fedit_compress::Container {
+  let unit = |character: fedit_echoes::Character| echoes::Unit {
+    character: character.id().0,
+    ..Default::default()
+  };
+  let camp = [
+    fedit_echoes::Character::Alm,
+    fedit_echoes::Character::Celica,
+    fedit_echoes::Character::Celica,
+  ];
+  let save = echoes::Save {
+    groups: vec![(3, camp.map(unit).to_vec())],
+    ..Default::default()
+  };
+  save.container()
+}
+
+/// Tests what every game's crate has.
+///
+/// `$present` is a character with one unit in the save, and `$missing` one with
+/// none.
+macro_rules! works_in {
+  ($name:ident, $game:ident, $save:ident, $present:ident, $missing:ident) => {
+    mod $name {
+      use $game::Character;
+      use $game::Error;
+      use $game::Save;
+
+      /// Opens the save.
+      fn open() -> Save {
+        Save::from_container(&super::$save()).expect("save opens")
+      }
+
+      /// Returns the unit that the tests change.
+      fn unit(save: &Save) -> $game::UnitId {
+        save.find(Character::$present).expect("there is one")
+      }
+
+      #[test]
+      fn opening_and_writing() {
+        let save = open();
+        let built = save.container().expect("save builds");
+        assert!(built == super::$save(), "every byte is accounted for");
+        assert!(save.other_blocks().next().is_some(), "some aren't read");
+        let file: Vec<u8> = save.to_bytes().expect("save packs");
+        let again = Save::from_bytes(&file).expect("save opens again");
+        assert!(again == save, "nothing is different");
+
+        let nothing = Save::from_bytes(b"");
+        assert!(matches!(nothing, Err(Error::Container(_))), "{nothing:?}");
+      }
+
+      #[test]
+      fn saves_of_other_games_are_refused() {
+        let games = [
+          (fedit_save::Game::Awakening, super::awakening_save()),
+          (fedit_save::Game::Fates, super::fates_save()),
+          (fedit_save::Game::Echoes, super::echoes_save()),
+        ];
+        let mut refused = 0;
+        for (game, save) in games {
+          match Save::from_container(&save) {
+            Ok(_) => assert!(save == super::$save(), "{game} opened"),
+            Err(Error::WrongGame { found }) => {
+              assert_eq!(found, game, "the right one is named");
+              refused += 1;
+            }
+            Err(other) => panic!("refused for another reason: {other}"),
+          }
+        }
+        assert_eq!(refused, 2, "all but its own");
+      }
+
+      #[test]
+      fn reading() {
+        let save = open();
+        let _: $game::Difficulty = save.difficulty();
+        let time: $game::PlayTime = save.play_time();
+        assert!(time < $game::PlayTime::MAX, "within the limit");
+        assert_eq!(save.problems(), [], "no problems");
+
+        let id = unit(&save);
+        assert_eq!(id, $game::UnitId::camp(id.index), "in the camp");
+        let place = format!("{}, unit {}", id.group, id.index);
+        assert_eq!(id.to_string(), place, "written out");
+        let unit: &$game::Unit = save.unit(id).expect("it is there");
+        assert_eq!(unit, &save.group($game::Group::Camp)[id.index], "same");
+        let listed = save.units().any(|(other, _)| other == id);
+        assert!(listed, "it is among all units");
+
+        let name: String = unit.name();
+        assert!(!name.is_empty(), "it has a name");
+        let _: (u8, u8) = (unit.level(), unit.exp());
+        let _: (u16, u16) = (unit.battles(), unit.victories());
+        let on_the_map: Option<(u8, u8)> = unit.position();
+        assert_eq!(on_the_map, None, "it is in the camp");
+        let _ = (unit.character(), unit.class());
+        for item in unit.inventory().iter().flatten() {
+          let item: &$game::HeldItem = item;
+          assert!(!item.item().to_string().is_empty(), "it has a name");
+        }
+      }
+
+      #[test]
+      fn looking_for_units_that_are_not_there() {
+        let save = open();
+        let missing = save.find(Character::$missing);
+        assert!(
+          matches!(
+            missing,
+            Err(Error::NotInSave { character: Character::$missing })
+          ),
+          "{missing:?}"
+        );
+        let id = $game::UnitId {
+          group: $game::Group::Camp,
+          index: 999,
+        };
+        assert!(save.unit(id).is_none(), "no unit 999");
+        let refused = open().edit(|draft| draft.unit(id).map(drop));
+        assert!(
+          matches!(refused, Err(Error::NoSuchUnit { id: named }) if named == id),
+          "{refused:?}"
+        );
+      }
+
+      #[test]
+      fn changing() {
+        let mut save = open();
+        let id = unit(&save);
+        let applied: $game::Applied = save
+          .edit(|draft: &mut $game::Draft<'_>| {
+            draft.set_difficulty($game::Difficulty::Hard);
+            let mut unit: $game::UnitDraft<'_> = draft.unit(id)?;
+            unit.set_level(3);
+            unit.set_exp(45);
+            assert_eq!((unit.level(), unit.exp()), (3, 45), "so far");
+            assert_eq!(draft.difficulty(), $game::Difficulty::Hard, "so far");
+            Ok(())
+          })
+          .expect("allowed");
+        assert_eq!(applied, $game::Applied::default(), "nothing to say");
+        let file = save.to_bytes().expect("save packs");
+        let again = Save::from_bytes(&file).expect("save opens");
+        assert_eq!(again.difficulty(), $game::Difficulty::Hard, "difficulty");
+        let unit = again.unit(id).expect("still there");
+        assert_eq!((unit.level(), unit.exp()), (3, 45), "level and EXP");
+
+        let mut by_values = open();
+        let edits = [
+          $game::Edit::Difficulty($game::Difficulty::Hard),
+          $game::Edit::Unit(id, $game::UnitEdit::Level(3)),
+          $game::Edit::Unit(id, $game::UnitEdit::Exp(45)),
+        ];
+        by_values
+          .edit(|draft| draft.make_all(&edits))
+          .expect("allowed");
+        assert!(by_values == save, "values do the same as methods");
+      }
+
+      #[test]
+      fn going_past_a_limit() {
+        let id = unit(&open());
+        let edit = |edit| $game::Edit::Unit(id, edit);
+        for (value, rule, limit) in [
+          (
+            edit($game::UnitEdit::Exp(200)),
+            $game::Rule::ExpLimit,
+            edit($game::UnitEdit::Exp(99)),
+          ),
+          (
+            edit($game::UnitEdit::Level(0)),
+            $game::Rule::LevelLimit,
+            edit($game::UnitEdit::Level(1)),
+          ),
+        ] {
+          let mut save = open();
+          let refused = save.edit(|draft| draft.make(&value));
+          let Err(Error::Rejected(rejected)) = refused else {
+            panic!("{value:?} is past the limit: {refused:?}");
+          };
+          assert!(save == open(), "a refused edit changes nothing");
+          let rejected: $game::Rejected = rejected;
+          let problems: Vec<&$game::Problem> = rejected.blocking().collect();
+          assert_eq!(problems.len(), 1, "{problems:?}");
+          assert_eq!(problems[0].rule, rule, "{problems:?}");
+          assert!(!problems[0].existing, "the edit caused it");
+          let unit = save.unit(id).expect("it is there");
+          let subject = format!("{} ({id})", unit.name());
+          assert_eq!(problems[0].subject, subject, "who it is about");
+          let fix: &$game::Fix = &problems[0].fixes[0];
+          assert_eq!(fix.edit, limit, "the closest value allowed");
+
+          let applied = save
+            .edit_with_fixes(|draft| draft.make(&value))
+            .expect("it can be fixed");
+          assert_eq!(applied.fixed.len(), 1, "{applied:?}");
+          assert_eq!(applied.fixed[0].rule, rule, "{applied:?}");
+        }
+      }
+    }
+  };
+}
+
+works_in!(awakening, fedit_awakening, awakening_save, Stahl, Donnel);
+works_in!(fates_game, fedit_fates, fates_save, Takumi, Elise);
+works_in!(echoes_game, fedit_echoes, echoes_save, Alm, Mae);
+
+/// Tests what more than one of the games has, but not all.
+macro_rules! gold_mode_and_skills_work_in {
+  (
+    $name:ident, $game:ident, $save:ident, $present:ident, $skill:ident
+  ) => {
+    mod $name {
+      use $game::Save;
+
+      /// Opens the save.
+      fn open() -> Save {
+        Save::from_container(&super::$save()).expect("save opens")
+      }
+
+      #[test]
+      fn gold_and_mode() {
+        let mut save = open();
+        save
+          .edit(|draft| {
+            draft.set_gold(5000);
+            draft.set_mode($game::Mode::Classic);
+            Ok(())
+          })
+          .expect("allowed");
+        assert_eq!(save.gold(), 5000, "gold");
+        assert_eq!(save.mode(), $game::Mode::Classic, "mode");
+        let applied = save
+          .edit_with_fixes(|draft| {
+            draft.set_gold(u32::MAX);
+            draft.set_mode($game::Mode::Casual);
+            Ok(())
+          })
+          .expect("allowed with a fix");
+        assert_eq!(applied.fixed[0].rule, $game::Rule::GoldLimit, "too much");
+        assert_eq!(save.gold(), 999_999, "the most allowed");
+        assert_eq!(save.mode(), $game::Mode::Casual, "mode");
+      }
+
+      #[test]
+      fn skills() {
+        let mut save = open();
+        let id = save.find($game::Character::$present).expect("there is one");
+        let skill = $game::Skill::$skill;
+        let equipped = |save: &Save| {
+          let unit = save.unit(id).expect("it is there");
+          let slots = unit.equipped_skills();
+          slots.map(|slot| slot.map(|skill| skill.to_string()))
+        };
+        let once = [Some(skill.to_string()), None, None, None, None];
+        save
+          .edit(|draft| draft.unit(id)?.equip_skills([skill]))
+          .expect("it learned that");
+        assert_eq!(equipped(&save), once, "only that");
+
+        let twice = save
+          .edit_with_fixes(|draft| draft.unit(id)?.equip_skills([skill; 2]))
+          .expect("allowed with a fix");
+        assert_eq!(twice.fixed[0].rule, $game::Rule::SkillOnce, "{twice:?}");
+        assert_eq!(equipped(&save), once, "still only that");
+
+        let too_many = save.edit(|draft| {
+          let mut unit = draft.unit(id)?;
+          unit.equip_skills([skill; 6])
+        });
+        assert!(too_many.is_err(), "there are five slots: {too_many:?}");
+      }
+    }
+  };
+}
+
+gold_mode_and_skills_work_in!(
+  awakening_more,
+  fedit_awakening,
+  awakening_save,
+  Stahl,
+  Discipline
+);
+gold_mode_and_skills_work_in!(
+  fates_more,
+  fedit_fates,
+  fates_save,
+  Takumi,
+  HpPlus5
+);

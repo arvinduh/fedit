@@ -3,12 +3,12 @@
 //! Owns play time, route, difficulty, gold and the chapters already cleared.
 
 use std::fmt;
-use std::time;
 
 use fedit_save;
 
 use crate::chapter;
 use crate::error;
+use crate::save::Save;
 
 /// Tag of the campaign block.
 pub(crate) const TAG: fedit_save::Tag = fedit_save::Tag(*b"RESU");
@@ -191,7 +191,7 @@ impl ClearedChapter {
 /// Holds every byte of the block once: values with a known meaning under their
 /// names, and the bytes between them as they are.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Campaign {
+pub(crate) struct Campaign {
   /// Play time in frames.
   frames: u32,
   /// Bytes after the play time.
@@ -292,53 +292,48 @@ impl Campaign {
   pub(crate) const fn set_mode(&mut self, mode: Mode) {
     self.flags = self.flags & !Mode::FLAGS | mode.flags();
   }
+}
 
-  /// Returns the play time in frames.
-  pub(crate) const fn frames(&self) -> u32 {
-    self.frames
-  }
-
-  /// Returns the play time.
-  ///
-  /// The game counts frames, at 60 a second.
+impl Save {
+  /// Returns how long the playthrough has taken.
   #[must_use]
-  pub const fn play_time(&self) -> time::Duration {
-    time::Duration::from_secs(self.frames as u64 / 60)
+  pub const fn play_time(&self) -> fedit_save::PlayTime {
+    fedit_save::PlayTime::from_frames(self.campaign.frames)
   }
 
   /// Returns the chapter the save is at.
   #[must_use]
   pub const fn chapter(&self) -> chapter::ChapterId {
-    self.chapter
+    self.campaign.chapter
   }
 
   /// Returns the chapters already cleared, oldest first.
   #[must_use]
-  pub fn cleared(&self) -> &[ClearedChapter] {
-    &self.cleared
+  pub fn cleared_chapters(&self) -> &[ClearedChapter] {
+    &self.campaign.cleared
   }
 
   /// Returns which version of the story is being played.
   #[must_use]
   pub const fn route(&self) -> Route {
-    self.route
+    self.campaign.route
   }
 
   /// Returns the difficulty setting.
   #[must_use]
   pub const fn difficulty(&self) -> Difficulty {
-    self.difficulty
+    self.campaign.difficulty
   }
 
   /// Returns what happens to units that fall in battle.
   #[must_use]
   pub const fn mode(&self) -> Mode {
-    Mode::from_flags(self.flags)
+    Mode::from_flags(self.campaign.flags)
   }
 
   /// Returns the gold held.
   #[must_use]
   pub const fn gold(&self) -> u32 {
-    self.gold
+    self.campaign.gold
   }
 }

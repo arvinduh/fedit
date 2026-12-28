@@ -1,27 +1,27 @@
 //! Tests for changing a save through a draft.
 
-use fedit_awakening as awakening;
-
-use awakening::Difficulty;
-use awakening::Draft;
-use awakening::Edit;
-use awakening::ForgeEdit;
-use awakening::Forging;
-use awakening::GameMode;
-use awakening::ParalogueState;
-use awakening::PlayTime;
-use awakening::Save;
-use awakening::SupportRank;
-use awakening::UnitEdit;
-use awakening::check::UnitId;
-use awakening::convoy::Item;
-use awakening::convoy::ItemKind;
-use awakening::convoy::ItemType;
-use awakening::roster::Character;
-use awakening::roster::Class;
-use awakening::roster::Skill;
-use awakening::roster::StatKind;
-use awakening::save::Error;
+use fedit_awakening::Character;
+use fedit_awakening::Class;
+use fedit_awakening::ConvoyEdit;
+use fedit_awakening::Difficulty;
+use fedit_awakening::Draft;
+use fedit_awakening::Edit;
+use fedit_awakening::Error;
+use fedit_awakening::ForgesEdit;
+use fedit_awakening::Forging;
+use fedit_awakening::Group;
+use fedit_awakening::HeldItem;
+use fedit_awakening::Item;
+use fedit_awakening::ItemKind;
+use fedit_awakening::Mode;
+use fedit_awakening::ParalogueState;
+use fedit_awakening::PlayTime;
+use fedit_awakening::Save;
+use fedit_awakening::Skill;
+use fedit_awakening::StatKind;
+use fedit_awakening::SupportRank;
+use fedit_awakening::UnitEdit;
+use fedit_awakening::UnitId;
 
 const CHAPTER0: &[u8] = include_bytes!("fixtures/20200831-225628/Chapter0");
 
@@ -46,20 +46,47 @@ fn forging(name: &str) -> Forging {
 /// Lists changes to a save, each as a call and as a value.
 fn save_cases() -> Vec<(Change, Edit)> {
   vec![
-    (|draft| draft.set_gold(1234), Edit::Gold(1234)),
-    (|draft| draft.set_gold(u32::MAX), Edit::Gold(u32::MAX)),
-    (|draft| draft.set_renown(77), Edit::Renown(77)),
     (
-      |draft| draft.set_play_time(PlayTime::from_secs(3723)),
+      |draft| {
+        draft.set_gold(1234);
+        Ok(())
+      },
+      Edit::Gold(1234),
+    ),
+    (
+      |draft| {
+        draft.set_gold(u32::MAX);
+        Ok(())
+      },
+      Edit::Gold(u32::MAX),
+    ),
+    (
+      |draft| {
+        draft.set_renown(77);
+        Ok(())
+      },
+      Edit::Renown(77),
+    ),
+    (
+      |draft| {
+        draft.set_play_time(PlayTime::from_secs(3723));
+        Ok(())
+      },
       Edit::PlayTime(PlayTime::from_secs(3723)),
     ),
     (
-      |draft| draft.set_difficulty(Difficulty::Hard),
+      |draft| {
+        draft.set_difficulty(Difficulty::Hard);
+        Ok(())
+      },
       Edit::Difficulty(Difficulty::Hard),
     ),
     (
-      |draft| draft.set_mode(GameMode::Classic),
-      Edit::Mode(GameMode::Classic),
+      |draft| {
+        draft.set_mode(Mode::Classic);
+        Ok(())
+      },
+      Edit::Mode(Mode::Classic),
     ),
     (
       |draft| draft.set_paralogue(3, ParalogueState::Locked),
@@ -85,21 +112,46 @@ fn save_cases() -> Vec<(Change, Edit)> {
         father: Character::Vaike,
       },
     ),
+  ]
+}
+
+/// Lists changes to the stored items and the forged weapons, each as a call and
+/// as a value.
+fn storage_cases() -> Vec<(Change, Edit)> {
+  vec![
     (
-      |draft| draft.convoy().set_uses(ItemType::Vulnerary, 30),
-      Edit::Convoy {
-        item: ItemType::Vulnerary,
+      |draft| draft.convoy().set_uses(Item::Vulnerary, 30),
+      Edit::Convoy(ConvoyEdit::Uses {
+        item: Item::Vulnerary,
         uses: 30,
-      },
+      }),
+    ),
+    (
+      |draft| draft.convoy().add(Item::Vulnerary),
+      Edit::Convoy(ConvoyEdit::Add(HeldItem::new(Item::Vulnerary))),
+    ),
+    (
+      |draft| draft.convoy().remove(Item::BronzeSword).map(drop),
+      Edit::Convoy(ConvoyEdit::Remove(Item::BronzeSword)),
     ),
     (
       |draft| {
         let mut convoy = draft.convoy();
-        let base = ItemType::SteelAxe;
+        convoy.forge(Item::IronSword, &forging("Stored")).map(drop)
+      },
+      Edit::Convoy(ConvoyEdit::Forge {
+        item: Item::IronSword,
+        forging: forging("Stored"),
+      }),
+    ),
+    (
+      |draft| {
+        let mut convoy = draft.convoy();
+        let base = Item::SteelAxe;
         convoy.add_forged(base, &forging("New"), None).map(drop)
       },
-      Edit::Forge(ForgeEdit::New {
-        base: ItemType::SteelAxe,
+      Edit::Convoy(ConvoyEdit::AddForged {
+        base: Item::SteelAxe,
         forging: forging("New"),
         uses: None,
       }),
@@ -109,7 +161,7 @@ fn save_cases() -> Vec<(Change, Edit)> {
         draft.forges().remove_unused();
         Ok(())
       },
-      Edit::Forge(ForgeEdit::RemoveUnused),
+      Edit::Forges(ForgesEdit::RemoveUnused),
     ),
   ]
 }
@@ -117,19 +169,23 @@ fn save_cases() -> Vec<(Change, Edit)> {
 /// Lists changes to a unit, each as a call and as a value.
 fn unit_cases() -> Vec<(Change, Edit)> {
   let unit = |edit| Edit::Unit(UnitId::camp(1), edit);
-  let vulnerary = Item::with_durability(ItemType::Vulnerary, 3).ok();
-  assert!(vulnerary.is_some(), "Vulneraries have 3 uses");
   vec![
     (
       |draft| draft.unit(UnitId::camp(1))?.set_class(Class::Cavalier),
       unit(UnitEdit::Class(Class::Cavalier)),
     ),
     (
-      |draft| draft.unit(UnitId::camp(1))?.set_level(7),
+      |draft| {
+        draft.unit(UnitId::camp(1))?.set_level(7);
+        Ok(())
+      },
       unit(UnitEdit::Level(7)),
     ),
     (
-      |draft| draft.unit(UnitId::camp(1))?.set_exp(8),
+      |draft| {
+        draft.unit(UnitId::camp(1))?.set_exp(8);
+        Ok(())
+      },
       unit(UnitEdit::Exp(8)),
     ),
     (
@@ -141,7 +197,10 @@ fn unit_cases() -> Vec<(Change, Edit)> {
       unit(UnitEdit::Growth(StatKind::Luck, 2)),
     ),
     (
-      |draft| draft.unit(UnitId::camp(1))?.set_current_hp(1),
+      |draft| {
+        draft.unit(UnitId::camp(1))?.set_current_hp(1);
+        Ok(())
+      },
       unit(UnitEdit::CurrentHp(1)),
     ),
     (
@@ -152,7 +211,10 @@ fn unit_cases() -> Vec<(Change, Edit)> {
       unit(UnitEdit::WeaponExp(ItemKind::Lance, 9)),
     ),
     (
-      |draft| draft.unit(UnitId::camp(1))?.set_boots(2),
+      |draft| {
+        draft.unit(UnitId::camp(1))?.set_boots(2);
+        Ok(())
+      },
       unit(UnitEdit::Boots(2)),
     ),
     (
@@ -183,21 +245,46 @@ fn unit_cases() -> Vec<(Change, Edit)> {
       },
       unit(UnitEdit::Forget(Skill::Discipline)),
     ),
+  ]
+}
+
+/// Lists changes to what a unit has equipped and carries, each as a call and as
+/// a value.
+fn equipment_cases() -> Vec<(Change, Edit)> {
+  let unit = |edit| Edit::Unit(UnitId::camp(1), edit);
+  let vulnerary = HeldItem::with_uses(Item::Vulnerary, 3).ok();
+  assert!(vulnerary.is_some(), "Vulneraries have 3 uses");
+  vec![
     (
-      |draft| draft.unit(UnitId::camp(1))?.set_skill(4, Skill::None),
-      unit(UnitEdit::Skill {
-        slot: 4,
-        skill: Skill::None,
-      }),
+      |draft| draft.unit(UnitId::camp(1))?.equip_skills([Skill::Veteran]),
+      unit(UnitEdit::Skills(vec![Skill::Veteran])),
     ),
     (
       |draft| {
-        let item = Item::with_durability(ItemType::Vulnerary, 3).ok();
+        let item = HeldItem::with_uses(Item::Vulnerary, 3).ok();
         draft.unit(UnitId::camp(1))?.set_item(4, item)
       },
       unit(UnitEdit::Item {
         slot: 4,
         item: vulnerary,
+      }),
+    ),
+    (
+      |draft| draft.unit(UnitId::camp(1))?.give(Item::Vulnerary).map(drop),
+      unit(UnitEdit::Give(HeldItem::new(Item::Vulnerary))),
+    ),
+    (
+      |draft| draft.unit(UnitId::camp(1))?.take(0).map(drop),
+      unit(UnitEdit::Take { slot: 0 }),
+    ),
+    (
+      |draft| {
+        let mut unit = draft.unit(UnitId::camp(1))?;
+        unit.forge(0, &forging("Carried")).map(drop)
+      },
+      unit(UnitEdit::Forge {
+        slot: 0,
+        forging: forging("Carried"),
       }),
     ),
     (
@@ -209,7 +296,13 @@ fn unit_cases() -> Vec<(Change, Edit)> {
 
 #[test]
 fn methods_do_the_same_as_values() {
-  let cases = [save_cases(), unit_cases()].concat();
+  let cases = [
+    save_cases(),
+    storage_cases(),
+    unit_cases(),
+    equipment_cases(),
+  ];
+  let cases = cases.concat();
   let mut accepted = 0;
   for (change, edit) in &cases {
     let (mut by_method, mut by_value) = (load(), load());
@@ -229,7 +322,7 @@ fn a_later_change_can_use_what_an_earlier_one_made() {
   let mut position = None;
   save
     .edit(|draft| {
-      let base = ItemType::SteelAxe;
+      let base = Item::SteelAxe;
       let made = draft.convoy().add_forged(base, &forging("Chop"), None)?;
       draft
         .unit(UnitId::camp(0))?
@@ -253,13 +346,14 @@ fn a_later_change_can_use_what_an_earlier_one_made() {
 #[test]
 fn a_draft_shows_the_changes_so_far() {
   let mut save = load();
-  let level = save.roster()[0].level();
+  let level = load().group(Group::Camp)[0].level();
   let applied = save.edit(|draft| {
     let mut unit = draft.unit(UnitId::camp(0))?;
-    unit.set_level(1)?;
+    unit.set_level(1);
     assert_eq!(unit.level(), 1, "new level");
     let back = unit.level() + level - 1;
-    unit.set_level(back)
+    unit.set_level(back);
+    Ok(())
   });
   applied.expect("the level is what it was");
   assert!(save == load(), "nothing is different");
@@ -270,7 +364,10 @@ fn units_are_found_by_character() {
   let mut save = load();
   let id = save.find(Character::Frederick).expect("he is in the army");
   save
-    .edit(|draft| draft.unit(id)?.set_exp(1))
+    .edit(|draft| {
+      draft.unit(id)?.set_exp(1);
+      Ok(())
+    })
     .expect("change his EXP");
   let unit = save.unit(id).expect("still there");
   assert_eq!(unit.character(), Character::Frederick, "the right unit");

@@ -18,13 +18,13 @@ const LAYOUT: u8 = 1;
 /// Marks the end of the groups.
 const END: u8 = 0xFF;
 
-/// Where the units in a group are.
+/// Where units are.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum GroupKind {
+pub enum Group {
   /// Placed on the map for the coming battle.
   Deployed,
   /// In an army, but not on the map.
-  Undeployed,
+  Camp,
   /// Somewhere else, with the number the save uses for it.
   ///
   /// Public saves only hold the two groups above, so it isn't known which number
@@ -32,22 +32,22 @@ pub enum GroupKind {
   Other(u8),
 }
 
-impl fmt::Display for GroupKind {
+impl fmt::Display for Group {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::Deployed => f.pad("Deployed"),
-      Self::Undeployed => f.pad("Not deployed"),
+      Self::Camp => f.pad("Camp"),
       Self::Other(value) => write!(f, "Group {value}"),
     }
   }
 }
 
-impl GroupKind {
+impl Group {
   /// Returns the number the save uses.
   const fn number(self) -> u8 {
     match self {
       Self::Deployed => 0,
-      Self::Undeployed => 3,
+      Self::Camp => 3,
       Self::Other(value) => value,
     }
   }
@@ -56,75 +56,79 @@ impl GroupKind {
   const fn parse(value: u8) -> Self {
     match value {
       0 => Self::Deployed,
-      3 => Self::Undeployed,
+      3 => Self::Camp,
       _ => Self::Other(value),
     }
   }
 }
 
-/// A unit's place among all units of a save, from 0.
+/// Where a unit is in a save.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct UnitId(pub usize);
-
-/// Units in the same place.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Group {
-  /// Where the units are.
-  kind: GroupKind,
-  /// The units, in file order.
-  units: Vec<unit::Unit>,
+pub struct UnitId {
+  /// The unit's group.
+  pub group: Group,
+  /// The unit's place in the group, from 0.
+  pub index: usize,
 }
 
-impl Group {
-  /// Returns where the units are.
+impl UnitId {
+  /// Returns the place of a unit that is in the camp.
   #[must_use]
-  pub const fn kind(&self) -> GroupKind {
-    self.kind
+  pub const fn camp(index: usize) -> Self {
+    let group = Group::Camp;
+    Self { group, index }
   }
+}
 
-  /// Returns the units, in file order.
-  #[must_use]
-  pub fn units(&self) -> &[unit::Unit] {
-    &self.units
+impl fmt::Display for UnitId {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    write!(f, "{}, unit {}", self.group, self.index)
   }
+}
 
-  /// Returns the units for changing them.
-  pub(crate) fn units_mut(&mut self) -> &mut [unit::Unit] {
-    &mut self.units
-  }
+/// The units of one group, in file order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct UnitGroup {
+  /// Which group it is.
+  pub(crate) group: Group,
+  /// The units.
+  pub(crate) units: Vec<unit::Unit>,
 }
 
 /// Reads the unit block.
 pub(crate) fn parse(
   index: &fedit_save::BlockIndex,
-) -> Result<Vec<Group>, error::Error> {
+) -> Result<Vec<UnitGroup>, error::Error> {
   let damaged = |source| error::Error::Block { tag: TAG, source };
   let mut cursor = index.open(TAG, LAYOUT)?;
-  let mut groups = Vec::new();
+  let mut groups: Vec<UnitGroup> = Vec::new();
   loop {
     let value = cursor.u8().map_err(damaged)?;
     if value == END {
       break;
     }
-    let kind = GroupKind::parse(value);
+    let group = Group::parse(value);
+    if groups.iter().any(|other| other.group == group) {
+      return Err(error::Error::RepeatedGroup { group });
+    }
     let count = cursor.u8().map_err(damaged)?;
     let units = (0..count)
-      .map(|_| unit::Unit::parse(&mut cursor, kind == GroupKind::Deployed))
+      .map(|_| unit::Unit::parse(&mut cursor, group == Group::Deployed))
       .collect::<Result<_, _>>()?;
-    groups.push(Group { kind, units });
+    groups.push(UnitGroup { group, units });
   }
   cursor.finish().map_err(damaged)?;
   Ok(groups)
 }
 
 /// Writes the unit block.
-pub(crate) fn write(groups: &[Group]) -> Vec<u8> {
+pub(crate) fn write(groups: &[UnitGroup]) -> Vec<u8> {
   let mut bytes = TAG.with_layout(LAYOUT);
-  for group in groups {
+  for UnitGroup { group, units } in groups {
     // Units can't be added, so the count still fits in the byte it came from.
-    let [count, ..] = group.units.len().to_le_bytes();
-    bytes.extend([group.kind.number(), count]);
-    for unit in &group.units {
+    let [count, ..] = units.len().to_le_bytes();
+    bytes.extend([group.number(), count]);
+    for unit in units {
       unit.write(&mut bytes);
     }
   }

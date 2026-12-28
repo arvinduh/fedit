@@ -1,6 +1,6 @@
-//! In-game elapsed play time duration and formatting.
+//! How long a playthrough has taken.
 //!
-//! Counts frames, as the game does, without 24-hour wrap-around.
+//! All three games count frames, at 60 a second.
 
 use std::fmt;
 

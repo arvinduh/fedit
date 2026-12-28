@@ -1,6 +1,6 @@
 //! A save while it is being changed.
 //!
-//! [`ChapterSave::edit`] lends out a [`Draft`]. Its methods, and those of what
+//! [`Save::edit`] lends out a [`Draft`]. Its methods, and those of what
 //! can be reached from it, are the changes that can be made. None of them check
 //! the rules: that happens once the draft is given back, because some rules
 //! need the whole save.
@@ -11,22 +11,31 @@ use crate::campaign;
 use crate::edit::Edit;
 use crate::edit::UnitEdit;
 use crate::error;
-use crate::roster;
 use crate::roster::UnitId;
-use crate::save::ChapterSave;
+use crate::save::Save;
 use crate::unit;
 
 /// A copy of a save that can be changed.
+///
+/// Everything that can be read from a [`Save`] can be read from this too.
 #[derive(Debug)]
 pub struct Draft<'a> {
   /// The copy.
-  save: &'a mut ChapterSave,
+  save: &'a mut Save,
 }
 
 impl<'a> Draft<'a> {
   /// Lends out a copy of a save.
-  pub(crate) const fn new(save: &'a mut ChapterSave) -> Self {
+  pub(crate) const fn new(save: &'a mut Save) -> Self {
     Self { save }
+  }
+}
+
+impl ops::Deref for Draft<'_> {
+  type Target = Save;
+
+  fn deref(&self) -> &Save {
+    self.save
   }
 }
 
@@ -47,7 +56,7 @@ impl Draft<'_> {
     &mut self,
     marks: campaign::Marks,
   ) -> Result<(), error::Error> {
-    if !self.save.campaign.has_joint_purse() {
+    if !self.save.has_joint_purse() {
       return Err(error::Error::NoJointPurse);
     }
     self.save.campaign.set_joint_marks(marks);
@@ -60,12 +69,11 @@ impl Draft<'_> {
   ///
   /// Returns [`error::Error::NoSuchUnit`] if there is none with this ID.
   pub fn unit(&mut self, id: UnitId) -> Result<UnitDraft<'_>, error::Error> {
-    let units = self.save.groups.iter_mut();
-    let mut units = units.flat_map(roster::Group::units_mut);
-    match units.nth(id.0) {
-      Some(unit) => Ok(UnitDraft { unit }),
-      None => Err(error::Error::NoSuchUnit { id }),
-    }
+    let mut groups = self.save.groups.iter_mut();
+    let group = groups.find(|of| of.group == id.group);
+    let unit = group.and_then(|of| of.units.get_mut(id.index));
+    let unit = unit.ok_or(error::Error::NoSuchUnit { id })?;
+    Ok(UnitDraft { unit })
   }
 
   /// Makes a change that is given as a value, such as a suggested fix.
@@ -77,7 +85,7 @@ impl Draft<'_> {
     match *edit {
       Edit::Difficulty(difficulty) => self.set_difficulty(difficulty),
       Edit::JointMarks(marks) => self.set_joint_marks(marks)?,
-      Edit::Unit(id, ref edit) => self.unit(id)?.make(edit),
+      Edit::Unit(id, ref edit) => self.unit(id)?.make(edit)?,
     }
     Ok(())
   }
@@ -123,10 +131,16 @@ impl UnitDraft<'_> {
   }
 
   /// Makes a change that is given as a value.
-  pub const fn make(&mut self, edit: &UnitEdit) {
+  ///
+  /// # Errors
+  ///
+  /// Fails if there is no place for the change. None of the changes there are so
+  /// far can.
+  pub const fn make(&mut self, edit: &UnitEdit) -> Result<(), error::Error> {
     match *edit {
       UnitEdit::Level(level) => self.set_level(level),
       UnitEdit::Exp(exp) => self.set_exp(exp),
     }
+    Ok(())
   }
 }

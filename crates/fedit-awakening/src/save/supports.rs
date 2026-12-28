@@ -6,10 +6,10 @@
 
 use crate::save::Error;
 use crate::save::Save;
-use crate::save::check::UnitId;
 use crate::save::roster;
 use crate::save::roster::Character;
 use crate::save::roster::Unit;
+use crate::save::roster::UnitId;
 use crate::save::social::support;
 use crate::save::social::support::Error as SupportError;
 use crate::save::social::support::Pace;
@@ -98,7 +98,7 @@ impl Save {
       .map(|support| support.partner)
       .collect();
     // A partner's record tells what the character's own doesn't settle.
-    for (_, unit) in self.player_units() {
+    for (_, unit) in self.units() {
       let other = unit.character();
       let is_spouse =
         other.is_unique() && rank_in(unit, character) == Some(SupportRank::S);
@@ -124,14 +124,14 @@ impl Save {
     unit.parents().map(roster::Parents::characters)
   }
 
-  /// Finds one of the player's units by character.
+  /// Finds one of the player's living units by character.
   pub(crate) fn player_unit(
     &self,
     character: Character,
   ) -> Option<(UnitId, &Unit)> {
     self
-      .player_units()
-      .find(|(_, unit)| unit.character() == character)
+      .units()
+      .find(|(id, unit)| id.group.is_army() && unit.character() == character)
   }
 
   /// Sets the support rank between two characters, in both of their records.

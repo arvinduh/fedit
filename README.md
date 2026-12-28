@@ -41,7 +41,8 @@ cargo run -p fedit-cli -- roster Chapter0 --json
 ### Inspect & Mutate Character Stats
 
 Target characters by case-insensitive name or by their index in the roster.
-Units that the save still lists as deployed come after those in the camp:
+Units that the save still lists as deployed come after those in the camp, and
+fallen units come last:
 
 ```bash
 # View unit stats
@@ -145,8 +146,8 @@ In _Awakening_:
   isn't learned or is already equipped, levels above the class limit, HP above
   the maximum, missing forged weapons, duplicate characters, second marriages,
   ending the marriage of a recruited child's parents, paralogues the story hasn't
-  reached, IDs `fedit` doesn't know, values that are out of range, and any value
-  that wouldn't read back as it was set.
+  reached, IDs `fedit` doesn't know, values over a limit, and any value that
+  wouldn't read back as it was set.
 - **Made with a warning:** stats above the class cap, classes a character doesn't
   normally have, units that would start a chapter below full HP, and paralogues
   left locked although the story has reached them.
@@ -226,18 +227,16 @@ clean vector initials badges and category glyphs.
   edit goes through: make it on a copy, check the copy, then replace the save.
 - `crates/fedit-core`: Shared types, asset resolution, and save directory
   abstractions.
-- `crates/fedit-awakening`: FE13 domain models (`SaveSlot`, `GlobalSave`,
-  `Preview`, `Unit`, `Convoy`, `Paralogue`, `AvatarCustomization`).
-- `crates/fedit-fates`: FE14 chapter saves (`ChapterSave`, `Campaign`, `Unit`,
-  `ConvoyItem`), with enums for `Character`, `Class`, `Item`, `Skill` and
-  `Chapter`, and the edits that are safe so far (`Draft`).
-- `crates/fedit-echoes`: FE15 chapter saves (`ChapterSave`, `Campaign`, units,
-  both convoys) with enums for named values, and the edits that are safe so far
-  (`Draft`).
+- `crates/fedit-awakening`: FE13 chapter and battle saves (`Save`) and the
+  `Global` file (`GlobalSave`), with enums for named values, and the edits that
+  are safe so far (`Draft`).
+- `crates/fedit-fates`: The same for FE14 chapter saves.
+- `crates/fedit-echoes`: The same for FE15 chapter saves.
 - `crates/fedit-cli`: Subcommand CLI host and atomic file persistence.
 - `crates/fedit-gui`: Desktop graphical interface built on Tauri v2 and Svelte 5
   with Material 3 Expressive motion and typography.
-- `docs/invariants.md`: System-wide invariants, data constraints, and domain
+- `docs/game-crates.md`: Names and behavior that the three games' crates share.
+- `docs/invariants.md`: _Awakening_'s invariants, data constraints, and domain
   rules.
 
 ### Use the Crates
@@ -246,10 +245,10 @@ Each game's crate opens a save, changes it and packs it again. All changes happe
 inside `edit`, which lends out a draft of the save:
 
 ```rust
-use fedit_fates::ChapterSave;
 use fedit_fates::Character;
+use fedit_fates::Save;
 
-let mut save = ChapterSave::from_file(&std::fs::read("Chapter0")?)?;
+let mut save = Save::from_bytes(&std::fs::read("Chapter0")?)?;
 let leo = save.find(Character::Leo)?;
 save.edit(|draft| {
   draft.set_gold(5000);
@@ -258,11 +257,14 @@ save.edit(|draft| {
   leo.set_exp(0);
   Ok(())
 })?;
-std::fs::write("Chapter0-edited", save.to_file()?)?;
+std::fs::write("Chapter0-edited", save.to_bytes()?)?;
 ```
 
 The rules run when the block ends. If one of them blocks the result, the save
 stays as it was, and the error lists every problem with its suggested fixes.
 `edit_with_fixes` makes those fixes too. A fix is an `Edit`, a change as a value,
 so a program can show it to the player first and make it with `Draft::make`.
-_Awakening_ saves work the same way through `fedit_awakening::Save`.
+
+The crates for _Awakening_ and _Echoes_ work the same way, with the same names.
+[What every game's crate has in common](docs/game-crates.md) lists the rules they
+follow, and what still differs.

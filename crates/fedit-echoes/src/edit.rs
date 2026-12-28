@@ -1,8 +1,8 @@
 //! The only way to change a save, and the changes as values.
 //!
-//! [`ChapterSave::edit`] lends out a copy of the save to change, and checks the
+//! [`Save::edit`] lends out a copy of the save to change, and checks the
 //! copy. Only if nothing blocks it does the copy replace the save, so a refused
-//! edit changes nothing and a [`ChapterSave`] never gets worse than it was
+//! edit changes nothing and a [`Save`] never gets worse than it was
 //! opened.
 //!
 //! An [`Edit`] is one of those changes as a value. Suggested fixes are given as
@@ -17,7 +17,7 @@ use crate::check::Rule;
 use crate::draft;
 use crate::error;
 use crate::roster::UnitId;
-use crate::save::ChapterSave;
+use crate::save::Save;
 
 /// One change to a save, as a value.
 ///
@@ -45,7 +45,7 @@ pub enum UnitEdit {
 /// What an accepted edit led to.
 pub type Applied = problem::Applied<Rule, Edit>;
 
-impl edit::Editable for ChapterSave {
+impl edit::Editable for Save {
   type Draft<'a> = draft::Draft<'a>;
   type Edit = Edit;
   type Rule = Rule;
@@ -69,7 +69,7 @@ impl edit::Editable for ChapterSave {
   }
 
   fn read_back(&self) -> Result<(), String> {
-    let stored = self.container().and_then(Self::read);
+    let stored = self.container().and_then(|stored| Self::read(&stored));
     let mut stored = stored.map_err(|err| err.to_string())?;
     stored.opened_with.clone_from(&self.opened_with);
     if stored == *self {
@@ -80,18 +80,18 @@ impl edit::Editable for ChapterSave {
   }
 }
 
-impl ChapterSave {
+impl Save {
   /// Changes the save through a [`draft::Draft`], or not at all if the result
   /// isn't safe.
   ///
   /// The changes are made in order, but the rules only look at the result.
   ///
   /// ```no_run
-  /// use fedit_echoes::ChapterSave;
+  /// use fedit_echoes::Save;
   /// use fedit_echoes::Character;
   /// use fedit_echoes::campaign::Difficulty;
   ///
-  /// let mut save = ChapterSave::from_file(&std::fs::read("Chapter0")?)?;
+  /// let mut save = Save::from_bytes(&std::fs::read("Chapter0")?)?;
   /// let alm = save.find(Character::Alm)?;
   /// save.edit(|draft| {
   ///   draft.set_difficulty(Difficulty::Normal);
@@ -100,20 +100,20 @@ impl ChapterSave {
   ///   alm.set_exp(0);
   ///   Ok(())
   /// })?;
-  /// std::fs::write("Chapter0-edited", save.to_file()?)?;
+  /// std::fs::write("Chapter0-edited", save.to_bytes()?)?;
   /// # Ok::<(), Box<dyn std::error::Error>>(())
   /// ```
   ///
   /// Nothing else can change a save, and a draft can't be kept for later:
   ///
   /// ```compile_fail,E0616
-  /// fn change(save: &mut fedit_echoes::ChapterSave) {
+  /// fn change(save: &mut fedit_echoes::Save) {
   ///   let _ = &mut save.campaign;
   /// }
   /// ```
   ///
   /// ```compile_fail,E0521
-  /// fn change(save: &mut fedit_echoes::ChapterSave) {
+  /// fn change(save: &mut fedit_echoes::Save) {
   ///   let mut kept = None;
   ///   let _ = save.edit(|draft| {
   ///     kept = Some(draft);
@@ -168,7 +168,7 @@ impl ChapterSave {
   ///
   /// Returns [`error::Error::Rejected`] if the check fails, or
   /// [`error::Error::Container`] if the save can't be packed.
-  pub fn to_file(&self) -> Result<Vec<u8>, error::Error> {
+  pub fn to_bytes(&self) -> Result<Vec<u8>, error::Error> {
     edit::check(self)?;
     let container = self.container()?;
     Ok(fedit_compress::repack(

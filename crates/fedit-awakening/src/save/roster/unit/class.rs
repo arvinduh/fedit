@@ -9,7 +9,7 @@ use crate::save::convoy::item;
 use crate::save::roster::unit::character;
 
 /// Highest level that any class reaches.
-pub(crate) const MAX_LEVEL: u8 = 30;
+pub const MAX_LEVEL: u8 = 30;
 
 /// Gender restriction rule for character classes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

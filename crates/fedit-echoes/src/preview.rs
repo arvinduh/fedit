@@ -43,8 +43,8 @@ impl Preview {
     self.bytes[DIFFICULTY] = difficulty.number();
   }
 
-  /// Returns whether the header has the campaign's difficulty.
-  pub(crate) const fn matches(&self, campaign: &campaign::Campaign) -> bool {
-    self.bytes[DIFFICULTY] == campaign.difficulty().number()
+  /// Returns whether the header has this difficulty.
+  pub(crate) const fn matches(&self, difficulty: campaign::Difficulty) -> bool {
+    self.bytes[DIFFICULTY] == difficulty.number()
   }
 }

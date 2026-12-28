@@ -11,35 +11,36 @@ use crate::cli::error;
 use crate::cli::view;
 
 /// Lists facts about the whole save.
-pub fn summary(save: &fedit_fates::ChapterSave) -> Vec<view::Field> {
+pub fn summary(save: &fedit_fates::Save) -> Vec<view::Field> {
   let preview = save.preview();
-  let campaign = save.campaign();
-  let counts = save.groups().iter();
-  let counts =
-    counts.map(|group| format!("{} {}", group.units().len(), group.kind()));
+  let mut counts: Vec<(roster::Group, usize)> = Vec::new();
+  for (id, _) in save.units() {
+    match counts.last_mut() {
+      Some((group, count)) if *group == id.group => *count += 1,
+      _ => counts.push((id.group, 1)),
+    }
+  }
+  let counts = counts
+    .iter()
+    .map(|(group, count)| format!("{count} {group}"));
   vec![
     ("Game", fedit_save::Game::Fates.to_string()),
     ("Container Kind", "Slot Save".to_string()),
     ("Avatar", preview.avatar_name()),
-    ("Route", campaign.route().to_string()),
-    ("Chapter", campaign.chapter().to_string()),
-    ("Chapters Cleared", campaign.cleared().len().to_string()),
-    ("Difficulty", campaign.difficulty().to_string()),
-    ("Mode", campaign.mode().to_string()),
-    ("Gold", campaign.gold().to_string()),
-    ("Play Time", view::hms(campaign.play_time())),
+    ("Route", save.route().to_string()),
+    ("Chapter", save.chapter().to_string()),
+    (
+      "Chapters Cleared",
+      save.cleared_chapters().len().to_string(),
+    ),
+    ("Difficulty", save.difficulty().to_string()),
+    ("Mode", save.mode().to_string()),
+    ("Gold", save.gold().to_string()),
+    ("Play Time", save.play_time().to_string()),
     ("Units", view::list(counts)),
     ("Convoy", format!("{} kinds of item", save.convoy().len())),
     ("CRC-32", "Valid".to_string()),
   ]
-}
-
-/// Pairs each unit with where it is.
-fn units(
-  save: &fedit_fates::ChapterSave,
-) -> impl Iterator<Item = (roster::GroupKind, &unit::Unit)> {
-  let groups = save.groups().iter();
-  groups.flat_map(|group| group.units().iter().map(|unit| (group.kind(), unit)))
 }
 
 /// Prints every unit.
@@ -48,11 +49,11 @@ fn units(
 ///
 /// Fails if the JSON can't be written.
 pub fn print_roster(
-  save: &fedit_fates::ChapterSave,
+  save: &fedit_fates::Save,
   json: bool,
 ) -> Result<(), error::Error> {
   if json {
-    let rows = units(save).enumerate().map(|(index, (group, unit))| {
+    let rows = save.units().enumerate().map(|(index, (id, unit))| {
       let gained = unit.gained_stats();
       let items = unit.inventory().into_iter().enumerate();
       serde_json::json!({
@@ -60,7 +61,7 @@ pub fn print_roster(
         "name": unit.name(),
         "character": unit.character().to_string(),
         "class": unit.class().to_string(),
-        "group": group.to_string(),
+        "group": id.group.to_string(),
         "level": unit.level(),
         "exp": unit.exp(),
         "gained_stats": {
@@ -99,13 +100,13 @@ pub fn print_roster(
     });
     return view::print_json(&rows.collect::<Vec<_>>());
   }
-  let rows = units(save).enumerate().map(|(index, (group, unit))| {
+  let rows = save.units().enumerate().map(|(index, (id, unit))| {
     let gained = unit.gained_stats();
     [
       index.to_string(),
       unit.name(),
       unit.class().to_string(),
-      group.to_string(),
+      id.group.to_string(),
       unit.level().to_string(),
       gained.hp.to_string(),
       gained.strength.to_string(),
@@ -138,10 +139,7 @@ pub fn print_roster(
 }
 
 /// Lists facts about one unit.
-pub fn unit(
-  save: &fedit_fates::ChapterSave,
-  unit: &unit::Unit,
-) -> Vec<view::Field> {
+pub fn unit(save: &fedit_fates::Save, unit: &unit::Unit) -> Vec<view::Field> {
   let gained = unit.gained_stats();
   let exp = unit.weapon_exp();
   let weapons = [
@@ -213,7 +211,7 @@ pub fn unit(
 ///
 /// Fails if the JSON can't be written.
 pub fn print_convoy(
-  save: &fedit_fates::ChapterSave,
+  save: &fedit_fates::Save,
   json: bool,
 ) -> Result<(), error::Error> {
   if json {
@@ -245,7 +243,7 @@ pub fn print_convoy(
 
 /// Returns the name the player gave a weapon, if any.
 fn custom_name(
-  save: &fedit_fates::ChapterSave,
+  save: &fedit_fates::Save,
   id: Option<weapon_name::WeaponNameId>,
 ) -> Option<String> {
   save.weapon_name(id?)

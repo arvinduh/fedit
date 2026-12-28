@@ -8,9 +8,6 @@ use thiserror;
 /// Upper limit for combat stats, weapon might, and movement across the engine.
 pub const UNIVERSAL_STAT_CEILING: u8 = 99;
 
-/// Maximum safe boots bonus: Paladin base 8 + 91 = 99 max movement.
-pub const MAX_SAFE_BOOTS_BONUS: u8 = 91;
-
 /// Identifies the eight combat attribute kinds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StatKind {

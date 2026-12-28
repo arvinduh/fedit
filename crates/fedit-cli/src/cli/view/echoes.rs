@@ -11,12 +11,18 @@ use crate::cli::error;
 use crate::cli::view;
 
 /// Lists facts about the whole save.
-pub fn summary(save: &fedit_echoes::ChapterSave) -> Vec<view::Field> {
-  let campaign = save.campaign();
-  let [first, second] = campaign.army_marks();
-  let counts = save.groups().iter();
-  let counts =
-    counts.map(|group| format!("{} {}", group.units().len(), group.kind()));
+pub fn summary(save: &fedit_echoes::Save) -> Vec<view::Field> {
+  let [first, second] = save.army_marks();
+  let mut counts: Vec<(roster::Group, usize)> = Vec::new();
+  for (id, _) in save.units() {
+    match counts.last_mut() {
+      Some((group, count)) if *group == id.group => *count += 1,
+      _ => counts.push((id.group, 1)),
+    }
+  }
+  let counts = counts
+    .iter()
+    .map(|(group, count)| format!("{count} {group}"));
   let convoys = fedit_echoes::Army::ALL.map(|army| {
     let items = save.convoy(army).iter().flatten();
     format!("{} items ({army})", items.count())
@@ -24,29 +30,21 @@ pub fn summary(save: &fedit_echoes::ChapterSave) -> Vec<view::Field> {
   vec![
     ("Game", fedit_save::Game::Echoes.to_string()),
     ("Container Kind", "Slot Save".to_string()),
-    ("Act", campaign.act().to_string()),
-    ("Army", campaign.army().to_string()),
-    ("Difficulty", campaign.difficulty().to_string()),
+    ("Act", save.act().to_string()),
+    ("Army", save.current_army().to_string()),
+    ("Difficulty", save.difficulty().to_string()),
     (
       "Turns",
-      format!("{}, {} this act", campaign.turns(), campaign.act_turns()),
+      format!("{}, {} this act", save.turns(), save.act_turns()),
     ),
-    ("Year", campaign.year().to_string()),
-    ("Joint Marks", campaign.joint_marks().to_string()),
+    ("Year", save.year().to_string()),
+    ("Joint Marks", save.joint_marks().to_string()),
     ("Each Army's Marks", format!("{first}; {second}")),
-    ("Play Time", view::hms(campaign.play_time())),
+    ("Play Time", save.play_time().to_string()),
     ("Units", view::list(counts)),
     ("Convoys", view::list(convoys)),
     ("CRC-32", "Valid".to_string()),
   ]
-}
-
-/// Pairs each unit with where it is.
-fn units(
-  save: &fedit_echoes::ChapterSave,
-) -> impl Iterator<Item = (roster::GroupKind, &unit::Unit)> {
-  let groups = save.groups().iter();
-  groups.flat_map(|group| group.units().iter().map(|unit| (group.kind(), unit)))
 }
 
 /// Writes which army a unit is in.
@@ -62,19 +60,19 @@ fn army(unit: &unit::Unit) -> String {
 ///
 /// Fails if the JSON can't be written.
 pub fn print_roster(
-  save: &fedit_echoes::ChapterSave,
+  save: &fedit_echoes::Save,
   json: bool,
 ) -> Result<(), error::Error> {
   if json {
-    let rows = units(save).enumerate().map(|(index, (group, unit))| {
+    let rows = save.units().enumerate().map(|(index, (id, unit))| {
       let gained = unit.gained_stats();
       let learning = unit.learning_arts().iter();
       serde_json::json!({
         "index": index,
-        "name": unit.character().to_string(),
+        "name": unit.name(),
         "class": unit.class().to_string(),
         "army": unit.army().map(|army| army.to_string()),
-        "group": group.to_string(),
+        "group": id.group.to_string(),
         "level": unit.level(),
         "exp": unit.exp(),
         "current_hp": unit.current_hp(),
@@ -100,7 +98,7 @@ pub fn print_roster(
           }))
           .collect::<Vec<_>>(),
         "items": unit
-          .items()
+          .inventory()
           .iter()
           .flatten()
           .map(item_json)
@@ -111,14 +109,14 @@ pub fn print_roster(
     });
     return view::print_json(&rows.collect::<Vec<_>>());
   }
-  let rows = units(save).enumerate().map(|(index, (group, unit))| {
+  let rows = save.units().enumerate().map(|(index, (id, unit))| {
     let gained = unit.gained_stats();
     [
       index.to_string(),
-      unit.character().to_string(),
+      unit.name(),
       unit.class().to_string(),
       army(unit),
-      group.to_string(),
+      id.group.to_string(),
       unit.level().to_string(),
       gained.hp.to_string(),
       gained.attack.to_string(),
@@ -155,7 +153,7 @@ pub fn unit(unit: &unit::Unit) -> Vec<view::Field> {
   let learning = unit.learning_arts().iter();
   let learning =
     learning.map(|art| format!("{} ({})", art.art(), art.progress()));
-  let items = unit.items().iter().flatten().map(|item| {
+  let items = unit.inventory().iter().flatten().map(|item| {
     let forge = match item.forge_level() {
       0 => String::new(),
       level => format!(" +{level}"),
@@ -163,7 +161,7 @@ pub fn unit(unit: &unit::Unit) -> Vec<view::Field> {
     format!("{}{forge}", item.item())
   });
   vec![
-    ("Unit", unit.character().to_string()),
+    ("Unit", unit.name()),
     ("Class", unit.class().to_string()),
     ("Army", army(unit)),
     ("Level", format!("{}, {} EXP", unit.level(), unit.exp())),
@@ -198,7 +196,7 @@ pub fn unit(unit: &unit::Unit) -> Vec<view::Field> {
 ///
 /// Fails if the JSON can't be written.
 pub fn print_convoy(
-  save: &fedit_echoes::ChapterSave,
+  save: &fedit_echoes::Save,
   json: bool,
 ) -> Result<(), error::Error> {
   let items = fedit_echoes::Army::ALL.into_iter().flat_map(|army| {

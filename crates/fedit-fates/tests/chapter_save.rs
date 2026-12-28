@@ -2,16 +2,14 @@
 
 mod synthetic;
 
-use std::time;
-
 use fedit_compress;
 use fedit_fates;
+use fedit_fates::Group;
 use fedit_fates::campaign;
 use fedit_fates::chapter;
 use fedit_fates::character;
 use fedit_fates::class;
 use fedit_fates::item;
-use fedit_fates::roster;
 use fedit_fates::unit;
 use fedit_save;
 
@@ -23,8 +21,8 @@ const AWAKENING: &[u8] = include_bytes!(
 /// Reads a synthetic save.
 fn read(
   save: &synthetic::Save,
-) -> Result<fedit_fates::ChapterSave, fedit_fates::Error> {
-  fedit_fates::ChapterSave::from_container(save.container())
+) -> Result<fedit_fates::Save, fedit_fates::Error> {
+  fedit_fates::Save::from_container(&save.container())
 }
 
 /// Reads a save that holds only this unit.
@@ -34,7 +32,8 @@ fn read_unit(unit: synthetic::Unit) -> unit::Unit {
     ..Default::default()
   };
   let save = read(&save).expect("valid save");
-  save.units().next().expect("one unit").clone()
+  let (_, unit) = save.units().next().expect("one unit");
+  unit.clone()
 }
 
 /// A save with something in every block.
@@ -70,7 +69,7 @@ fn reads_a_packed_file() {
   let built = full_save().container();
   let file = fedit_compress::repack(&built.preview, &built.payload)
     .expect("pack the save");
-  let save = fedit_fates::ChapterSave::from_file(&file).expect("valid save");
+  let save = fedit_fates::Save::from_bytes(&file).expect("valid save");
   assert_eq!(save.units().count(), 4, "units in every group");
 }
 
@@ -100,22 +99,13 @@ fn reads_campaign_progress() {
     ..Default::default()
   })
   .expect("valid save");
-  let campaign = save.campaign();
-  assert_eq!(
-    campaign.play_time(),
-    time::Duration::from_secs(3_725),
-    "play time"
-  );
-  assert_eq!(campaign.chapter(), chapter::ChapterId(24), "chapter");
-  assert_eq!(
-    campaign.difficulty(),
-    campaign::Difficulty::Hard,
-    "difficulty"
-  );
-  assert_eq!(campaign.route(), campaign::Route::Revelation, "route");
-  assert_eq!(campaign.gold(), 123_456, "gold");
-  let cleared: Vec<_> = campaign
-    .cleared()
+  assert_eq!(save.play_time().as_secs(), 3_725, "play time");
+  assert_eq!(save.chapter(), chapter::ChapterId(24), "chapter");
+  assert_eq!(save.difficulty(), campaign::Difficulty::Hard, "difficulty");
+  assert_eq!(save.route(), campaign::Route::Revelation, "route");
+  assert_eq!(save.gold(), 123_456, "gold");
+  let cleared: Vec<_> = save
+    .cleared_chapters()
     .iter()
     .map(|cleared| (cleared.chapter().0, cleared.turns()))
     .collect();
@@ -137,24 +127,27 @@ fn mode_ignores_the_flags_that_change_during_play() {
       ..Default::default()
     };
     let save = read(&save).expect("valid save");
-    assert_eq!(save.campaign().mode(), mode, "flags {death_flags:#04x}");
+    assert_eq!(save.mode(), mode, "flags {death_flags:#04x}");
   }
 }
 
 #[test]
 fn reads_groups_in_order() {
   let save = read(&full_save()).expect("valid save");
-  let groups: Vec<_> = save
-    .groups()
-    .iter()
-    .map(|group| (group.kind(), group.units().len()))
-    .collect();
+  let mut groups: Vec<(Group, usize)> = Vec::new();
+  for (id, unit) in save.units() {
+    assert_eq!(save.unit(id), Some(unit), "{id} finds the same unit");
+    match groups.last_mut() {
+      Some((group, count)) if *group == id.group => *count += 1,
+      _ => groups.push((id.group, 1)),
+    }
+  }
   assert_eq!(
     groups,
     [
-      (roster::GroupKind::Deployed, 1),
-      (roster::GroupKind::Living, 2),
-      (roster::GroupKind::KilledByStory, 1),
+      (Group::Deployed, 1),
+      (Group::Camp, 2),
+      (Group::KilledByStory, 1),
     ],
     "groups"
   );
@@ -239,7 +232,7 @@ fn reads_items_and_their_names() {
   })
   .expect("valid save");
 
-  let unit = save.units().next().expect("one unit");
+  let (_, unit) = save.units().next().expect("one unit");
   let [Some(named), Some(plain), Some(odd), None, None] = unit.inventory()
   else {
     panic!("three slots are filled: {:?}", unit.inventory());
@@ -266,7 +259,7 @@ fn reads_items_and_their_names() {
 #[test]
 fn units_of_different_lengths_line_up() {
   let save = read(&full_save()).expect("valid save");
-  let units: Vec<_> = save.units().collect();
+  let units: Vec<_> = save.units().map(|(_, unit)| unit).collect();
   assert_eq!(units[0].position(), Some((4, 9)), "deployed avatar");
   let unit::Origin::Avatar(avatar) = units[0].origin() else {
     panic!("first unit is the avatar: {:?}", units[0].origin());
@@ -282,8 +275,7 @@ fn units_of_different_lengths_line_up() {
 #[test]
 fn keeps_blocks_it_does_not_understand() {
   let built = full_save().container();
-  let save = fedit_fates::ChapterSave::from_container(built.clone())
-    .expect("valid save");
+  let save = fedit_fates::Save::from_container(&built).expect("valid save");
   assert_eq!(
     save.container().expect("save builds").payload,
     built.payload,
@@ -309,7 +301,7 @@ fn every_byte_is_kept_whatever_it_is() {
       };
       *byte ^= flip;
       // Some values are refused, but none can be changed without a word.
-      let save = fedit_fates::ChapterSave::from_container(changed.clone());
+      let save = fedit_fates::Save::from_container(&changed);
       if let Ok(save) = save {
         let built = save.container().expect("save builds");
         assert!(built == changed, "byte {at} with {flip:#04X} flipped");
@@ -322,7 +314,7 @@ fn every_byte_is_kept_whatever_it_is() {
 
 #[test]
 fn refuses_other_saves() {
-  let awakening = fedit_fates::ChapterSave::from_file(AWAKENING);
+  let awakening = fedit_fates::Save::from_bytes(AWAKENING);
   assert!(
     matches!(
       awakening,
@@ -335,7 +327,7 @@ fn refuses_other_saves() {
 
   let echoes = [b"2RSU".to_vec(), b"TINU".to_vec(), b"ILER".to_vec()];
   let echoes = synthetic::container(vec![0; 0xC0], &echoes);
-  let echoes = fedit_fates::ChapterSave::from_container(echoes);
+  let echoes = fedit_fates::Save::from_container(&echoes);
   assert!(
     matches!(
       echoes,
@@ -349,7 +341,7 @@ fn refuses_other_saves() {
   let global = [b"1ULG".to_vec(), b"41GL".to_vec()];
   let mut global = synthetic::container(vec![], &global);
   global.kind = fedit_compress::ContainerKind::Global;
-  let global = fedit_fates::ChapterSave::from_container(global);
+  let global = fedit_fates::Save::from_container(&global);
   assert!(
     matches!(global, Err(fedit_fates::Error::NotChapterSave)),
     "the Global file: {global:?}"
@@ -358,14 +350,14 @@ fn refuses_other_saves() {
   let mut blocks = synthetic::Save::default().blocks();
   blocks.insert(1, b"SREP".to_vec());
   let battle = synthetic::container(vec![0; 0xC0], &blocks);
-  let battle = fedit_fates::ChapterSave::from_container(battle);
+  let battle = fedit_fates::Save::from_container(&battle);
   assert!(
     matches!(battle, Err(fedit_fates::Error::BattleSave)),
     "a battle save: {battle:?}"
   );
 
   let other = synthetic::container(vec![0; 0xC0], &[b"RESU".to_vec()]);
-  let other = fedit_fates::ChapterSave::from_container(other);
+  let other = fedit_fates::Save::from_container(&other);
   assert!(
     matches!(other, Err(fedit_fates::Error::UnknownGame)),
     "a save from no known game: {other:?}"
@@ -379,7 +371,7 @@ fn refuses_a_missing_block() {
     let mut blocks = save.blocks();
     let removed = blocks.remove(missing);
     let built = synthetic::container(save.preview(), &blocks);
-    let result = fedit_fates::ChapterSave::from_container(built);
+    let result = fedit_fates::Save::from_container(&built);
     assert!(
       matches!(
         result,
@@ -399,7 +391,7 @@ fn refuses_a_layout_it_does_not_know() {
     let mut blocks = save.blocks();
     blocks[changed][4] += 1;
     let built = synthetic::container(save.preview(), &blocks);
-    let result = fedit_fates::ChapterSave::from_container(built);
+    let result = fedit_fates::Save::from_container(&built);
     assert!(
       matches!(
         result,
@@ -438,13 +430,29 @@ fn refuses_values_it_does_not_know() {
 }
 
 #[test]
+fn refuses_two_lists_for_one_group() {
+  let one = || vec![synthetic::Unit::default()];
+  let result = read(&synthetic::Save {
+    groups: vec![(3, one()), (0, one()), (3, one())],
+    ..Default::default()
+  });
+  assert!(
+    matches!(
+      result,
+      Err(fedit_fates::Error::RepeatedGroup { group: Group::Camp })
+    ),
+    "a unit's place would mean two units: {result:?}"
+  );
+}
+
+#[test]
 fn refuses_blocks_with_bytes_left_over() {
   for longer in [0, 4, 5, 6] {
     let save = full_save();
     let mut blocks = save.blocks();
     blocks[longer].push(0);
     let built = synthetic::container(save.preview(), &blocks);
-    let result = fedit_fates::ChapterSave::from_container(built);
+    let result = fedit_fates::Save::from_container(&built);
     assert!(
       matches!(
         result,
@@ -465,7 +473,7 @@ fn refuses_a_save_cut_short_anywhere() {
   for len in 0..last_block {
     let mut cut = whole.clone();
     cut.payload.truncate(len);
-    let result = fedit_fates::ChapterSave::from_container(cut);
+    let result = fedit_fates::Save::from_container(&cut);
     assert!(result.is_err(), "cut to {len} bytes");
   }
 }
@@ -477,8 +485,8 @@ fn a_damaged_byte_never_causes_a_panic() {
     for value in [0x00, 0x01, 0x7F, 0xFF] {
       let mut damaged = whole.clone();
       damaged.payload[at] = value;
-      if let Ok(save) = fedit_fates::ChapterSave::from_container(damaged) {
-        for unit in save.units() {
+      if let Ok(save) = fedit_fates::Save::from_container(&damaged) {
+        for (_, unit) in save.units() {
           assert!(unit.learned_skills().count() < 160, "skills fit");
         }
       }

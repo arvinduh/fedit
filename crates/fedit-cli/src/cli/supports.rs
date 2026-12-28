@@ -3,11 +3,12 @@
 use std::io;
 use std::path;
 
-use awakening;
-use awakening::Support;
-use awakening::SupportRank;
-use awakening::roster::Character;
 use clap;
+use fedit_awakening;
+use fedit_awakening::Character;
+use fedit_awakening::Support;
+use fedit_awakening::SupportRank;
+use fedit_awakening::Unit;
 use serde_json;
 
 use crate::cli::error;
@@ -86,12 +87,12 @@ impl SupportsArgs {
   /// Changes one support and writes the save.
   fn change(
     &self,
-    save: awakening::Save,
+    save: fedit_awakening::Save,
     a: Character,
     b: Character,
     rank: SupportRank,
   ) -> Result<(), error::Error> {
-    let edit = awakening::Edit::Support { a, b, rank };
+    let edit = fedit_awakening::Edit::Support { a, b, rank };
     self.write.write(&self.file, save, &[edit])?;
     println!("Set the support of {a} and {b} to {rank}");
     Ok(())
@@ -100,7 +101,7 @@ impl SupportsArgs {
   /// Prints the supports of one character, or of everyone.
   fn list(
     &self,
-    save: &awakening::Save,
+    save: &fedit_awakening::Save,
     character: Option<Character>,
   ) -> Result<(), error::Error> {
     let supports = match character {
@@ -136,9 +137,9 @@ impl SupportsArgs {
 }
 
 /// Lists the supports of all characters, with each pair once.
-fn every_support(save: &awakening::Save) -> Vec<Support> {
+fn every_support(save: &fedit_awakening::Save) -> Vec<Support> {
   let mut supports: Vec<Support> = Vec::new();
-  for (_, unit) in save.player_units() {
+  for (_, unit) in save.units() {
     if !unit.character().is_unique() {
       continue;
     }
@@ -157,18 +158,18 @@ fn every_support(save: &awakening::Save) -> Vec<Support> {
 /// Finds a character in the army by the name that the save shows, or by the
 /// character's usual name.
 fn find_character(
-  save: &awakening::Save,
+  save: &fedit_awakening::Save,
   name: &str,
 ) -> Result<Character, error::Error> {
   save
-    .player_units()
+    .units()
     .map(|(_, unit)| unit)
     .filter(|unit| unit.character().is_unique())
     .find(|unit| {
-      unit.display_name().eq_ignore_ascii_case(name)
-        || unit.name().eq_ignore_ascii_case(name)
+      unit.name().eq_ignore_ascii_case(name)
+        || unit.character().name().eq_ignore_ascii_case(name)
     })
-    .map(awakening::roster::Unit::character)
+    .map(Unit::character)
     .ok_or_else(|| {
       let missing = format!("character '{name}' not found in roster");
       io::Error::new(io::ErrorKind::NotFound, missing).into()

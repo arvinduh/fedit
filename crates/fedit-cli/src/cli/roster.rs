@@ -38,13 +38,13 @@ impl RosterArgs {
     };
     if self.json {
       let rows: Vec<serde_json::Value> = slot
-        .player_units()
+        .units()
         .enumerate()
         .map(|(i, (id, u))| {
           serde_json::json!({
             "index": i,
             "group": id.group.to_string(),
-            "name": u.display_name(),
+            "name": u.name(),
             "class": u.class().name(),
             "hp": u.hp.total(),
             "strength": u.strength.total(),
@@ -66,8 +66,8 @@ impl RosterArgs {
     println!(
       "------------------------------------------------------------------"
     );
-    for (i, (_, u)) in slot.player_units().enumerate() {
-      let name = u.display_name();
+    for (i, (_, u)) in slot.units().enumerate() {
+      let name = u.name();
       let class_name = u.class().name();
       println!(
         "{i:3}  {:<15} {:<14} {:3} {:3} {:3} {:3} {:3} {:3} {:3} {:3}",

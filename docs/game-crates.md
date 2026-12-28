@@ -1,0 +1,71 @@
+# What Every Game's Crate Has In Common
+
+`fedit-awakening`, `fedit-fates` and `fedit-echoes` each model the saves of one
+game. The games store different things, so the crates share no save type. What
+they do have in common has the same name, shape and behavior in all three, so
+that code for one game reads like code for another.
+
+`crates/fedit-core/tests/same_everywhere.rs` runs the same code against all
+three. Add to it when a crate gains something that another one already has.
+
+## Opening And Writing
+
+- **From memory only:** A `Save` holds every byte of the file once, either in a
+  type that gives it a meaning or in a block that is kept as it was. Writing it
+  uses nothing but that. The opened file isn't kept.
+- **Read in full or refused:** `Save::from_bytes` builds the save again right
+  away, and refuses it with `Error::Unaccounted` if any byte would change.
+- **Odd values still open:** A save with a value past a limit opens, so that it can
+  be repaired. Only what has no meaning, or would be misread, is refused.
+
+## Names
+
+- **Crate root:** The types that most code needs can be imported from the root:
+  `Save`, `Draft`, `UnitDraft`, `Edit`, `UnitEdit`, `UnitId`, `Group`, `Unit`,
+  `Applied`, `Rejected`, `Problem`, `Fix`, `Rule`, `Error`, `Character`,
+  `Class`, `Item`, `HeldItem`, `Difficulty` and `PlayTime`, and also `Mode` and
+  `Skill` where the game has them.
+- **Reading mirrors writing:** `save.gold()` goes with `draft.set_gold(..)`, and
+  `unit.level()` with `unit.set_level(..)`. A draft can also be read like what it
+  changes, and shows the changes so far.
+- **Verbs:** `set_*` replaces a value. `equip_skills` replaces the whole list.
+  `give` and `take` move an item to and from a unit, `add` and `remove` to and
+  from storage, and `forge` changes a weapon.
+- **One name for one thing:** `Item` is a kind of item, and `HeldItem` is one that
+  somebody has. `equipped_skills` always returns five slots, where `None` is an
+  empty one. `position` is `None` for a unit that isn't on the map.
+
+## Finding Units
+
+- `save.units()` lists the player's units with their `UnitId`, `save.group(..)`
+  those in one place, and `save.unit(id)` returns one.
+- `save.find(Character::..)` returns the one unit that is this character. It fails
+  if there is none or if there are several, so an edit never picks one by chance.
+- A `UnitId` is a `Group` and a place in it, so it says where the unit is.
+
+## Editing
+
+- **One way in:** `save.edit(|draft| ..)` is the only way to change a save. The
+  draft is a copy. It replaces the save if no rule blocks it and it reads back as
+  it was set, and is dropped otherwise.
+- **Setters refuse only what has no place:** A slot that doesn't exist is an error
+  right away. A setter that always has a place returns nothing.
+- **Limits are rules:** A value past a limit is refused when the edit ends, with the
+  closest value that is allowed as a fix. `edit_with_fixes` makes it.
+- **Fixes are values:** An `Edit` mirrors the draft's methods one to one, and
+  `draft.make(&edit)` calls them. It exists so that a fix can be shown before it is
+  made. Code that knows what it wants calls the methods.
+- **Never worse than opened:** Problems from before are warnings, and stop nothing.
+- **Two copies stay the same:** The file select header repeats some of the
+  campaign. The campaign's copy is the one that is read, and an edit sets both.
+
+## What Still Differs
+
+- Awakening lists some edits that are always refused, because `fedit` can't store
+  them yet: `Edit::{Chapter, AddUnit, RemoveUnit, Battle}` and
+  `UnitEdit::{Status, Available}`. The other two crates leave such edits out.
+- A number with no known name is a variant in Awakening, such as
+  `Item::Unknown(300)`. In the other two it is an ID, such as `ItemId(300)`, whose
+  `known()` returns the named value if there is one.
+- Weapon experience is an array in Awakening, and a struct with a field for each
+  kind in Fates.
