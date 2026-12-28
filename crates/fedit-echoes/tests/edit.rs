@@ -34,6 +34,7 @@ fn sample() -> synthetic::Save {
   let item = synthetic::Item {
     id: 0x0102_0304_0506_0708,
     number: 19,
+    name: 0,
     forge_level: 3,
   };
   let first = synthetic::Unit {

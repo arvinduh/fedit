@@ -200,25 +200,28 @@ pub fn print_convoy(
   json: bool,
 ) -> Result<(), error::Error> {
   let items = fedit_echoes::Army::ALL.into_iter().flat_map(|army| {
-    let items = save.convoy(army).iter().flatten();
-    items.map(move |item| (army, item))
+    let slots = save.convoy(army).iter().enumerate();
+    slots.filter_map(move |(slot, item)| Some((army, slot, item.as_ref()?)))
   });
   if json {
-    let rows = items.map(|(army, item)| {
+    let rows = items.map(|(army, slot, item)| {
       let mut row = item_json(item);
       row["army"] = army.to_string().into();
+      row["slot"] = slot.into();
       row
     });
     return view::print_json(&rows.collect::<Vec<_>>());
   }
-  let rows = items.map(|(army, item)| {
+  let rows = items.map(|(army, slot, item)| {
     [
       army.to_string(),
+      slot.to_string(),
       item.forge_level().to_string(),
       item.item().to_string(),
     ]
   });
-  view::print_table(["Army", "Forge", "Name"], &rows.collect::<Vec<_>>());
+  let names = ["Army", "Slot", "Forge", "Name"];
+  view::print_table(names, &rows.collect::<Vec<_>>());
   Ok(())
 }
 

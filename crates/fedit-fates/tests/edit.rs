@@ -8,10 +8,12 @@ use std::slice;
 use fedit_compress;
 use fedit_fates::Character;
 use fedit_fates::Class;
+use fedit_fates::ConvoyEdit;
 use fedit_fates::Difficulty;
 use fedit_fates::Edit;
 use fedit_fates::Error;
 use fedit_fates::Group;
+use fedit_fates::HeldItem;
 use fedit_fates::Item;
 use fedit_fates::Mode;
 use fedit_fates::Rule;
@@ -535,7 +537,7 @@ impl Dice {
       u8::try_from(dice.roll(sides)).expect("at most 256 sides")
     };
     let place = usize::from(self.roll(5));
-    match self.roll(7) {
+    match self.roll(12) {
       0 => Edit::Gold(u32::from(self.roll(1100)) * 1000),
       1 => Edit::Difficulty(Difficulty::ALL[usize::from(self.roll(3))]),
       2 => Edit::Mode(Mode::ALL[usize::from(self.roll(3))]),
@@ -546,11 +548,45 @@ impl Dice {
         let skills = (0..count).map(|_| SkillId(self.roll(9)));
         unit(place, UnitEdit::Skills(skills.collect()))
       }
+      6 | 7 => unit(place, UnitEdit::Give(self.item())),
+      8 => {
+        let slot = usize::from(self.roll(6));
+        unit(place, UnitEdit::Take { slot })
+      }
+      9 | 10 => Edit::Convoy(self.convoy_edit()),
       _ => {
         let slot = usize::from(self.roll(6));
         let level = byte(self, 10);
         unit(place, UnitEdit::Forge { slot, level })
       }
+    }
+  }
+
+  /// Returns a new item, which can be one that nobody should get.
+  fn item(&mut self) -> HeldItem {
+    let items = [Item::IronSword, Item::Heal, Item::Boots, Item::Yato];
+    let item = items[usize::from(self.roll(4))];
+    let level = u8::try_from(self.roll(9)).expect("a low level");
+    HeldItem::forged(item, level).unwrap_or(item.into())
+  }
+
+  /// Returns any change to the convoy, valid or not.
+  fn convoy_edit(&mut self) -> ConvoyEdit {
+    let entry = usize::from(self.roll(4));
+    let number = |dice: &mut Self, sides| {
+      u8::try_from(dice.roll(sides)).expect("at most 256 sides")
+    };
+    match self.roll(6) {
+      0 => ConvoyEdit::Remove { entry },
+      1 => ConvoyEdit::Forge {
+        entry,
+        level: number(self, 9),
+      },
+      2 => ConvoyEdit::Quantity {
+        entry,
+        quantity: number(self, 120),
+      },
+      _ => ConvoyEdit::Add(self.item()),
     }
   }
 }

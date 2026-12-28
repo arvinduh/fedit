@@ -7,6 +7,7 @@ use thiserror;
 use fedit_compress;
 use fedit_save;
 
+use crate::army;
 use crate::character;
 use crate::check;
 use crate::roster;
@@ -89,6 +90,20 @@ pub enum Error {
   /// An edit would put money in the shared purse before there is one.
   #[error("the two armies don't share a purse yet")]
   NoJointPurse,
+  /// An edit was for a convoy slot that is empty or doesn't exist.
+  #[error("{army}'s convoy has nothing in slot {slot}")]
+  EmptySlot {
+    /// Whose convoy it is.
+    army: army::Army,
+    /// The slot, from 0.
+    slot: usize,
+  },
+  /// An edit would add an item to a convoy that has no empty slot.
+  #[error("{army}'s convoy is full")]
+  ConvoyFull {
+    /// Whose convoy it is.
+    army: army::Army,
+  },
 }
 
 /// Checks a value that is the same in every known save.

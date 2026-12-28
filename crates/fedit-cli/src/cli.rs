@@ -7,6 +7,7 @@ pub mod backup;
 pub mod convoy;
 pub mod edit;
 pub mod inspect;
+mod item_name;
 mod open;
 mod options;
 pub mod repack;

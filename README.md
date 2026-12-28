@@ -108,19 +108,21 @@ Robin. They are left out of the list and can't be changed.
 
 ### Edit _Fates_ and _Echoes_ Saves
 
-These edits work so far. Other options are refused, and so are changes to the
-convoy:
+These edits work so far. Other options are refused:
 
-| Option                | _Fates_                  | _Echoes_                               |
-| --------------------- | ------------------------ | -------------------------------------- |
-| `edit --gold`         | Up to 999,999            | Up to 999, once the armies share money |
-| `edit --silver`       | No                       | Up to 9,999, as above                  |
-| `edit --difficulty`   | Normal, Hard, Lunatic    | Normal, Hard                           |
-| `edit --mode`         | Classic, Casual, Phoenix | No                                     |
-| `unit --level`        | Up to the class limit    | Up to 20                               |
-| `unit --exp`          | Up to 99                 | Up to 99                               |
-| `unit --equip-skills` | Skills the unit learned  | No                                     |
-| `unit --slot --forge` | Up to +7                 | No                                     |
+| Option                | _Fates_                        | _Echoes_                               |
+| --------------------- | ------------------------------ | -------------------------------------- |
+| `edit --gold`         | Up to 999,999                  | Up to 999, once the armies share money |
+| `edit --silver`       | No                             | Up to 9,999, as above                  |
+| `edit --difficulty`   | Normal, Hard, Lunatic          | Normal, Hard                           |
+| `edit --mode`         | Classic, Casual, Phoenix       | No                                     |
+| `unit --level`        | Up to the class limit          | Up to 20                               |
+| `unit --exp`          | Up to 99                       | Up to 99                               |
+| `unit --equip-skills` | Skills the unit learned        | No                                     |
+| `unit --slot --forge` | Up to +7                       | No                                     |
+| `unit --give, --take` | Up to 5 items                  | No                                     |
+| `convoy --add`        | Up to 99 of a kind, 500 in all | Up to 100 for each army                |
+| `convoy --remove`     | Some or all of an entry        | One slot                               |
 
 ```bash
 cargo run -p fedit-cli -- edit Chapter0 --difficulty normal --mode phoenix
@@ -129,7 +131,23 @@ cargo run -p fedit-cli -- unit Chapter0 --index 3 --equip-skills "HP +5, Luna"
 
 # Forge the weapon in the first slot, which `unit` lists as 0
 cargo run -p fedit-cli -- unit Chapter0 --index 3 --slot 0 --forge 2
+
+# Give a unit two new items, and take away the one in the first slot
+cargo run -p fedit-cli -- unit Chapter0 --index 3 \
+  --take 0 --give "Silver Sword +3" --give Vulnerary
+
+# Change the convoy, whose entries `convoy` lists
+cargo run -p fedit-cli -- convoy Chapter0 --add Elixir --count 5
+cargo run -p fedit-cli -- convoy Chapter0 --remove 12
+
+# The same in Echoes, where each army has a convoy
+cargo run -p fedit-cli -- convoy Chapter0 --army celica --add Soup
 ```
+
+New items have all their uses. Those that belong to the story, such as Raijinto
+or Falchion, can't be given out or removed. Items that only enemies use can't be
+given out either, nor those that aren't part of the base game of _Echoes_.
+When the last _Fates_ item with a custom name goes, so does the name.
 
 If several units share a name, `fedit` asks for `--index` before it edits one.
 None of these edits has been tried in a game yet.
@@ -153,8 +171,9 @@ In _Awakening_:
   left locked although the story has reached them.
 
 In _Fates_ and _Echoes_, any value over a limit is refused, and so is Phoenix mode
-above Normal difficulty, leaving Classic mode after units have fallen, and
-equipping a skill twice or one that isn't learned.
+above Normal difficulty, leaving Classic mode after units have fallen, equipping
+a skill twice or one that isn't learned, giving items to units that aren't with
+the army, and giving out items `fedit` doesn't know.
 
 The options of one command count as one edit: either all of them are made or none
 is. Add `--fix` to `edit`, `unit`, `supports` or `convoy` to make and print the
@@ -246,6 +265,7 @@ inside `edit`, which lends out a draft of the save:
 
 ```rust
 use fedit_fates::Character;
+use fedit_fates::Item;
 use fedit_fates::Save;
 
 let mut save = Save::from_bytes(&std::fs::read("Chapter0")?)?;
@@ -255,6 +275,7 @@ save.edit(|draft| {
   let mut leo = draft.unit(leo)?;
   leo.set_level(20);
   leo.set_exp(0);
+  leo.give(Item::Vulnerary)?;
   Ok(())
 })?;
 std::fs::write("Chapter0-edited", save.to_bytes()?)?;

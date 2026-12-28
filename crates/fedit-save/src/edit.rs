@@ -54,6 +54,11 @@ pub trait Editable: Clone + 'static {
     edit: &Self::Edit,
   ) -> Result<(), Self::Error>;
 
+  /// Cleans up what the changes left behind, once they are all made.
+  ///
+  /// Does nothing unless a game needs it.
+  fn finish(_draft: &mut Self::Draft<'_>) {}
+
   /// Lists what is wrong with the save.
   ///
   /// Problems that the save was opened with must only be warnings, or it
@@ -114,7 +119,7 @@ pub fn edit<S: Editable>(
   change: impl FnOnce(&mut S::Draft<'_>) -> Result<(), S::Error>,
 ) -> Result<Applied<S>, S::Error> {
   let mut copy = save.clone();
-  change(&mut copy.draft(&Permit(())))?;
+  make_changes(&mut copy, change)?;
   replace(save, copy)
 }
 
@@ -129,7 +134,7 @@ pub fn edit_with_fixes<S: Editable>(
   change: impl FnOnce(&mut S::Draft<'_>) -> Result<(), S::Error>,
 ) -> Result<Applied<S>, S::Error> {
   let mut copy = save.clone();
-  change(&mut copy.draft(&Permit(())))?;
+  make_changes(&mut copy, change)?;
   let mut fixed = Vec::new();
   for _ in 0..FIX_ROUNDS {
     let mut problems = problems_added(save, &copy);
@@ -137,12 +142,10 @@ pub fn edit_with_fixes<S: Editable>(
     if problems.is_empty() {
       break;
     }
-    let permit = Permit(());
-    let mut draft = copy.draft(&permit);
-    for fix in problems.iter().filter_map(|p| p.fixes.first()) {
-      S::make(&mut draft, &fix.edit)?;
-    }
-    drop(draft);
+    make_changes(&mut copy, |draft| {
+      let mut first = problems.iter().filter_map(|p| p.fixes.first());
+      first.try_for_each(|fix| S::make(draft, &fix.edit))
+    })?;
     fixed.extend(problems);
   }
   let applied = replace(save, copy)?;
@@ -171,6 +174,18 @@ pub fn apply_all_with_fixes<S: Editable>(
   edits: &[S::Edit],
 ) -> Result<Applied<S>, S::Error> {
   edit_with_fixes(save, |draft| make_all::<S>(draft, edits))
+}
+
+/// Lends a copy out for changes, and cleans up after them.
+fn make_changes<S: Editable>(
+  copy: &mut S,
+  change: impl FnOnce(&mut S::Draft<'_>) -> Result<(), S::Error>,
+) -> Result<(), S::Error> {
+  let permit = Permit(());
+  let mut draft = copy.draft(&permit);
+  change(&mut draft)?;
+  S::finish(&mut draft);
+  Ok(())
 }
 
 /// Makes changes that are given as values, in order.
@@ -205,7 +220,7 @@ mod tests {
   use super::*;
 
   /// A save with two numbers. Neither can be over 9, their sum can't be over
-  /// 12, and an odd sum gets a warning.
+  /// 12, and an odd sum gets a warning. A 100 is tidied up to a 0.
   #[derive(Clone, Debug, Default, Eq, PartialEq)]
   struct Numbers([u8; 2]);
 
@@ -257,6 +272,12 @@ mod tests {
 
     fn make(draft: &mut Draft<'_>, edit: &Set) -> Result<(), Error> {
       draft.set(edit.0, edit.1)
+    }
+
+    fn finish(draft: &mut Draft<'_>) {
+      for number in draft.0.iter_mut().filter(|number| **number == 100) {
+        *number = 0;
+      }
     }
 
     fn find_problems(&self) -> Vec<problem::Problem<Rule, Set>> {
@@ -319,6 +340,19 @@ mod tests {
     });
     assert_eq!(refused, Err(Error::NoSuchNumber), "the caller gave up");
     assert_eq!(save, Numbers([9, 1]), "nothing changed");
+  }
+
+  #[test]
+  fn leftovers_are_gone_before_the_rules_are_checked() {
+    let edits = [Set(0, 100), Set(1, 20)];
+    let mut save = Numbers([4, 4]);
+    let Err(Error::Rejected(rejected)) = apply_all(&mut save, &edits) else {
+      panic!("20 is over the limit");
+    };
+    assert_eq!(rejected.problems().len(), 1, "the 100 isn't one");
+    let applied = apply_all_with_fixes(&mut save, &edits).expect("fixed");
+    assert_eq!(applied.fixed.len(), 1, "the 100 isn't one");
+    assert_eq!(save, Numbers([0, 9]), "both were changed");
   }
 
   #[test]

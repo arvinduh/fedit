@@ -133,6 +133,7 @@ fn echoes_save(name: &str) -> SaveOnDisk {
   let rapier = echoes::Item {
     id: fedit_echoes::Item::Rapier.id().0,
     number: 19,
+    name: 0,
     forge_level: 3,
   };
   let alm = echoes::Unit {
@@ -344,7 +345,96 @@ fn refuses_options_that_a_game_does_not_have() {
   save.refuses("edit", &lunatic, "'--difficulty lunatic'");
   let forge = ["--slot", "0", "--forge", "1"];
   save.refuses("unit", &[&index[..], &forge].concat(), "'--forge'");
-  save.refuses("convoy", &["--item", "1", "--uses", "5"], "for Awakening");
+  save.refuses("convoy", &["--item", "1", "--uses", "5"], "'--item'");
+  save.refuses(
+    "unit",
+    &[&index[..], &["--give", "Soup"]].concat(),
+    "'--give'",
+  );
+  let several = ["--add", "Soup", "--army", "alm", "--count", "2"];
+  save.refuses("convoy", &several, "'--count'");
+  let forged = ["--add", "Iron Sword +2", "--army", "alm"];
+  save.refuses("convoy", &forged, "'Iron Sword +2'");
+}
+
+#[test]
+fn gives_and_takes_items_in_a_fates_save() {
+  let save = fates_save("fedit_items_fates_test");
+  let items = |unit: usize| {
+    let items = save.json("roster")[unit]["items"].clone();
+    let items = items.as_array().expect("a list").clone();
+    let name = |item: &serde_json::Value| {
+      format!("{} {}", item["name"], item["forge_or_uses"]).replace('"', "")
+    };
+    items.iter().map(name).collect::<Vec<_>>()
+  };
+  let give = ["--give", "vulnerary", "--give", "Silver Sword +3"];
+  let options = [&["--index", "1"][..], &give].concat();
+  assert_has(&save.view("unit", &options), &["Updated #65520"]);
+  assert_eq!(items(1), ["Vulnerary 3", "Silver Sword 3"], "in that order");
+  // Slots are the ones shown before the command, whatever their order.
+  let take = ["--index", "1", "--take", "0", "--take", "1"];
+  let options = [&take[..], &["--give", "Heal"]].concat();
+  save.view("unit", &options);
+  assert_eq!(items(1), ["Heal 20"], "the old items are gone");
+
+  let printed = save.view("convoy", &["--add", "Elixir", "--count", "7"]);
+  assert_has(&printed, &["Added 7 Elixir"]);
+  let printed = save.view("convoy", &["--remove", "0", "--count", "39"]);
+  assert_has(&printed, &["Removed 39 Brave Sword"]);
+  let convoy = save.json("convoy");
+  assert_eq!(convoy[0]["quantity"], 1, "one is left");
+  assert_eq!(convoy[1]["entry"], 1, "place in the convoy");
+  assert_eq!(convoy[1]["name"], "Elixir", "a new entry");
+  assert_eq!(convoy[1]["quantity"], 7, "all in one entry");
+  assert_has(
+    &save.view("convoy", &["--remove", "1"]),
+    &["Removed 7 Elixir"],
+  );
+  assert_eq!(
+    save.json("convoy")[1],
+    serde_json::Value::Null,
+    "it is gone"
+  );
+}
+
+#[test]
+fn adds_and_removes_items_in_an_echoes_save() {
+  let save = echoes_save("fedit_items_echoes_test");
+  let printed = save.view("convoy", &["--add", "soup", "--army", "celica"]);
+  assert_has(&printed, &["Added soup to Celica's convoy"]);
+  let printed = save.view("convoy", &["--remove", "0", "--army", "celica"]);
+  assert_has(&printed, &["Removed Rapier from Celica's convoy"]);
+  let convoy = save.json("convoy");
+  assert_eq!(convoy[0]["name"], "Soup", "the one that was added");
+  assert_eq!(convoy[0]["slot"], 1, "it stays where it is");
+  assert_eq!(convoy[1], serde_json::Value::Null, "nothing else is stored");
+}
+
+#[test]
+fn refuses_items_that_cannot_be_given_or_taken() {
+  let save = fates_save("fedit_refuse_items_fates_test");
+  let unit = |option, value| ["--index", "1", option, value];
+  save.refuses("unit", &unit("--give", "Eckesachs +9"), "'Eckesachs'");
+  save.refuses("unit", &unit("--give", "Raijinto"), "belongs to the story");
+  save.refuses("unit", &unit("--give", "Iron Sword +9"), "Add --fix");
+  save.refuses("unit", &unit("--give", "Heal +1"), "can't be forged");
+  save.refuses("unit", &unit("--take", "0"), "nothing in slot 0");
+  let too_many = ["--add", "Heal", "--count", "120"];
+  save.refuses("convoy", &too_many, "Add --fix");
+  save.refuses("convoy", &["--remove", "1"], "no entry 1");
+  let too_many = ["--remove", "0", "--count", "41"];
+  save.refuses("convoy", &too_many, "only has 40");
+  save.refuses("convoy", &["--add", "Heal", "--remove", "0"], "--remove");
+  save.refuses("convoy", &["--count", "3"], "--add");
+
+  let save = echoes_save("fedit_refuse_items_echoes_test");
+  save.refuses("convoy", &["--add", "Soup"], "--army");
+  let add = |name| ["--add", name, "--army", "alm"];
+  save.refuses("convoy", &add("Falchion"), "belongs to the story");
+  save.refuses("convoy", &add("Ragnell"), "base game");
+  let remove = ["--remove", "1", "--army", "celica"];
+  save.refuses("convoy", &remove, "nothing in slot 1");
 }
 
 #[test]

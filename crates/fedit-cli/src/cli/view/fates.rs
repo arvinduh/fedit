@@ -215,8 +215,9 @@ pub fn print_convoy(
   json: bool,
 ) -> Result<(), error::Error> {
   if json {
-    let rows = save.convoy().iter().map(|item| {
+    let rows = save.convoy().iter().enumerate().map(|(entry, item)| {
       serde_json::json!({
+        "entry": entry,
         "item_id": item.item().0,
         "name": item.item().to_string(),
         "custom_name": custom_name(save, item.name_id()),
@@ -226,9 +227,10 @@ pub fn print_convoy(
     });
     return view::print_json(&rows.collect::<Vec<_>>());
   }
-  let rows = save.convoy().iter().map(|item| {
+  let rows = save.convoy().iter().enumerate().map(|(entry, item)| {
     let custom = custom_name(save, item.name_id()).unwrap_or_default();
     [
+      entry.to_string(),
       item.item().0.to_string(),
       item.quantity().to_string(),
       item.forge_or_uses().to_string(),
@@ -236,7 +238,14 @@ pub fn print_convoy(
       custom,
     ]
   });
-  let names = ["Item ID", "Qty", "Forge/Uses", "Name", "Custom Name"];
+  let names = [
+    "Entry",
+    "Item ID",
+    "Qty",
+    "Forge/Uses",
+    "Name",
+    "Custom Name",
+  ];
   view::print_table(names, &rows.collect::<Vec<_>>());
   Ok(())
 }

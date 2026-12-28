@@ -1,5 +1,6 @@
 //! Character unit stat inspection and modification command.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path;
 
@@ -14,6 +15,7 @@ use fedit_fates::skill;
 use fedit_save;
 
 use crate::cli::error;
+use crate::cli::item_name;
 use crate::cli::open;
 use crate::cli::options;
 use crate::cli::view;
@@ -70,6 +72,12 @@ pub struct UnitArgs {
   /// New forge level of the weapon in the slot, up to 7 (Fates).
   #[arg(long, value_name = "LEVEL", requires = "slot")]
   pub forge: Option<u8>,
+  /// Item to give the unit, such as "Silver Sword +3". Can be repeated (Fates).
+  #[arg(long, value_name = "NAME")]
+  pub give: Vec<item_name::ItemName>,
+  /// Inventory slot to empty, from 0. Can be repeated (Fates).
+  #[arg(long, value_name = "SLOT")]
+  pub take: Vec<usize>,
   /// Where and how to write the save.
   #[command(flatten)]
   pub write: write::WriteArgs,
@@ -137,6 +145,14 @@ impl UnitArgs {
     }
     if let (Some(slot), Some(level)) = (self.slot, self.forge) {
       edits.push(fedit_fates::UnitEdit::Forge { slot, level });
+    }
+    // Items move up when one before them is taken, so the last goes first. Then
+    // every slot is still the one that was shown.
+    let slots: BTreeSet<usize> = self.take.iter().copied().collect();
+    let slots = slots.into_iter().rev();
+    edits.extend(slots.map(|slot| fedit_fates::UnitEdit::Take { slot }));
+    for name in &self.give {
+      edits.push(fedit_fates::UnitEdit::Give(name.in_fates()?));
     }
     let units = save.units();
     let (_, (id, unit)) =
@@ -213,10 +229,12 @@ impl UnitArgs {
 
   /// Lists the options that only work on Fates saves, with whether each was
   /// used.
-  const fn only_fates(&self) -> [(&'static str, bool); 2] {
+  const fn only_fates(&self) -> [(&'static str, bool); 4] {
     [
       ("--equip-skills", self.equip_skills.is_some()),
       ("--forge", self.forge.is_some()),
+      ("--give", !self.give.is_empty()),
+      ("--take", !self.take.is_empty()),
     ]
   }
 

@@ -61,6 +61,23 @@ pub enum Error {
     /// Name as typed.
     name: String,
   },
+  /// Item isn't one that the game has.
+  #[error("there is no item called '{name}'")]
+  NoSuchItem {
+    /// Name as typed.
+    name: String,
+  },
+  /// Edit would remove more items than there are.
+  #[error("entry {entry} of the convoy only has {quantity}")]
+  NotThatMany {
+    /// Place in the convoy.
+    entry: usize,
+    /// How many there are.
+    quantity: u8,
+  },
+  /// Edit was for a convoy, but not for a certain one.
+  #[error("each army has its own convoy. Pick one with --army")]
+  NoArmy,
   /// Play time argument was not a duration.
   #[error("invalid play time '{input}': use hh:mm:ss or seconds")]
   InvalidPlayTime {

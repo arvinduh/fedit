@@ -4,14 +4,17 @@
 //! A save is either read in full or refused, so a value never comes from a
 //! block that was misread. Changing one is up to [`crate::edit`].
 
+use std::sync;
+
 use fedit_compress;
 use fedit_save;
 
 use crate::campaign;
 use crate::character;
-use crate::check;
 use crate::convoy;
 use crate::error;
+use crate::held;
+use crate::item;
 use crate::preview;
 use crate::roster;
 use crate::unit;
@@ -34,13 +37,16 @@ pub struct Save {
   /// Units by where they are.
   pub(crate) groups: Vec<roster::UnitGroup>,
   /// Items in storage.
-  convoy: Vec<convoy::ConvoyItem>,
+  pub(crate) convoy: Vec<convoy::ConvoyItem>,
   /// Names the player gave forged weapons.
   weapon_names: Vec<weapon_name::WeaponName>,
+  /// Names of items that this edit took, which may not be needed anymore. It is
+  /// empty between edits.
+  pub(crate) loose_names: Vec<weapon_name::WeaponNameId>,
   /// The index, and every block that isn't understood yet.
   frame: fedit_save::Frame,
-  /// What was wrong with the save when it was opened.
-  pub(crate) opened_with: Vec<check::Problem>,
+  /// The save as it was opened, unless this is that save.
+  pub(crate) opened: Option<sync::Arc<Self>>,
 }
 
 impl Save {
@@ -63,15 +69,16 @@ impl Save {
   pub fn from_container(
     container: &fedit_compress::Container,
   ) -> Result<Self, error::Error> {
-    let mut save = Self::read(container)?;
-    if save.container()? != *container {
+    let opened = Self::read(container)?;
+    if opened.container()? != *container {
       return Err(error::Error::Unaccounted);
     }
-    save.opened_with = check::find(&save);
+    let mut save = opened.clone();
+    save.opened = Some(sync::Arc::new(opened));
     Ok(save)
   }
 
-  /// Reads an unpacked save, without looking for problems in it.
+  /// Reads an unpacked save, without keeping how it was opened.
   pub(crate) fn read(
     container: &fedit_compress::Container,
   ) -> Result<Self, error::Error> {
@@ -95,8 +102,9 @@ impl Save {
       groups: roster::parse(&index)?,
       convoy: convoy::parse(&index)?,
       weapon_names: weapon_name::parse(&index)?,
+      loose_names: Vec::new(),
       frame: fedit_save::Frame::new(&index, &WRITTEN)?,
-      opened_with: Vec::new(),
+      opened: None,
     })
   }
 
@@ -180,6 +188,53 @@ impl Save {
   #[must_use]
   pub fn convoy(&self) -> &[convoy::ConvoyItem] {
     &self.convoy
+  }
+
+  /// Returns the save as it was opened.
+  pub(crate) fn opened(&self) -> &Self {
+    self.opened.as_deref().unwrap_or(self)
+  }
+
+  /// Checks that the custom name of an item is in this save.
+  pub(crate) fn check_name(
+    &self,
+    held: held::HeldItem,
+  ) -> Result<(), error::Error> {
+    let item = held.item();
+    match held.name_id() {
+      Some(name) if self.weapon_name(name).is_none() => {
+        Err(error::Error::NoSuchName { item, name })
+      }
+      _ => Ok(()),
+    }
+  }
+
+  /// Returns every item that units carry or the convoy stores, with how many
+  /// there are of it.
+  pub(crate) fn items(&self) -> impl Iterator<Item = (held::HeldItem, u32)> {
+    let carried = self.units().flat_map(|(_, unit)| unit.inventory());
+    let carried = carried.flatten().map(|item| (item, 1));
+    let stored = self.convoy.iter();
+    carried.chain(stored.map(|of| (of.held(), of.quantity().into())))
+  }
+
+  /// Returns how many of an item units carry and the convoy stores.
+  #[must_use]
+  pub fn count(&self, item: item::Item) -> u32 {
+    let items = self.items();
+    let alike = items.filter(|(held, _)| held.item() == item.id());
+    alike.map(|(_, count)| count).sum()
+  }
+
+  /// Drops the names of items that were taken, if nothing has them anymore, as
+  /// the game does.
+  pub(crate) fn drop_loose_names(&mut self) {
+    for id in std::mem::take(&mut self.loose_names) {
+      let is_used = self.items().any(|(item, _)| item.name_id() == Some(id));
+      if !is_used {
+        self.weapon_names.retain(|name| name.id() != id);
+      }
+    }
   }
 
   /// Returns the names the player gave forged weapons.

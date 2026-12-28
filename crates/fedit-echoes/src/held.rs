@@ -1,5 +1,7 @@
 //! One item as the save stores it, in a unit's hands or in a convoy.
 
+use std::num;
+
 use fedit_save;
 
 use crate::error;
@@ -8,14 +10,37 @@ use crate::item;
 /// Layout this module reads.
 const LAYOUT: u8 = 2;
 
+/// Number of bytes in a record, after the layout and the flag that says there
+/// is an item.
+const LEN: usize = 12;
+
+/// First number of the items that carry [`HIGH_NUMBER`].
+const FIRST_HIGH: u16 = 400;
+
+/// What the byte with the forge level also holds for items with high numbers.
+const HIGH_NUMBER: u8 = 0x08;
+
 /// An item someone has.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeldItem {
-  /// Record bytes after the layout and the flag that says there is an item.
-  bytes: [u8; 12],
+  /// Its record.
+  bytes: [u8; LEN],
 }
 
 impl HeldItem {
+  /// Creates a new item, not forged and without a custom name.
+  #[must_use]
+  pub const fn new(item: item::Item) -> Self {
+    let number = item.number();
+    let forge = if number >= FIRST_HIGH { HIGH_NUMBER } else { 0 };
+    let mut bytes = [0; LEN];
+    let (start, id) = bytes.split_at_mut(4);
+    let [low, high] = number.to_le_bytes();
+    start.copy_from_slice(&[low, high, 0, forge]);
+    id.copy_from_slice(&item.id().0.to_le_bytes());
+    Self { bytes }
+  }
+
   /// Reads a slot, which can be empty.
   pub(crate) fn parse(
     cursor: &mut fedit_save::Cursor<'_>,
@@ -59,9 +84,23 @@ impl HeldItem {
     u16::from_le_bytes([self.bytes[0], self.bytes[1]])
   }
 
+  /// Returns the number of the name the player gave it, if any.
+  ///
+  /// The names themselves are in a block that isn't read yet.
+  #[must_use]
+  pub const fn name_number(&self) -> Option<num::NonZeroU8> {
+    num::NonZeroU8::new(self.bytes[2])
+  }
+
   /// Returns how many times it has been forged.
   #[must_use]
   pub const fn forge_level(&self) -> u8 {
     self.bytes[3] >> 4
+  }
+}
+
+impl From<item::Item> for HeldItem {
+  fn from(item: item::Item) -> Self {
+    Self::new(item)
   }
 }
