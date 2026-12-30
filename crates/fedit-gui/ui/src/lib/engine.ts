@@ -88,6 +88,8 @@ export interface Bond {
   /** Highest rank the two can ever have, and the highest they can have now. */
   top: number;
   limit: number;
+  /** For friends who can have rank A+: whether `a` has it with `b`, and back. */
+  plus: [boolean, boolean] | null;
   child: string | null;
   held: string | null;
 }
@@ -252,6 +254,7 @@ export type Change =
   | { do: "learn" | "skills"; unit: number; skills: number[] }
   | { do: "forget"; unit: number; skill: number }
   | { do: "bond"; a: number; b: number; to: number }
+  | { do: "friend"; unit: number; to: number | null }
   | { do: "stock"; store: number; item: number }
   | { do: "store" | "storeUses"; store: number; key: string; to: number }
   | { do: "forgeStored"; store: number; key: string; forge: Forge }

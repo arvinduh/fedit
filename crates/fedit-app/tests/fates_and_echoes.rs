@@ -137,6 +137,88 @@ fn fates_save() -> fates::Save {
   }
 }
 
+/// Builds a unit that supports as many characters as `len`, with points in some
+/// of the places.
+fn friendly(
+  character: fedit_fates::Character,
+  class: fedit_fates::Class,
+  len: usize,
+  points: &[(usize, u8)],
+) -> fates::Unit {
+  let mut supports = vec![0; len];
+  for &(place, points) in points {
+    supports[place] = points;
+  }
+  fates::Unit {
+    character: character.id().0,
+    class: class.id().0,
+    supports,
+    ..Default::default()
+  }
+}
+
+/// Builds a Fates save with these units, who have the numbers of [`TAKUMI`] and
+/// the others:
+///
+/// - Takumi and Oboro are married, and Kiragi is their child.
+/// - Hinata has rank A and rank A+ with Subaki, who has no rank A+.
+/// - Azura isn't married.
+///
+/// The first paralogue is open, Kiragi's is won, and those of Azura's and
+/// Subaki's children are locked.
+fn fates_family() -> fates::Save {
+  use fedit_fates::Character as C;
+  use fedit_fates::Class;
+  let mut hinata = friendly(C::Hinata, Class::SamuraiMale, 19, &[(4, 14)]);
+  hinata.a_plus = C::Subaki.id().0;
+  let mut kiragi = friendly(C::Kiragi, Class::ArcherMale, 15, &[]);
+  kiragi.ending = fates::Ending::Child {
+    father: C::Takumi.id().0,
+    mother: C::Oboro.id().0,
+  };
+  let camp = vec![
+    friendly(C::Takumi, Class::ArcherMale, 19, &[(13, 18)]),
+    friendly(C::Oboro, Class::SpearFighterFemale, 19, &[(3, 18)]),
+    hinata,
+    friendly(C::Subaki, Class::SkyKnightMale, 19, &[(4, 14)]),
+    kiragi,
+    friendly(C::Azura, Class::Songstress, 24, &[]),
+  ];
+  fates::Save {
+    route: 2,
+    cleared: vec![(55, 9), (84, 11)],
+    places: vec![(55, 2), (77, 1), (79, 0), (84, 2), (89, 0)],
+    groups: vec![(3, camp)],
+    ..Default::default()
+  }
+}
+
+const TAKUMI: usize = 0;
+const OBORO: usize = 1;
+const HINATA: usize = 2;
+const SUBAKI: usize = 3;
+const KIRAGI: usize = 4;
+const AZURA: usize = 5;
+
+/// Finds the support between two units, if they can have one.
+fn bond(session: &Session, a: usize, b: usize) -> Option<view::Bond> {
+  let bonds = session.now().bonds.into_iter();
+  let mut bonds = bonds.filter(|bond| (bond.a, bond.b) == (a.min(b), a.max(b)));
+  bonds.next()
+}
+
+/// Asks for a support rank between two units.
+fn support(a: usize, b: usize, to: usize) -> String {
+  format!(r#"{{"do":"bond","a":{a},"b":{b},"to":{to}}}"#)
+}
+
+/// Lists the paralogues that can be played.
+fn open_paralogues(session: &Session) -> Vec<u8> {
+  let paralogues = session.now().campaign.paralogues.into_iter();
+  let open = paralogues.filter(|paralogue| paralogue.open);
+  open.map(|paralogue| paralogue.number).collect()
+}
+
 /// Builds an Echoes save with one unit in each army, and a convoy for both.
 fn echoes_save() -> echoes::Save {
   let unit = |character: fedit_echoes::Character, army| echoes::Unit {
@@ -194,6 +276,103 @@ fn a_fates_save_shows_what_it_holds() {
   assert_eq!((takumi.battles, takumi.victories), (9, 4));
   let father = &now.units[2].parents[0];
   assert_eq!((father.name.as_str(), father.unit), ("Takumi", Some(1)));
+}
+
+#[test]
+fn fates_bonds_say_what_the_two_can_reach() {
+  let session = open("fates_bonds", fates_family().container());
+  let parents = unit(&session, KIRAGI).parents;
+  let parents = parents.iter().map(|of| (of.name.as_str(), of.mother));
+  assert_eq!(
+    parents.collect::<Vec<_>>(),
+    [("Takumi", false), ("Oboro", true)]
+  );
+  let between = |a, b| bond(&session, a, b).expect("they can have one");
+  let married = between(TAKUMI, OBORO);
+  assert_eq!((married.rank, married.top), (4, 4));
+  assert_eq!(married.child.as_deref(), Some("Kiragi"));
+  assert!(married.held.is_some(), "Kiragi has joined");
+  let other = between(TAKUMI, AZURA);
+  assert_eq!((other.rank, other.top, other.limit), (0, 4, 3));
+  let free = between(SUBAKI, AZURA);
+  assert_eq!((free.top, free.limit, free.plus), (4, 4, None));
+  let friends = between(HINATA, SUBAKI);
+  assert_eq!((friends.rank, friends.top), (3, 3));
+  assert_eq!(friends.plus, Some([true, false]));
+  assert!(bond(&session, TAKUMI, KIRAGI).is_none(), "father and son");
+  assert!(bond(&session, TAKUMI, SUBAKI).is_none(), "no supports");
+}
+
+#[test]
+fn a_fates_marriage_opens_and_closes_paralogues() {
+  let mut session = open("fates_marriage", fates_family().container());
+  assert_eq!(open_paralogues(&session), [1]);
+  let refused = change(&mut session, &support(TAKUMI, OBORO, 3));
+  assert!(refused.is_err(), "Kiragi has joined");
+  make(&mut session, &support(SUBAKI, AZURA, 4));
+  assert_eq!(open_paralogues(&session), [1, 3, 13], "of both children");
+  make(&mut session, &support(HINATA, AZURA, 4));
+  assert_eq!(bond(&session, SUBAKI, AZURA).expect("the pair").rank, 3);
+  assert_eq!(open_paralogues(&session), [1, 3], "Subaki isn't married");
+  assert!(session.now().problems.is_empty());
+  make(&mut session, &support(HINATA, AZURA, 0));
+  assert_eq!(open_paralogues(&session), [1]);
+}
+
+#[test]
+fn a_fates_unit_has_rank_a_plus_with_one_friend() {
+  let mut session = open("fates_friends", fates_family().container());
+  let plus = |session: &Session, a, b| {
+    let bond = bond(session, a, b).expect("they can have one");
+    (bond.rank, bond.plus.expect("they can have rank A+"))
+  };
+  let ask = |unit: usize, to: &str| {
+    format!(r#"{{"do":"friend","unit":{unit},"to":{to}}}"#)
+  };
+  make(&mut session, &ask(SUBAKI, "2"));
+  assert_eq!(plus(&session, HINATA, SUBAKI), (3, [true, true]));
+  make(&mut session, &ask(HINATA, "0"));
+  assert_eq!(
+    plus(&session, TAKUMI, HINATA),
+    (3, [false, true]),
+    "rank A too"
+  );
+  assert_eq!(
+    plus(&session, HINATA, SUBAKI),
+    (3, [false, true]),
+    "only one"
+  );
+  make(&mut session, &support(HINATA, SUBAKI, 2));
+  assert_eq!(plus(&session, HINATA, SUBAKI), (2, [false, false]));
+  make(&mut session, &ask(HINATA, "null"));
+  assert_eq!(plus(&session, TAKUMI, HINATA), (3, [false, false]));
+  assert!(
+    change(&mut session, &ask(HINATA, "5")).is_err(),
+    "Azura isn't a friend of the same gender"
+  );
+}
+
+#[test]
+fn fates_paralogues_open_when_the_story_allows_it() {
+  let mut session = open("fates_paralogues", fates_family().container());
+  let paralogues = session.now().campaign.paralogues;
+  let kiragis = &paralogues[2];
+  assert_eq!((kiragis.number, kiragis.title), (8, "A Great Hunt"));
+  assert_eq!((kiragis.child, kiragis.done), (Some("Kiragi"), true));
+  assert!(paralogues[1].held.is_some(), "Azura isn't married");
+  let ask = |number: u8, open: bool| {
+    format!(r#"{{"do":"paralogue","number":{number},"open":{open}}}"#)
+  };
+  make(&mut session, &ask(1, false));
+  assert_eq!(open_paralogues(&session), [0; 0]);
+  make(&mut session, &ask(1, true));
+  assert!(!session.has_changes());
+  for number in [3, 8, 22] {
+    assert!(
+      change(&mut session, &ask(number, true)).is_err(),
+      "{number}"
+    );
+  }
 }
 
 #[test]

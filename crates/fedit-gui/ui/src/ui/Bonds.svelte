@@ -1,19 +1,27 @@
-<!-- Who a unit is close to. A bond goes from C to S, and S is a marriage. -->
+<!--
+  Who a unit is close to. A bond goes from C to S, and S is a marriage. In Fates,
+  a unit can have rank A+ with one friend.
+-->
 <script lang="ts">
   import Heart from "@lucide/svelte/icons/heart";
   import { untrack } from "svelte";
-  import { bondsOf, S, SUPPORTS } from "../lib/game";
+  import { A, bondsOf, type Side } from "../lib/game";
   import { app, go } from "../lib/store.svelte";
   import Face from "./Face.svelte";
   import Steps from "./Steps.svelte";
 
   const x = untrack(() => app.sel);
-  const was = $derived(new Map(bondsOf(app.saved, x).map((bond) => [bond.other, bond.rank])));
+  const was = $derived(new Map(bondsOf(app.saved, x).map((bond) => [bond.other, bond.step])));
   // In the order of the file, so that nothing jumps while you edit.
   const bonds = $derived(
     bondsOf(app.now, x).sort((a, b) => (was.get(b.other) ?? 0) - (was.get(a.other) ?? 0)),
   );
   const parents = $derived(app.unit.parents);
+  function set({ other, isFriend, step }: Side, to: number) {
+    if (isFriend && to > A) app.change({ do: "friend", unit: x, to: other });
+    else if (isFriend && to === A && step > A) app.change({ do: "friend", unit: x, to: null });
+    else app.change({ do: "bond", a: x, b: other, to });
+  }
 </script>
 
 {#snippet face(other: number)}
@@ -25,20 +33,21 @@
   <section>
     <div class="head"><h2>Bonds</h2></div>
     <div class="five">
-      {#each parents as parent (parent.mother)}
+      {#each parents as parent, i (i)}
         <div class="bond">
           {#if parent.unit === null}<span class="face"><Face name={parent.name} /></span>{:else}{@render face(parent.unit)}{/if}
           <div><span class="name">{parent.name}</span><span class="quiet">{parent.mother ? "Mother" : "Father"}</span></div>
         </div>
       {/each}
-      {#each bonds as { other, a, b, rank, top, limit, child, held } (other)}
+      {#each bonds as bond (bond.other)}
+        {@const { other, names, step, steps, limit, isMarried, child, held } = bond}
         {@const unit = app.now.units[other]}
-        <div class={["bond", { none: !rank }]}>
+        <div class={["bond", { none: !step }]}>
           {@render face(other)}
           <div>
-            <span class="name">{unit.name}{#if rank === S}<Heart size={12} fill="currentColor" strokeWidth={0} />{:else if rank}<b>{SUPPORTS[rank - 1]}</b>{/if}</span>
+            <span class="name">{unit.name}{#if isMarried}<Heart size={12} fill="currentColor" strokeWidth={0} />{:else if step}<b>{names[step - 1]}</b>{/if}</span>
             {#if child}<span class="quiet" title={held}>{child}’s {unit.female ? "mother" : "father"}</span>
-            {:else}<Steps label="Support with {unit.name}" names={SUPPORTS} count={top} {limit} off={!!held} title={held ?? undefined} value={rank} was={was.get(other)} onset={(to) => app.change({ do: "bond", a, b, to })} />{/if}
+            {:else}<Steps label="Support with {unit.name}" {names} count={steps} {limit} off={!!held} title={held ?? undefined} value={step} was={was.get(other)} onset={(to) => set(bond, to)} />{/if}
           </div>
         </div>
       {/each}

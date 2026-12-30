@@ -17,6 +17,33 @@ use crate::catalog::Ability;
 use crate::catalog::Catalog;
 use crate::catalog::Stat;
 
+/// Titles of the paralogues, from 1. Which of them there are depends on the
+/// story.
+pub(crate) const PARALOGUES: [&str; 22] = [
+  "Tragic Start",
+  "Dragon Blood",
+  "Surprise Duet",
+  "Fight or Flight",
+  "Bold Approach",
+  "Herbal Remedy",
+  "Father & Liege",
+  "A Great Hunt",
+  "Saizo vs. Saizo",
+  "Hunter & Prey",
+  "A Long Grudge",
+  "Sweet Dreams",
+  "Truly Talented",
+  "After the End",
+  "Hidden Bravery",
+  "Abducted",
+  "Two Defenders",
+  "Nutty Family",
+  "Great Heroism",
+  "Ultimate Power",
+  "Bright Smile",
+  "Abrupt Clash",
+];
+
 /// The stats, in the order a save keeps them.
 const STATS: [[&str; 2]; 8] = [
   ["HP", "HP"],

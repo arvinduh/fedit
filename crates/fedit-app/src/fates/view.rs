@@ -10,17 +10,20 @@ use fedit_fates::Gender;
 use fedit_fates::Group;
 use fedit_fates::HeldItem;
 use fedit_fates::Mode;
+use fedit_fates::ParalogueNeed;
+use fedit_fates::ParalogueState;
 use fedit_fates::Problem;
 use fedit_fates::Route;
 use fedit_fates::Rule;
 use fedit_fates::Save;
 use fedit_fates::StatKind;
+use fedit_fates::SupportRank;
 use fedit_fates::Unit;
 use fedit_fates::UnitId;
 use fedit_fates::campaign;
 use fedit_fates::stat::Stats;
-use fedit_fates::unit::Origin;
 
+use crate::error::typeset;
 use crate::fates::catalog;
 use crate::fates::convoy;
 use crate::view;
@@ -48,7 +51,7 @@ pub(crate) fn world(save: &Save) -> view::World {
         names: away(Group::Absent),
       },
     ]),
-    bonds: Vec::new(),
+    bonds: bonds(save),
     stores: vec![convoy::store(save)],
     forged: Vec::new(),
     campaign: campaign(save),
@@ -118,7 +121,7 @@ pub(crate) fn describe(save: &Save, unit: &Unit) -> view::Unit {
     skills: equipped.map(|skill| skill.0).collect(),
     learned: unit.learned_skills().map(|skill| skill.0).collect(),
     lessons: Vec::new(),
-    parents: father(save, unit).into_iter().collect(),
+    parents: parents(save, unit),
     hair: None,
     note: unit.is_einherjar().then_some("Einherjar"),
     locked: false,
@@ -193,7 +196,10 @@ fn campaign(save: &Save) -> view::Campaign {
     mode_held: (!save.group(Group::Fallen).is_empty())
       .then_some("The mode can’t change while units have fallen."),
     paralogues_held: None,
-    paralogues: Vec::new(),
+    paralogues: save
+      .paralogues()
+      .map(|(number, state)| paralogue(save, number, state))
+      .collect(),
     facts: Vec::new(),
     cleared: cleared
       .map(|cleared| view::Fact {
@@ -204,6 +210,29 @@ fn campaign(save: &Save) -> view::Campaign {
         },
       })
       .collect(),
+  }
+}
+
+/// Describes a paralogue, and why it can't be opened.
+fn paralogue(
+  save: &Save,
+  number: u8,
+  state: ParalogueState,
+) -> view::Paralogue {
+  let held = match save.paralogue_need(number) {
+    ParalogueNeed::Missing(reason) if state == ParalogueState::Locked => {
+      Some(typeset(&reason))
+    }
+    _ => None,
+  };
+  let title = catalog::PARALOGUES.get(usize::from(number).wrapping_sub(1));
+  view::Paralogue {
+    number,
+    title: title.copied().unwrap_or_default(),
+    child: save.paralogue_child(number).map(Character::name),
+    open: state == ParalogueState::Unlocked,
+    done: state == ParalogueState::Completed,
+    held,
   }
 }
 
@@ -234,18 +263,141 @@ fn list(stats: Stats) -> [i16; 8] {
   StatKind::ALL.map(|stat| stats.get(stat).into())
 }
 
-/// Names the father that is recorded with a child.
-fn father(save: &Save, unit: &Unit) -> Option<view::Parent> {
-  let Origin::Child(child) = unit.origin() else {
-    return None;
+/// Names the parents that are recorded with a child.
+fn parents(save: &Save, unit: &Unit) -> Vec<view::Parent> {
+  let recorded = unit.parents().into_iter().flatten().zip([false, true]);
+  recorded
+    .map(|(parent, is_second)| {
+      let mut found = army(save).enumerate();
+      let found = found.find(|(_, (_, unit))| unit.character() == parent);
+      let gender = parent.known().map(Character::gender);
+      view::Parent {
+        name: found
+          .map_or_else(|| parent.to_string(), |(_, (_, unit))| unit.name()),
+        mother: gender.map_or(is_second, |gender| gender == Gender::Female),
+        unit: found.map(|(number, _)| number),
+      }
+    })
+    .collect()
+}
+
+/// A child who has joined, and whose parents are married.
+struct Child {
+  /// The child's name.
+  name: String,
+  /// The parents.
+  parents: [Character; 2],
+}
+
+impl Child {
+  /// Looks up the parents of a unit, if it is a child.
+  ///
+  /// Those of a child from another save aren't married in this one.
+  fn new(save: &Save, unit: &Unit) -> Option<Self> {
+    let parents = known_parents(unit)?;
+    let rank = save.support(parents[0], parents[1]).ok()?;
+    (rank == SupportRank::S).then(|| Self {
+      name: unit.name(),
+      parents,
+    })
+  }
+}
+
+/// Returns the characters who are a unit's parents, if it is a child.
+fn known_parents(unit: &Unit) -> Option<[Character; 2]> {
+  let [one, other] = unit.parents()?;
+  Some([one.known()?, other.known()?])
+}
+
+/// Lists the pairs of units that can support each other, as far as fedit knows
+/// where the save keeps that.
+fn bonds(save: &Save) -> Vec<view::Bond> {
+  let everyone = save.units().map(|(_, unit)| unit);
+  let children: Vec<Child> =
+    everyone.filter_map(|unit| Child::new(save, unit)).collect();
+  let units: Vec<(usize, Character, &Unit)> = army(save)
+    .enumerate()
+    .filter_map(|(number, (_, unit))| {
+      Some((number, supporter(save, unit)?, unit))
+    })
+    .collect();
+  let mut bonds = Vec::new();
+  for (index, one) in units.iter().enumerate() {
+    for other in &units[index + 1..] {
+      bonds.extend(bond(save, &children, *one, *other));
+    }
+  }
+  bonds
+}
+
+/// Returns a unit's character, if this is the one unit with their supports.
+///
+/// Another player's avatar has none.
+fn supporter(save: &Save, unit: &Unit) -> Option<Character> {
+  let has_supports = |unit: &Unit| !unit.support_points().is_empty();
+  let rivals = save.units().filter(|(_, other)| {
+    other.character() == unit.character() && has_supports(other)
+  });
+  let is_only_one = has_supports(unit) && rivals.count() == 1;
+  unit.character().known().filter(|_| is_only_one)
+}
+
+/// Returns whether two units are parent and child, or share a parent.
+///
+/// The save keeps their support in another way, which fedit can't read yet.
+fn are_family(
+  (a, one): (Character, &Unit),
+  (b, other): (Character, &Unit),
+) -> bool {
+  let (of_a, of_b) = (known_parents(one), known_parents(other));
+  let is_parent = |parents: Option<[Character; 2]>, of| {
+    parents.is_some_and(|parents| parents.contains(&of))
   };
-  let father = child.father();
-  let mut found = army(save).enumerate();
-  let found = found.find(|(_, (_, unit))| unit.character() == father);
-  Some(view::Parent {
-    name: found
-      .map_or_else(|| father.to_string(), |(_, (_, unit))| unit.name()),
-    mother: false,
-    unit: found.map(|(number, _)| number),
+  let are_siblings = of_a.zip(of_b).is_some_and(|(of_a, of_b)| {
+    of_a.iter().zip(&of_b).any(|(one, other)| one == other)
+  });
+  is_parent(of_a, b) || is_parent(of_b, a) || are_siblings
+}
+
+/// Describes the support between two units, or `None` if they can't have one.
+fn bond(
+  save: &Save,
+  children: &[Child],
+  (number_a, a, one): (usize, Character, &Unit),
+  (number_b, b, other): (usize, Character, &Unit),
+) -> Option<view::Bond> {
+  let top = a.highest_support_with(b);
+  if top == SupportRank::None || are_family((a, one), (b, other)) {
+    return None;
+  }
+  let rank = save.support(a, b).ok()?;
+  // The parents of a child who has joined stay married.
+  let is_parent = |child: &&Child, of: Character| child.parents.contains(&of);
+  let child = children
+    .iter()
+    .find(|child| is_parent(child, a) && is_parent(child, b))
+    .map(|child| child.name.clone());
+  let is_settled = children
+    .iter()
+    .any(|child| is_parent(&child, a) || is_parent(&child, b));
+  let has_plus =
+    |unit: &Unit, friend: Character| unit.a_plus_partner() == Some(friend.id());
+  Some(view::Bond {
+    a: number_a,
+    b: number_b,
+    rank: rank as u8,
+    top: top as u8,
+    limit: if is_settled && rank != SupportRank::S {
+      top.min(SupportRank::A) as u8
+    } else {
+      top as u8
+    },
+    plus: a
+      .can_reach_a_plus_with(b)
+      .then(|| [has_plus(one, b), has_plus(other, a)]),
+    held: child.as_ref().map(|child| {
+      format!("{child} has joined, so {child}’s parents stay married.")
+    }),
+    child,
   })
 }
