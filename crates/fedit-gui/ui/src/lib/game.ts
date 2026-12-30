@@ -1,51 +1,47 @@
-/** Names and formulas of the game. Its rules are the engine's. */
-import type { Bond, Forge, Item, Unit, World } from "./engine";
+/** Names and formulas of the games. Their rules are the engine's. */
+import type { Bond, Carried, Forge, Item, Store, Unit, World } from "./engine";
 
-export const STATS = [
-  "HP", "Strength", "Magic", "Skill", "Speed", "Luck", "Defense", "Resistance",
-];
-export const SHORT = ["HP", "Str", "Mag", "Skl", "Spd", "Lck", "Def", "Res"];
 /** A number on a unit: level, experience, or a stat by index. */
 export type Key = "level" | "exp" | number;
-export const keyName = (key: Key) =>
-  key === "level" ? "Level" : key === "exp" ? "Exp" : STATS[key];
 
-/** Kinds of weapon that have a rank, in the engine's order. */
-export const RANKED = ["sword", "lance", "axe", "bow", "tome", "staff"];
-export const LETTERS = ["E", "D", "C", "B", "A"];
 export const SUPPORTS = ["C", "B", "A", "S"];
 /** Marriage. */
 export const S = 4;
 
-/** Kinds of item: what one is called, and what many are. */
+/** Kinds of item, in the order of a list: what one is called, and what many are. */
 export const KINDS: Record<string, [one: string, many: string]> = {
   sword: ["Sword", "Swords"],
   lance: ["Lance", "Lances"],
   axe: ["Axe", "Axes"],
+  shuriken: ["Hidden weapon", "Hidden weapons"],
   bow: ["Bow", "Bows"],
   tome: ["Tome", "Tomes"],
   staff: ["Staff", "Staves"],
   stone: ["Stone", "Stones"],
+  dragonstone: ["Dragonstone", "Dragonstones"],
+  beaststone: ["Beaststone", "Beaststones"],
+  shield: ["Shield", "Shields"],
+  ring: ["Ring", "Rings"],
+  keepsake: ["Keepsake", "Keepsakes"],
   stat_booster: ["Stat booster", "Stat boosters"],
   seal: ["Seal", "Seals"],
+  scroll: ["Skill scroll", "Skill scrolls"],
   consumable: ["Supply", "Supplies"],
+  tonic: ["Tonic", "Tonics"],
+  food: ["Food", "Food"],
+  shard: ["Shard", "Shards"],
   valuable: ["Gold bar", "Gold bars"],
   unknown: ["Item", "Other items"],
 };
 
 /** The most a screen offers. The engine has the last word. */
 export const MOST = {
-  gold: 999_999,
-  renown: 999_999,
   hours: 999,
   uses: 99,
-  stored: 4095,
   boots: 20,
+  battles: 9999,
   forged: 150,
-  carried: 5,
-  skills: 5,
   name: 12,
-  weaponName: 18,
 };
 
 export const clamp = (value: number, low: number, high: number) =>
@@ -58,15 +54,16 @@ export const valueOf = (unit: Unit, key: Key) =>
   typeof key === "number" ? unit.stats[key] : unit[key];
 /** What the game counts: points above a class's cap wait for a better class. */
 export const counted = (unit: Unit, stat: number) =>
-  Math.min(unit.stats[stat], unit.caps[stat]);
+  Math.min(unit.stats[stat], unit.caps[stat] ?? Infinity);
 export const lowOf = (unit: Unit, key: Key) =>
   typeof key === "number" ? unit.lows[key] : key === "level" ? 1 : 0;
-export const highOf = (unit: Unit, key: Key) =>
+/** The highest a number should be, or nothing if the engine doesn't know. */
+export const capOf = (unit: Unit, key: Key): number | undefined =>
   typeof key === "number"
     ? unit.caps[key]
     : key === "level"
       ? unit.maxLevel
-      : 99;
+      : unit.maxExp;
 export const canMax = (unit: Unit) =>
   !unit.locked && unit.stats.some((value, i) => value < unit.caps[i]);
 
@@ -77,13 +74,15 @@ export const PARTS: [Part, string][] = [
 ];
 export const STEP: Record<Part, number> = { might: 1, hit: 5, crit: 3 };
 export const MOST_STEPS = { part: 5, all: 8 };
-export const PLAIN: Forge = { name: "", might: 0, hit: 0, crit: 0 };
+export const PLAIN: Forge = { name: "", might: 0, hit: 0, crit: 0, level: 0 };
 export const steps = (forge: Forge | null | undefined, part: Part) =>
   Math.max(0, Math.floor((forge?.[part] ?? 0) / STEP[part]));
 export const allSteps = (forge: Forge | null) =>
   steps(forge, "might") + steps(forge, "hit") + steps(forge, "crit");
+/** Whether an item is a weapon or a staff, which only some classes can use. */
+export const isArm = ({ weapon, kind }: Item) => weapon || kind === "staff";
 export const partOf = (item: Item, forge: Forge | null, part: Part) =>
-  item[part] + (forge?.[part] ?? 0);
+  (item.power?.[part] ?? 0) + (forge?.[part] ?? 0);
 
 const MAGIC = ["Levin Sword", "Bolt Axe", "Shockstick"];
 /** Attack and hit from the weapon rank, from E to A. */
@@ -93,12 +92,17 @@ const BONUS: Record<string, [attack: number, hit: number][]> = {
   other: [[0, 0], [0, 0], [1, 0], [1, 5], [2, 5]],
 };
 export interface Fight { attack: number; hit: number; crit: number; avoid: number }
-/** What a unit does in battle with a weapon, before supports and skills. */
-export function fight(unit: Unit, item: Item, forge: Forge | null): Fight {
+/** What an Awakening unit does in battle with a weapon, before supports and
+    skills. `rank` is from 0 for E. */
+export function fight(
+  unit: Unit,
+  item: Item,
+  forge: Forge | null,
+  rank: number | undefined,
+): Fight {
   const [, strength, magic, skill, speed, luck] = unit.stats.map((_, i) =>
     counted(unit, i),
   );
-  const rank = unit.ranks[RANKED.indexOf(item.kind)];
   const [attack, hit] =
     rank === undefined ? [0, 0] : (BONUS[item.kind] ?? BONUS.other)[rank];
   const isMagic = item.kind === "tome" || MAGIC.includes(item.name);
@@ -126,6 +130,20 @@ const differ = (a: readonly unknown[], b: readonly unknown[]) =>
   ).length;
 const values = (of: object | null) => Object.values(of ?? {});
 
+/**
+ * Finds what each item was in the file. Items can move, so what is still the
+ * same comes first, then what is still of the same kind.
+ */
+export function origins(now: Carried[], was: Carried[]) {
+  const left: (Carried | null)[] = [...was];
+  const take = (is: (old: Carried) => boolean) => {
+    const at = left.findIndex((old) => old && is(old));
+    return at < 0 ? undefined : left.splice(at, 1, null)[0]!;
+  };
+  const same = now.map((held) => take((old) => equal(old, held)));
+  return now.map((held, i) => same[i] ?? take((old) => old.item === held.item));
+}
+
 /** Counts what a person changed on one unit, not what followed from it. */
 export function changesOf(now: Unit, was: Unit): number {
   if (now === was) return 0;
@@ -133,15 +151,28 @@ export function changesOf(now: Unit, was: Unit): number {
     unit.stats.map((value, i) => value - unit.lows[i]);
   const weapon = (unit: Unit) =>
     unit.equipped === null ? null : unit.items[unit.equipped]?.item;
-  const hasNewItems = !equal(now.items, was.items);
+  const old = origins(now.items, was.items);
+  const newItems =
+    now.items.filter((held, i) => !equal(held, old[i])).length +
+    Math.max(0, was.items.length - now.items.length);
+  // A weapon that came or went takes what is equipped with it.
+  const has = (unit: Unit, item?: number | null) =>
+    item === null || unit.items.some((held) => held.item === item);
+  const hasSwitched =
+    weapon(now) !== weapon(was) && has(was, weapon(now)) && has(now, weapon(was));
   const hasNewClass = now.class !== was.class;
+  // At the highest level of the new class there is no EXP to keep.
+  const hasLostExp = hasNewClass && now.exp === now.maxExp;
+  const plainOnes = (unit: Unit) => [
+    unit.class, hasLostExp || unit.exp, unit.movement?.boots, unit.battles, unit.victories,
+  ];
   return (
-    differ([now.class, now.exp, now.boots], [was.class, was.exp, was.boots]) +
+    differ(plainOnes(now), plainOnes(was)) +
     (hasNewClass || now.level === was.level ? 0 : 1) +
     differ(gained(now), gained(was)) +
     differ(now.ranks, was.ranks) +
-    differ(now.items, was.items) +
-    (hasNewItems || hasNewClass || weapon(now) === weapon(was) ? 0 : 1) +
+    newItems +
+    (hasNewClass || !hasSwitched ? 0 : 1) +
     differ(now.skills, was.skills) +
     (equal(now.learned, was.learned) ? 0 : 1)
   );
@@ -149,8 +180,14 @@ export function changesOf(now: Unit, was: Unit): number {
 
 /** Counts what a person changed in the save. */
 export function changes(now: World, was: World): number {
-  const uses = (world: World) =>
-    new Map(world.convoy.map(({ item, uses }) => [item, uses]));
+  // By item, because forging one of several makes a row of its own.
+  const inStore = (store?: Store) => {
+    const rows = new Map<number, string[]>();
+    for (const { item, key, uses, count } of store?.items ?? []) {
+      rows.set(item, [...(rows.get(item) ?? []), `${key} ${uses} ${count}`].sort());
+    }
+    return rows;
+  };
   const forged = (world: World) =>
     new Map(
       world.forged
@@ -162,13 +199,17 @@ export function changes(now: World, was: World): number {
       (key) => !equal(a.get(key), b.get(key)),
     ).length;
   const campaign = ({ campaign: c }: World) => [
-    c.gold, c.renown, c.seconds, c.difficulty, c.casual,
+    c.seconds, c.difficulty, c.mode,
+    ...c.purses.map((purse) => purse.amount),
     ...c.paralogues.map((paralogue) => paralogue.open),
   ];
   return (
     now.units.reduce((n, unit, i) => n + changesOf(unit, was.units[i]), 0) +
     inMaps(between(now.bonds), between(was.bonds)) +
-    inMaps(uses(now), uses(was)) +
+    now.stores.reduce(
+      (n, store, i) => n + inMaps(inStore(store), inStore(was.stores[i])),
+      0,
+    ) +
     inMaps(forged(now), forged(was)) +
     differ(campaign(now), campaign(was)) +
     differ(values(now.avatar), values(was.avatar)) +

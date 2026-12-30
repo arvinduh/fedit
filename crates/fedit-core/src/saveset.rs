@@ -7,12 +7,12 @@
 use std::fs;
 use std::path;
 
-use fedit_awakening::Difficulty;
-use fedit_awakening::Mode;
-use fedit_awakening::PlayTime;
 use fedit_awakening::Preview;
+use fedit_save::Game;
+use fedit_save::PlayTime;
 
 use crate::error;
+use crate::save_file::SaveFile;
 use crate::write;
 
 /// Canonical classification of a save slot file within a save set.
@@ -66,14 +66,12 @@ pub struct SlotSummary {
   pub path: path::PathBuf,
   /// Human-readable title suitable for buttons and tabs.
   pub display_title: String,
-  /// Avatar name parsed from preview header if available.
+  /// Game that wrote the file, or `None` if fedit can't open it.
+  pub game: Option<Game>,
+  /// Name the player goes by, if the file can be opened.
   pub avatar_name: Option<String>,
-  /// Formatted chapter name (e.g. "Chapter 19: The Conqueror").
+  /// How far the story is (e.g. "Chapter 19: The Conqueror" or "Act 3").
   pub chapter_title: Option<String>,
-  /// Game difficulty setting if available.
-  pub difficulty: Option<Difficulty>,
-  /// Permadeath game mode (Classic vs Casual).
-  pub mode: Option<Mode>,
   /// Recorded campaign playtime duration.
   pub play_time: Option<PlayTime>,
 }
@@ -220,35 +218,22 @@ impl SaveSet {
     self.slots.iter().find(|s| s.filename == filename)
   }
 
-  /// Loads and decompresses a campaign or battle save slot by filename.
+  /// Loads a campaign or battle save slot by filename, whichever game it is
+  /// from.
   ///
   /// # Errors
   ///
   /// Returns [`error::Error::SlotNotFound`] if the file does not exist in this
-  /// save set, [`error::Error::Io`] on read failure, or
-  /// [`error::Error::Awakening`] if decompressing or parsing fails.
-  pub fn load_slot(
-    &self,
-    filename: &str,
-  ) -> Result<fedit_awakening::Save, error::Error> {
-    let summary =
-      self
-        .find_slot(filename)
-        .ok_or_else(|| error::Error::SlotNotFound {
-          dir: self.dir.clone(),
-          filename: filename.to_string(),
-        })?;
-
-    let bytes = fs::read(&summary.path).map_err(|source| error::Error::Io {
-      path: summary.path.clone(),
-      source,
-    })?;
-
-    let slot = fedit_awakening::Save::from_bytes(&bytes)?;
-    Ok(slot)
+  /// save set, [`error::Error::Io`] on read failure, or any error from
+  /// [`SaveFile::from_bytes`].
+  pub fn load_slot(&self, filename: &str) -> Result<SaveFile, error::Error> {
+    let path = self.slot_path(filename)?;
+    let bytes =
+      fs::read(&path).map_err(|source| error::Error::Io { path, source })?;
+    SaveFile::from_bytes(&bytes)
   }
 
-  /// Loads and parses the `Global` save file from this save set.
+  /// Loads and parses Awakening's `Global` save file from this save set.
   ///
   /// # Errors
   ///
@@ -258,19 +243,9 @@ impl SaveSet {
   pub fn load_global(
     &self,
   ) -> Result<fedit_awakening::GlobalSave, error::Error> {
-    let summary =
-      self
-        .find_slot("Global")
-        .ok_or_else(|| error::Error::SlotNotFound {
-          dir: self.dir.clone(),
-          filename: "Global".to_string(),
-        })?;
-
-    let bytes = fs::read(&summary.path).map_err(|source| error::Error::Io {
-      path: summary.path.clone(),
-      source,
-    })?;
-
+    let path = self.slot_path("Global")?;
+    let bytes =
+      fs::read(&path).map_err(|source| error::Error::Io { path, source })?;
     let global = fedit_awakening::GlobalSave::from_bytes(&bytes)?;
     Ok(global)
   }
@@ -281,16 +256,16 @@ impl SaveSet {
   ///
   /// Returns [`error::Error::SlotNotFound`] if the filename is not in this save
   /// set, or any error from [`write::write_save`].
-  pub fn save_slot(
+  pub fn save_slot<S: write::Packable>(
     &self,
     filename: &str,
-    slot: &fedit_awakening::Save,
+    slot: &S,
   ) -> Result<(), error::Error> {
     write::write_save(slot, &self.slot_path(filename)?)?;
     Ok(())
   }
 
-  /// Writes the `Global` save file to disk, after backing up the file it
+  /// Writes Awakening's `Global` save file to disk, after backing up the file it
   /// replaces.
   ///
   /// # Errors
@@ -316,71 +291,66 @@ impl SaveSet {
       })
   }
 
-  /// Reads preview metadata for a slot without decompressing the full payload.
+  /// Reads what a list of slots shows about one of them.
+  ///
+  /// A file that fedit can't open is listed by its name alone.
   fn read_slot_summary(
     path: &path::Path,
     kind: SlotKind,
     filename: String,
   ) -> Result<SlotSummary, error::Error> {
+    let mut summary = SlotSummary {
+      kind,
+      display_title: filename.clone(),
+      filename,
+      path: path.to_path_buf(),
+      game: None,
+      avatar_name: None,
+      chapter_title: None,
+      play_time: None,
+    };
     if kind == SlotKind::Global {
-      return Ok(SlotSummary {
-        kind,
-        filename,
-        path: path.to_path_buf(),
-        display_title: "Global Archive".to_string(),
-        avatar_name: None,
-        chapter_title: None,
-        difficulty: None,
-        mode: None,
-        play_time: None,
-      });
+      summary.display_title = "Global Archive".to_string();
+      return Ok(summary);
     }
-
     let bytes = fs::read(path).map_err(|source| error::Error::Io {
       path: path.to_path_buf(),
       source,
     })?;
-
-    if let Ok(preview) = Preview::from_bytes(&bytes) {
-      let avatar_name = preview.avatar_name();
-      let chapter_title = chapter_name(&preview);
-
-      let prefix = match kind {
-        SlotKind::Chapter(idx) => format!("Slot {}", idx + 1),
-        SlotKind::Map(idx) => format!("Battle Save {}", idx + 1),
-        _ => filename.clone(),
-      };
-
-      let display_title = if avatar_name.is_empty() {
-        format!("{prefix}: {chapter_title}")
-      } else {
-        format!("{prefix}: {avatar_name} ({chapter_title})")
-      };
-
-      Ok(SlotSummary {
-        kind,
-        filename,
-        path: path.to_path_buf(),
-        display_title,
-        avatar_name: Some(avatar_name),
-        chapter_title: Some(chapter_title),
-        difficulty: preview.difficulty(),
-        mode: Some(preview.mode()),
-        play_time: Some(preview.play_time()),
-      })
+    let Ok(file) = SaveFile::from_bytes(&bytes) else {
+      return Ok(summary);
+    };
+    let (name, story, time) = match &file {
+      SaveFile::Awakening(save) => {
+        let preview = save.preview();
+        let name = preview.avatar_name();
+        (name, chapter_name(preview), save.play_time())
+      }
+      SaveFile::Fates(save) => {
+        let name = save.preview().avatar_name();
+        (name, save.chapter().to_string(), save.play_time())
+      }
+      SaveFile::Echoes(save) => {
+        let story = format!("Act {}, {}", save.act(), save.current_army());
+        (save.player_name(), story, save.play_time())
+      }
+      SaveFile::AwakeningGlobal(_) => return Ok(summary),
+    };
+    let label = match kind {
+      SlotKind::Chapter(idx) => format!("Slot {}", idx + 1),
+      SlotKind::Map(idx) => format!("Battle Save {}", idx + 1),
+      SlotKind::Global | SlotKind::Other => summary.filename.clone(),
+    };
+    summary.display_title = if name.is_empty() {
+      format!("{label}: {story}")
     } else {
-      Ok(SlotSummary {
-        kind,
-        filename: filename.clone(),
-        path: path.to_path_buf(),
-        display_title: filename,
-        avatar_name: None,
-        chapter_title: None,
-        difficulty: None,
-        mode: None,
-        play_time: None,
-      })
-    }
+      format!("{label}: {name} ({story})")
+    };
+    summary.game = Some(file.game());
+    summary.avatar_name = Some(name);
+    summary.chapter_title = Some(story);
+    summary.play_time = Some(time);
+    Ok(summary)
   }
 }
 
@@ -403,6 +373,7 @@ mod tests {
 
     let ch0 = set.find_slot("Chapter0").expect("missing Chapter0");
     assert_eq!(ch0.kind, SlotKind::Chapter(0));
+    assert_eq!(ch0.game, Some(Game::Awakening));
     assert!(ch0.avatar_name.is_some());
     assert!(ch0.chapter_title.is_some());
 
@@ -415,7 +386,8 @@ mod tests {
     // Verify verified loading works
     let loaded_slot =
       set.load_slot("Chapter0").expect("failed to load Chapter0");
-    assert!(loaded_slot.units().next().is_some());
+    let save = loaded_slot.into_awakening().expect("an Awakening save");
+    assert!(save.units().next().is_some());
 
     let loaded_global = set.load_global().expect("failed to load Global");
     assert!(loaded_global.payload_len() > 0);

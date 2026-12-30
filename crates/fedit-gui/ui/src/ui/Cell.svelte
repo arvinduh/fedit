@@ -1,17 +1,20 @@
 <!-- A number in the table. Enter goes down the column; shift-click takes a range. -->
 <script lang="ts">
   import { tick } from "svelte";
-  import { clamp, keyName, valueOf, type Key } from "../lib/game";
+  import { capOf, clamp, valueOf, type Key } from "../lib/game";
   import { app } from "../lib/store.svelte";
   import Count from "./Count.svelte";
 
   let { x, key }: { x: number; key: Key } = $props();
   const unit = $derived(app.now.units[x]);
   const value = $derived(valueOf(unit, key));
-  const cap = $derived(app.bounds(x, key)[1]);
-  const over = $derived(Math.max(0, value - cap));
+  const cap = $derived(capOf(unit, key));
+  const over = $derived(cap === undefined ? 0 : Math.max(0, value - cap));
+  const isFree = $derived(app.isFree(unit, key));
+  /** Points gained aren't what the game shows, so they don't look like it. */
+  const plus = $derived(typeof key === "number" && !app.catalog.totals);
   const id = $derived(`t${x}:${key}`);
-  const typing = $derived(app.editing === id && !unit.locked);
+  const typing = $derived(app.editing === id && isFree);
   const units = $derived(app.reach(x, key));
   const many = $derived(units.length > 1);
   let button: HTMLButtonElement | undefined = $state();
@@ -94,9 +97,9 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class={["cell", "num", { typing, picked: app.range?.key === key && many, spare: over, top: value === cap, fresh: value !== valueOf(app.saved.units[x], key) }]} data-cell={id} title={over ? `${over} more than this class can use` : undefined} onpointerdown={stretch} onmousedown={(e) => e.shiftKey && e.preventDefault()}>
-  {#if typing}<input bind:this={input} inputmode="numeric" maxlength="2" aria-label="{unit.name}, {keyName(key)}" onkeydown={press} onblur={leave} oninput={clean} />
-  {:else if unit.locked}<span class="off">{value - over}</span>
-  {:else}<button bind:this={button} tabindex={x === app.found[0] ? 0 : -1} aria-label="{unit.name}, {keyName(key)} {value}" onclick={(e) => !e.shiftKey && begin()} onkeydown={digit}><Count value={value - over} /></button>{/if}
+  {#if typing}<input bind:this={input} inputmode="numeric" maxlength="2" aria-label="{unit.name}, {app.keyName(key)}" onkeydown={press} onblur={leave} oninput={clean} />
+  {:else if !isFree}<span class="off">{plus && value > 0 ? "+" : ""}{value - over}</span>
+  {:else}<button bind:this={button} tabindex={x === app.found[0] ? 0 : -1} aria-label="{unit.name}, {app.keyName(key)} {value}" onclick={(e) => !e.shiftKey && begin()} onkeydown={digit}><Count value={value - over} {plus} /></button>{/if}
 </div>
 
 <style>

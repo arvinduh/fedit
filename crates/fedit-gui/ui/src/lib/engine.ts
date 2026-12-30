@@ -5,7 +5,14 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export interface Forge { name: string; might: number; hit: number; crit: number }
+/** How a weapon was forged. A game has either the level or the three numbers. */
+export interface Forge {
+  name: string;
+  might: number;
+  hit: number;
+  crit: number;
+  level: number;
+}
 /** An item someone carries. A forged weapon names what it was made from. */
 export interface Carried { item: number; uses: number; forge: Forge | null }
 export interface Parent { name: string; mother: boolean; unit: number | null }
@@ -15,6 +22,8 @@ export interface Unit {
   character: string;
   name: string;
   female: boolean;
+  /** The army it is in, for a game with more than one. */
+  army: number | null;
   class: number;
   /** Classes the character can have through normal play. If the engine doesn't
       know them, only those tied to other characters are left out. */
@@ -23,28 +32,47 @@ export interface Unit {
   level: number;
   maxLevel: number;
   exp: number;
-  /** HP, Str, Mag, Skl, Spd, Lck, Def, Res, with points above the cap. */
+  maxExp: number;
+  /** As in the catalog: totals with points above the cap, or points gained. */
   stats: number[];
   lows: number[];
+  /** Empty if the engine doesn't know them. */
   caps: number[];
-  movement: number;
-  boots: number;
+  /** Points from statues, on top of the others. */
+  statues: number[];
+  /** HP it has now, where the stats aren't totals. */
+  hp: number | null;
+  movement: { tiles: number; boots: number } | null;
   battles: number;
   victories: number;
-  /** Rank with each of `RANKED`, from 0 for E. */
+  /** Rank with each kind in the catalog, from 0 for the lowest. */
   ranks: number[];
   items: Carried[];
   equipped: number | null;
   skills: number[];
   learned: number[];
+  lessons: { skill: number; progress: number }[];
   parents: Parent[];
   /** Hair color of a character the player made. */
   hair: string | null;
+  /** What else sets it apart, such as being a copy from another player. */
+  note: string | null;
   /** On the battle map, where fedit can't change anything yet. */
   locked: boolean;
 }
 
-export interface Stored { item: number; uses: number }
+/** Units that aren't with the army, and why. */
+export interface Away { why: string; names: string[] }
+export interface Stored extends Carried {
+  /** What tells it apart from everything else in the store. */
+  key: string;
+  /** How many there are. In Awakening, the uses of all of them together. */
+  count: number;
+}
+export interface Store {
+  items: Stored[];
+  room: { taken: number; all: number } | null;
+}
 export interface Forged {
   position: number;
   item: number;
@@ -71,19 +99,26 @@ export interface Paralogue {
   done: boolean;
   held: string | null;
 }
+export type Money = "gold" | "renown" | "goldMarks" | "silverMarks";
+export interface Purse { money: Money; name: string; amount: number; most: number }
+export interface Fact { name: string; value: string }
 export interface Campaign {
   chapter: string;
   title: string;
-  gold: number;
-  renown: number;
+  route: string | null;
+  purses: Purse[];
   seconds: number;
-  /** 0 for Normal to 3 for Lunatic+. */
+  /** As in the catalog. One that isn't there can't be chosen. */
   difficulty: number;
-  casual: boolean;
+  difficultyName: string;
+  mode: number | null;
   difficultyHeld: string | null;
   modeHeld: string | null;
   paraloguesHeld: string | null;
   paralogues: Paralogue[];
+  facts: Fact[];
+  /** Chapters that were won. */
+  cleared: Fact[];
 }
 export interface Avatar {
   name: string;
@@ -106,9 +141,10 @@ export interface Problem { subject: string; detail: string; fix: string | null }
 
 export interface World {
   units: Unit[];
-  fallen: string[];
+  away: Away[];
   bonds: Bond[];
-  convoy: Stored[];
+  /** The convoy, or that of each army. */
+  stores: Store[];
   forged: Forged[];
   campaign: Campaign;
   avatar: Avatar | null;
@@ -134,6 +170,11 @@ export interface View {
   redo: boolean;
 }
 
+/** What the engine can change only in some games. */
+export type Ability =
+  | "stats" | "ranks" | "class" | "items" | "equip" | "uses" | "forge"
+  | "forgeNames" | "lessons" | "battles" | "time";
+export interface Stat { name: string; short: string }
 export interface Class {
   id: number;
   name: string;
@@ -149,25 +190,58 @@ export interface Item {
   kind: string;
   /** Uses of a new one, or 0 if it never breaks. */
   uses: number;
-  might: number;
-  hit: number;
-  crit: number;
+  /** What it does in battle, if the engine knows. */
+  power: { might: number; hit: number; crit: number } | null;
+  /** Whether it can be equipped, which in Fates staves can't. */
   weapon: boolean;
   forgeable: boolean;
+  /** Whether it can be given out. */
+  free: boolean;
 }
-export interface Skill { id: number; name: string; slug: string }
-export interface Catalog { classes: Class[]; items: Item[]; skills: Skill[] }
+export interface Skill { id: number; name: string; slug: string; free: boolean }
+export type Game = "awakening" | "fates" | "echoes";
+/** Names and numbers of the open save's game. */
+export interface Catalog {
+  game: Game;
+  can: Ability[];
+  stats: Stat[];
+  /** Whether the stats are totals. If not, they are only the points gained. */
+  totals: boolean;
+  /** The most that a stat can be set to. */
+  statLimit: number;
+  /** Kinds of weapon that have a rank, and the ranks, lowest first. */
+  ranked: string[];
+  ranks: string[];
+  armies: string[];
+  difficulties: string[];
+  modes: string[];
+  /** The most a unit can carry and equip, and a store can have of one item. */
+  carried: number;
+  equipped: number;
+  stored: number;
+  /** How often a weapon can be forged, where that is all there is to it. */
+  forgeLevels: number;
+  /** Most letters in the name of a forged weapon. */
+  forgeNameLen: number;
+  classes: Class[];
+  items: Item[];
+  skills: Skill[];
+}
 
 export type Kind = "portraits" | "faces" | "sprites" | "items" | "skills";
 export interface Size { width: number; height: number }
-export type Art = Record<Kind, Record<string, Size>>;
+/** Pictures by folder, such as "faces" or "fates/faces", then by name. */
+export type Art = Record<string, Record<string, Size>>;
+
+/** What opening a save gives. */
+export interface Opened extends View { catalog: Catalog }
 
 /** Everything that can be changed. The engine refuses what the game can't take. */
 export type Change =
   | { do: "stat"; units: number[]; stat: number; to: number }
   | { do: "maxStats"; units: number[]; stat: number | null }
   | { do: "level" | "exp"; units: number[]; to: number }
-  | { do: "class" | "boots"; unit: number; to: number }
+  | { do: "class" | "boots" | "battles" | "victories"; unit: number; to: number }
   | { do: "rank"; unit: number; kind: number; to: number }
   | { do: "uses"; unit: number; place: number; to: number }
   | { do: "refill"; units: number[] }
@@ -178,13 +252,14 @@ export type Change =
   | { do: "learn" | "skills"; unit: number; skills: number[] }
   | { do: "forget"; unit: number; skill: number }
   | { do: "bond"; a: number; b: number; to: number }
-  | { do: "store"; item: number; to: number }
-  | { do: "forgeStored"; item: number; forge: Forge }
+  | { do: "stock"; store: number; item: number }
+  | { do: "store" | "storeUses"; store: number; key: string; to: number }
+  | { do: "forgeStored"; store: number; key: string; forge: Forge }
   | { do: "reforge"; position: number; forge: Forge }
   | { do: "storeForged"; position: number; to: number }
   | { do: "unforge"; position: number }
-  | { do: "gold" | "renown" | "time" | "difficulty"; to: number }
-  | { do: "casual"; to: boolean }
+  | { do: "money"; money: Money; to: number }
+  | { do: "time" | "difficulty" | "mode"; to: number }
   | { do: "paralogue"; number: number; open: boolean }
   | { do: "avatar"; to: Avatar }
   | { do: "shared"; to: Shared }
@@ -192,8 +267,8 @@ export type Change =
 
 /** Each of these fails with a sentence for the person. */
 export const engine = {
-  start: () => invoke<{ catalog: Catalog; art: Art }>("start"),
-  open: (path: string) => invoke<View>("open", { path }),
+  pictures: () => invoke<Art>("pictures"),
+  open: (path: string) => invoke<Opened>("open", { path }),
   change: (change: Change) => invoke<View>("change", { change }),
   preview: (unit: number, to: number) =>
     invoke<Unit>("preview", { unit, class: to }),

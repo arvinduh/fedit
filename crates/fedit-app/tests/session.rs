@@ -49,17 +49,24 @@ fn unit(session: &Session, number: usize) -> view::Unit {
 }
 
 /// Finds a class by name.
-fn class(name: &str) -> u8 {
-  let classes = fedit_app::Catalog::new().classes;
+fn class(session: &Session, name: &str) -> u16 {
+  let classes = session.catalog().classes;
   let class = classes.iter().find(|class| class.name == name);
   class.expect("class").id
 }
 
 /// Finds an item by name.
-fn item(name: &str) -> u16 {
-  let items = fedit_app::Catalog::new().items;
+fn item(session: &Session, name: &str) -> u16 {
+  let items = session.catalog().items;
   let item = items.iter().find(|item| item.name == name);
   item.expect("item").id
+}
+
+/// Returns the gold.
+fn gold(session: &Session) -> u32 {
+  let purses = session.now().campaign.purses;
+  let purse = purses.iter().find(|purse| purse.money == view::Money::Gold);
+  purse.expect("gold").amount
 }
 
 #[test]
@@ -95,20 +102,20 @@ fn a_stat_stays_above_what_the_class_adds() {
 #[test]
 fn undoing_and_redoing_go_through_every_change() {
   let mut session = open("Chapter0");
-  make(&mut session, r#"{"do":"gold","to":1}"#);
-  make(&mut session, r#"{"do":"gold","to":2}"#);
-  make(&mut session, r#"{"do":"gold","to":2}"#);
+  make(&mut session, r#"{"do":"money","money":"gold","to":1}"#);
+  make(&mut session, r#"{"do":"money","money":"gold","to":2}"#);
+  make(&mut session, r#"{"do":"money","money":"gold","to":2}"#);
   assert!(session.has_changes());
   session.undo();
-  assert_eq!(session.now().campaign.gold, 1, "the same again is no step");
+  assert_eq!(gold(&session), 1, "the same again is no step");
   session.undo();
   assert_eq!(session.steps(), (false, true));
   assert!(!session.has_changes());
   session.redo();
   session.redo();
-  assert_eq!(session.now().campaign.gold, 2);
+  assert_eq!(gold(&session), 2);
   session.undo();
-  make(&mut session, r#"{"do":"gold","to":3}"#);
+  make(&mut session, r#"{"do":"money","money":"gold","to":3}"#);
   assert_eq!(session.steps(), (true, false), "a change ends redoing");
 }
 
@@ -116,7 +123,10 @@ fn undoing_and_redoing_go_through_every_change() {
 fn a_refused_change_changes_nothing() {
   let mut session = open("Chapter0");
   let before = format!("{:?}", session.now());
-  let refused = change(&mut session, r#"{"do":"gold","to":1000000}"#);
+  let refused = change(
+    &mut session,
+    r#"{"do":"money","money":"gold","to":1000000}"#,
+  );
   assert!(refused.is_err());
   let chrom = number(&session, "Chrom");
   let json = format!(r#"{{"do":"skills","unit":{chrom},"skills":[17,17]}}"#);
@@ -136,7 +146,7 @@ fn changing_class_and_back_loses_nothing() {
   let before = unit(&session, chrom);
   // Chrom carries a bow too, which is all that an archer can use.
   for (name, equipped) in [("Archer", 3), ("Cavalier", 0)] {
-    let to = class(name);
+    let to = class(&session, name);
     let json = format!(r#"{{"do":"class","unit":{chrom},"to":{to}}}"#);
     make(&mut session, &json);
     let now = unit(&session, chrom);
@@ -157,7 +167,7 @@ fn changing_class_and_back_loses_nothing() {
 fn only_weapons_get_equipped() {
   let mut session = open("Chapter0");
   let olivia = number(&session, "Olivia");
-  let to = class("Cleric");
+  let to = class(&session, "Cleric");
   let json = format!(r#"{{"do":"class","unit":{olivia},"to":{to}}}"#);
   make(&mut session, &json);
   let now = unit(&session, olivia);
@@ -169,8 +179,10 @@ fn only_weapons_get_equipped() {
 fn a_class_can_be_looked_at_first() {
   let session = open("Chapter0");
   let chrom = number(&session, "Chrom");
-  let archer = session.preview(chrom, class("Archer")).expect("preview");
-  assert_eq!(archer.class, class("Archer"));
+  let archer = session
+    .preview(chrom, class(&session, "Archer"))
+    .expect("preview");
+  assert_eq!(archer.class, class(&session, "Archer"));
   assert_ne!(unit(&session, chrom).class, archer.class);
 }
 
@@ -184,7 +196,7 @@ fn items_stay_in_order_and_equipped() {
   };
   let before = names(&session);
   assert_eq!(before.len(), 4);
-  let spear = item("Silver Lance");
+  let spear = item(&session, "Silver Lance");
   let json =
     format!(r#"{{"do":"give","unit":{chrom},"place":null,"item":{spear}}}"#);
   make(&mut session, &json);
@@ -205,7 +217,7 @@ fn items_stay_in_order_and_equipped() {
 fn a_weapon_can_be_forged_and_made_plain_again() {
   let mut session = open("Chapter0");
   let chrom = number(&session, "Chrom");
-  let sword = item("Silver Sword");
+  let sword = item(&session, "Silver Sword");
   let json =
     format!(r#"{{"do":"give","unit":{chrom},"place":1,"item":{sword}}}"#);
   make(&mut session, &json);
@@ -242,18 +254,18 @@ fn a_weapon_can_be_forged_and_made_plain_again() {
 #[test]
 fn a_convoy_weapon_can_be_forged_and_unforged() {
   let mut session = open("Chapter0");
-  let sword = item("Iron Sword");
+  let sword = item(&session, "Iron Sword");
   let stored = |session: &Session| {
-    let convoy = session.now().convoy;
+    let convoy = session.now().stores.swap_remove(0).items;
     let found = convoy.iter().find(|stored| stored.item == sword);
-    found.map_or(0, |stored| stored.uses)
+    found.map_or(0, |stored| stored.count)
   };
   make(
     &mut session,
-    &format!(r#"{{"do":"store","item":{sword},"to":90}}"#),
+    &format!(r#"{{"do":"store","store":0,"key":"{sword}","to":90}}"#),
   );
   let json = format!(
-    r#"{{"do":"forgeStored","item":{sword},
+    r#"{{"do":"forgeStored","store":0,"key":"{sword}",
       "forge":{{"name":"","might":1,"hit":0,"crit":0}}}}"#
   );
   make(&mut session, &json);
@@ -335,7 +347,7 @@ fn inner_saves() {
     fs::copy(from.join(file), saves.join(file)).expect("copy");
   }
   let mut session = Session::open(saves.join("Chapter0")).expect("open");
-  make(&mut session, r#"{"do":"gold","to":777}"#);
+  make(&mut session, r#"{"do":"money","money":"gold","to":777}"#);
   make(
     &mut session,
     r#"{"do":"shared","to":
@@ -348,7 +360,7 @@ fn inner_saves() {
   session.switch("Chapter1").expect("open the other slot");
   session.switch("Chapter0").expect("open the first again");
   let now = session.now();
-  assert_eq!(now.campaign.gold, 777);
+  assert_eq!(gold(&session), 777);
   assert!(now.shared.expect("shared file").lunatic_plus);
 }
 

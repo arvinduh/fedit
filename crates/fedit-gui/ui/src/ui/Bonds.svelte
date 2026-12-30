@@ -4,7 +4,6 @@
   import { untrack } from "svelte";
   import { bondsOf, S, SUPPORTS } from "../lib/game";
   import { app, go } from "../lib/store.svelte";
-  import { tintOf } from "../lib/tints";
   import Face from "./Face.svelte";
   import Steps from "./Steps.svelte";
 
@@ -19,7 +18,7 @@
 
 {#snippet face(other: number)}
   {@const unit = app.now.units[other]}
-  <button class="face" aria-label="Open {unit.name}" style:--tint={tintOf(unit.character, unit.hair)} onclick={() => go("unit", other)}><Face character={unit.character} name={unit.name} /></button>
+  <button class="face" aria-label="Open {unit.name}" style:--tint={app.tintOf(unit)} onclick={() => go("unit", other)}><Face character={unit.character} name={unit.name} /></button>
 {/snippet}
 
 {#if bonds.length || parents.length}

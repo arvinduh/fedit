@@ -2,7 +2,8 @@
 //!
 //! fedit comes with none of the game's art. It looks for pictures named after
 //! what they show, such as `portraits/chrom.png` or `sprites/lord_chrom.gif`,
-//! and a screen draws a stand-in for those it doesn't find.
+//! and a screen draws a stand-in for those it doesn't find. The other games have
+//! a folder of their own for the same kinds, such as `fates/portraits`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -16,6 +17,9 @@ use fedit_core::paths;
 pub const KINDS: [&str; 5] =
   ["portraits", "faces", "sprites", "items", "skills"];
 
+/// Folders of the games, where Awakening's pictures aren't in one.
+const GAMES: [&str; 3] = ["", "fates/", "echoes/"];
+
 /// Bytes at the start of a picture that tell its format and size.
 const HEADER_LEN: usize = 24;
 
@@ -23,8 +27,8 @@ const HEADER_LEN: usize = 24;
 #[derive(Clone, Debug, Default, serde::Serialize)]
 #[serde(transparent)]
 pub struct Art {
-  /// Pictures by kind, then by name without the ending.
-  kinds: BTreeMap<&'static str, BTreeMap<String, Picture>>,
+  /// Pictures by game and kind, then by name without the ending.
+  kinds: BTreeMap<String, BTreeMap<String, Picture>>,
 }
 
 /// A picture.
@@ -53,9 +57,9 @@ impl Art {
   fn find_in(folders: &[path::PathBuf]) -> Self {
     let mut art = Self::default();
     for folder in folders {
-      for kind in KINDS {
-        let found = art.kinds.entry(kind).or_default();
-        found.extend(pictures_in(&folder.join(kind)));
+      for kind in kinds() {
+        let found = pictures_in(&folder.join(&kind));
+        art.kinds.entry(kind).or_default().extend(found);
       }
     }
     art
@@ -69,7 +73,8 @@ impl Art {
 
   /// Reads a picture, and names its format.
   ///
-  /// Only pictures that were found can be read, whatever `name` says.
+  /// `kind` starts with the game's folder if it has one. Only pictures that were
+  /// found can be read, whatever `name` says.
   #[must_use]
   pub fn read(
     &self,
@@ -98,17 +103,18 @@ impl Art {
   /// Copies the pictures in a folder to another one.
   fn add_to(from: &path::Path, to: &path::Path) -> io::Result<usize> {
     let mut count = 0;
-    for kind in KINDS {
-      let found = pictures_in(&from.join(kind));
+    for kind in kinds() {
+      let found = pictures_in(&from.join(&kind));
       if found.is_empty() {
         continue;
       }
-      fs::create_dir_all(to.join(kind))?;
+      let to = to.join(kind);
+      fs::create_dir_all(&to)?;
       for (_, picture) in found {
         let Some(name) = picture.path.file_name() else {
           continue;
         };
-        fs::copy(&picture.path, to.join(kind).join(name))?;
+        fs::copy(&picture.path, to.join(name))?;
         count += 1;
       }
     }
@@ -120,6 +126,12 @@ impl Art {
 #[must_use]
 pub fn folder() -> path::PathBuf {
   paths::data_dir().join("assets")
+}
+
+/// Lists the folders of every kind of picture in every game.
+fn kinds() -> impl Iterator<Item = String> {
+  let of = |game| KINDS.iter().map(move |kind| format!("{game}{kind}"));
+  GAMES.into_iter().flat_map(of)
 }
 
 /// Lists the pictures in a folder by name. There are none if it can't be read.
@@ -206,7 +218,12 @@ mod tests {
     let (from, to) = (folder_for("adds_from"), folder_for("adds_to"));
     fs::create_dir(from.join("items")).expect("create folder");
     fs::write(from.join("items/iron_sword.gif"), gif(16, 16)).expect("write");
-    assert_eq!(Art::add_to(&from, &to).expect("add"), 1);
-    assert!(!Art::find_in(&[to]).is_empty());
+    fs::create_dir_all(from.join("fates/items")).expect("create folder");
+    fs::write(from.join("fates/items/iron_sword.gif"), gif(20, 20))
+      .expect("write");
+    assert_eq!(Art::add_to(&from, &to).expect("add"), 2);
+    let art = Art::find_in(&[to]);
+    let width = |kind: &str| art.kinds[kind]["iron_sword"].width;
+    assert_eq!((width("items"), width("fates/items")), (16, 20));
   }
 }

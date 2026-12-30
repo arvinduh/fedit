@@ -1,7 +1,7 @@
 <!-- Robin is the player's own, so Robin alone has these. -->
 <script lang="ts">
   import type { Avatar } from "../lib/engine";
-  import { MOST, STATS } from "../lib/game";
+  import { MOST } from "../lib/game";
   import { app } from "../lib/store.svelte";
 
   let { avatar }: { avatar: Avatar } = $props();
@@ -10,6 +10,7 @@
   const set = (change: Partial<Avatar>) =>
     app.change((now) => now.avatar && { do: "avatar", to: { ...now.avatar, ...change } });
 
+  const stats = $derived(app.catalog.stats.map(({ name }) => name));
   const LISTS = [["Build", "build", 3], ["Face", "face", 5], ["Hair", "hair", 5], ["Voice", "voice", 3]] as const;
   const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   /** A leap year, so that February 29 can be chosen. */
@@ -46,8 +47,8 @@
   <div class="head"><h2>Avatar</h2></div>
   <div class="grid">
     <label class={["pick", "text", { fresh: avatar.name !== was.name }]}><span class="quiet">Name</span><input value={avatar.name} disabled={off} maxlength={MOST.name} spellcheck="false" autocomplete="off" onkeydown={key} onchange={rename} /></label>
-    {@render pick("Asset", "asset", numbered(STATS))}
-    {@render pick("Flaw", "flaw", numbered(STATS))}
+    {@render pick("Asset", "asset", numbered(stats))}
+    {@render pick("Flaw", "flaw", numbered(stats))}
     <div class="two">{@render pick("Birthday", "month", numbered(MONTHS, 1))}{@render pick("", "day", numbered(days, 1))}</div>
     {#each LISTS as [label, key, count] (key)}
       <div class={["pick", { wide: count > 3 }]}><span class="quiet">{label}</span><div class="dots" role="radiogroup" aria-label={label}>{#each { length: count }, i}<button role="radio" disabled={off} aria-checked={avatar[key] === i} onclick={() => set({ [key]: i })}>{i + 1}</button>{/each}

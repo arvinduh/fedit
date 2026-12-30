@@ -7,7 +7,6 @@
 <script lang="ts">
   import { changesOf } from "../lib/game";
   import { app, go } from "../lib/store.svelte";
-  import { tintOf } from "../lib/tints";
   import Everyone from "./Everyone.svelte";
   import Sprite from "./Sprite.svelte";
 
@@ -15,26 +14,40 @@
   const arriving = $derived(arrived !== save);
   $effect(() => { arrived = save; });
   const isNew = (x: number) => changesOf(app.now.units[x], app.saved.units[x]) > 0;
-  const fallen = $derived(app.now.fallen);
+  /** Everyone, or army by army. */
+  const armies = $derived.by(() => {
+    const names = app.catalog.armies;
+    if (!names.length) return [{ name: "", units: app.found }];
+    const of = (army: number | null) =>
+      app.found.filter((x) => app.now.units[x].army === army);
+    return [
+      ...names.map((name, army) => ({ name, units: of(army) })),
+      { name: "Not in an army", units: of(null) },
+    ].filter(({ units }) => units.length);
+  });
 </script>
 
 {#if app.table}<Everyone />{:else}
   <div class="army">
     {#key save}
-      <div class={["field", { arriving }]}>
-        {#each app.found as x, n (x)}
-          {@const unit = app.now.units[x]}
-          <button class={["unit", { hit: app.find && n === 0 }]} style:--tint={tintOf(unit.character, unit.hair)} style:--n={n} onclick={() => go("unit", x)}>
-            <span class="stand" data-walker={x}><Sprite {unit} live scale={3} /></span>
-            <b>{unit.name}{#if isNew(x)}<i title="Not saved yet"></i>{/if}</b>
-            <span class="quiet">{app.classOf(unit.class).name}<span class="num lv">{unit.level}</span></span>
-          </button>
-        {:else}<p class="quiet">Nobody called “{app.find}”.</p>{/each}
-      </div>
+      {#each armies as { name, units } (name)}
+        {#if name}<h2>{name}</h2>{/if}
+        <div class={["field", { arriving }]}>
+          {#each units as x, n (x)}
+            {@const unit = app.now.units[x]}
+            <button class={["unit", { hit: app.find && x === app.found[0] }]} title={unit.note} style:--tint={app.tintOf(unit)} style:--n={n} onclick={() => go("unit", x)}>
+              <span class="stand" data-walker={x}><Sprite {unit} live scale={3} /></span>
+              <b>{unit.name}{#if isNew(x)}<i title="Not saved yet"></i>{/if}</b>
+              <span class="quiet">{app.classOf(unit.class).name}<span class="num lv">{unit.level}</span></span>
+            </button>
+          {/each}
+        </div>
+      {/each}
+      {#if !app.found.length}<p class="quiet">Nobody called “{app.find}”.</p>{/if}
     {/key}
     {#if !app.find}
-      {#if fallen.length}<p class="quiet note">Fallen: {fallen.join(", ")}</p>{/if}
-      {#if !app.hasArt}<p class="quiet note">fedit doesn’t come with the game’s pictures. <button onclick={() => app.addArt()}>Add a folder of them</button></p>{/if}
+      {#each app.now.away as { why, names } (why)}<p class="quiet note">{why}: {names.join(", ")}</p>{/each}
+      {#if !app.pictures}<p class="quiet note">fedit doesn’t come with the game’s pictures. <button onclick={() => app.addArt()}>Add a folder of them</button></p>{/if}
     {/if}
   </div>
 {/if}
@@ -53,6 +66,7 @@
   b { position: relative; font-size: 15px; font-weight: 600; letter-spacing: -0.02em; }
   .quiet { white-space: nowrap; } .lv { margin-left: 6px; font-weight: 600; color: var(--ink); }
   i { position: absolute; top: 7px; right: -13px; width: 7px; height: 7px; border-radius: 50%; background: var(--mark); }
+  h2 { margin: 26px 12px 2px; } h2:first-child { margin-top: 0; }
   .note { margin-top: 18px; text-align: center; } .note button { font-weight: 550; color: var(--mark); }
   .arriving .unit { animation: arrive 0.6s var(--spring) calc(var(--n) * 14ms) backwards; }
   @keyframes arrive { from { opacity: 0; transform: translateY(-18px); } }

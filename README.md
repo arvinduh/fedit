@@ -253,8 +253,9 @@ cargo run -p fedit-cli -- repack payload.bin -p preview.bin -o repacked.sav
 
 ### Launch the Desktop App
 
-The desktop app edits _Awakening_ saves. It can't open _Fates_ or _Echoes_ saves
-yet. Build its interface once, and again after changing it, then start the app:
+The desktop app opens the saves of all three games, and offers the edits that
+`fedit` can make in each. Build its interface once, and again after changing it,
+then start the app:
 
 ```bash
 npm ci --prefix crates/fedit-gui/ui
@@ -283,6 +284,10 @@ a `.png`:
 - `items/{item}`: An item's icon (e.g. `falchion.png`), or `items/{kind}` for
   every item of a kind (e.g. `sword.png`).
 - `skills/{skill}`: A skill's icon (e.g. `aether.png`, `hp_plus_5.png`).
+
+These are for _Awakening_. The same folders for the other games go in `fates/` and
+`echoes/` (e.g. `fates/portraits/takumi.png`). Where a unit has no map sprite, as
+in all of _Echoes_, its small picture stands in.
 
 ## Workspace Architecture
 

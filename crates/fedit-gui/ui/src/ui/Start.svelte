@@ -10,7 +10,7 @@
 
 <div class="start">
   <h1>fedit</h1>
-  <p class="quiet">Edits your Fire Emblem Awakening saves. It keeps a copy of a file before it changes it.</p>
+  <p class="quiet">Edits your saves from Fire Emblem Awakening, Fates and Echoes. It keeps a copy of a file before it changes it.</p>
   <button class="open" onclick={() => app.browse()}>Open a folder of saves</button>
   {#if app.recent.length}
     <div class="recent">

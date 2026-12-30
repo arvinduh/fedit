@@ -6,10 +6,14 @@ edition.workspace = true
 [dependencies]
 fedit-awakening.workspace = true
 fedit-core.workspace = true
+fedit-echoes.workspace = true
+fedit-fates.workspace = true
+fedit-save.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+fedit-compress.workspace = true
 serde_json.workspace = true
 
 [lints]

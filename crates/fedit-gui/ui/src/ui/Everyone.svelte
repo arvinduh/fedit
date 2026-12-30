@@ -1,16 +1,22 @@
 <!-- Everyone in a table. Click a cell to change one, a column name to change all. -->
 <script lang="ts">
-  import { canMax, keyName, SHORT, type Key } from "../lib/game";
+  import { canMax, type Key } from "../lib/game";
   import { app, go } from "../lib/store.svelte";
   import Cell from "./Cell.svelte";
   import Sprite from "./Sprite.svelte";
 
-  const KEYS: Key[] = ["level", 0, 1, 2, 3, 4, 5, 6, 7];
+  const { stats, totals, armies } = $derived(app.catalog);
+  const keys: Key[] = $derived(["level", ...stats.keys()]);
   const range = $derived(app.range && app.range.units.length > 1 ? app.range : null);
   const units = $derived(app.now.units);
   const whose = $derived(
     range?.units.length === units.length ? "Everyone" : `${range?.units.length} units`,
   );
+
+  const isOpen = (key: Key) => typeof key !== "number" || app.can("stats");
+  /** Whether a unit is the first of its army in the list. */
+  const isFirst = (x: number, n: number) =>
+    armies.length > 0 && units[x].army !== units[app.found[n - 1]]?.army;
 
   function column(key: Key) {
     const [first] = app.found;
@@ -28,9 +34,9 @@
 <div class="all">
   <div class="sheet">
     <div class="acts quiet">
-      {#if range}<span>{whose}’s {keyName(range.key)}</span><button class="quiet" onpointerdown={(e) => e.preventDefault()} onclick={raise}>Max</button>
+      {#if range}<span>{whose}’s {app.keyName(range.key)}</span>{#if range.key === "level" || units.some(canMax)}<button class="quiet" onpointerdown={(e) => e.preventDefault()} onclick={raise}>Max</button>{/if}
       {:else}
-        <span>Click a column name to change everyone</span>
+        <span>{totals ? "" : "Stats are the points gained, not totals. "}Click a column name to change everyone</span>
         {#if units.some(canMax)}<button class="quiet" onclick={() => app.change({ do: "maxStats", units: app.free, stat: null })}>Max all stats</button>{/if}
         {#if units.some((unit) => app.isWorn(unit))}<button class="quiet" onclick={() => app.change({ do: "refill", units: app.free })}>Refill all weapons</button>{/if}
       {/if}
@@ -38,14 +44,15 @@
     <div class="scroll">
       <table>
         <thead><tr><th class="who"><span class="sr">Unit</span></th><th class="cls">Class</th>
-          {#each KEYS as key (key)}<th><button aria-label="Change everyone’s {keyName(key)}" onclick={() => column(key)}>{typeof key === "number" ? SHORT[key] : keyName(key)}</button></th>{/each}</tr></thead>
+          {#each keys as key (key)}<th><button disabled={!isOpen(key)} aria-label="Change everyone’s {app.keyName(key)}" onclick={() => column(key)}>{typeof key === "number" ? stats[key].short : app.keyName(key)}</button></th>{/each}</tr></thead>
         <tbody>
-          {#each app.found as x (x)}
+          {#each app.found as x, n (x)}
             {@const unit = units[x]}
+            {#if isFirst(x, n)}<tr class="army"><th colspan={keys.length + 2} scope="rowgroup"><h2>{armies[unit.army ?? -1] ?? "Not in an army"}</h2></th></tr>{/if}
             <tr>
               <th class="who" scope="row"><button onclick={() => go("unit", x)}><Sprite {unit} />{unit.name}</button></th>
               <td class={["cls", { fresh: unit.class !== app.saved.units[x].class }]}>{app.classOf(unit.class).name}</td>
-              {#each KEYS as key (key)}<td><Cell {x} {key} /></td>{/each}
+              {#each keys as key (key)}<td><Cell {x} {key} /></td>{/each}
             </tr>
           {/each}
         </tbody>
@@ -63,7 +70,8 @@
   table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
   thead th { position: sticky; top: 0; z-index: 2; height: 34px; background: var(--paper); border-bottom: 1px solid var(--line); font-weight: 400; font-size: 13px; color: var(--ink-2); text-align: left; }
   thead button { width: 100%; height: 100%; padding-right: 12px; text-align: right; }
-  thead button:hover { color: var(--mark); }
+  thead button:hover:not(:disabled) { color: var(--mark); } thead button:disabled { cursor: default; }
+  .army h2 { padding: 22px 0 6px; } .army:first-child h2 { padding-top: 12px; }
   tbody th, td { padding: 0; border-bottom: 1px solid var(--line); font-weight: 400; text-align: left; white-space: nowrap; }
   tbody tr:last-child > * { border: 0; }
   .who { width: 168px; } .cls { width: 140px; color: var(--ink-2); }

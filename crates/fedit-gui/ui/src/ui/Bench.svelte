@@ -5,7 +5,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import type { Carried, Forge, Unit } from "../lib/engine";
-  import { allSteps, fight, KINDS, MOST, MOST_STEPS, partOf, PARTS, PLAIN, STEP, steps, type Part } from "../lib/game";
+  import { allSteps, fight, isArm, KINDS, MOST, MOST_STEPS, partOf, PARTS, PLAIN, STEP, steps, type Part } from "../lib/game";
   import { app } from "../lib/store.svelte";
   import Count from "./Count.svelte";
   import Field from "./Field.svelte";
@@ -32,19 +32,28 @@
   const isWeapon = $derived(item.weapon && item.kind !== "staff");
   const isUsable = $derived(!unit || app.classOf(unit.class).uses.includes(item.kind));
   const isForgeable = $derived(item.forgeable && !off);
-  const upgrades = $derived(allSteps(forge));
-  const result = $derived(unit && isWeapon && isUsable ? fight(unit, item, forge) : null);
+  /** Whether a weapon is forged by steps for each number, or as a whole. */
+  const hasParts = $derived(isWeapon && item.power !== null);
+  const levels = $derived(app.catalog.forgeLevels);
+  const upgrades = $derived(allSteps(forge) + (forge?.level ?? 0));
+  const rank = $derived(unit?.ranks[app.catalog.ranked.indexOf(item.kind)]);
+  const result = $derived(unit && hasParts && isUsable ? fight(unit, item, forge, rank) : null);
   const title = $derived(forge?.name || item.name);
+  /** Where forging has levels, only a weapon that has one can get a name. */
+  const canName = $derived(
+    isForgeable && app.can("forgeNames") && (!levels || !!forge?.level),
+  );
   const HIGHEST: Record<Part, number> = { might: 99, hit: 150, crit: 100 };
   const RESULTS = [["attack", "Attack"], ["hit", "Hit rate"], ["crit", "Crit rate"], ["avoid", "Avoid"]] as const;
   const note = $derived(
     [
       forge?.name ? item.name : (KINDS[item.kind] ?? KINDS.unknown)[0],
-      equipped ? "Equipped" : item.weapon && !isUsable ? "This class can’t use it" : "",
-      isWeapon && !item.forgeable ? "Can’t be forged" : "",
+      equipped ? "Equipped" : isArm(item) && !isUsable ? "This class can’t use it" : "",
+      isWeapon && !item.forgeable && app.can("forge") ? "Can’t be forged" : "",
     ].filter(Boolean).join("\u2002·\u2002"),
   );
-  const change = (to: Partial<Forge>) => onforge({ ...PLAIN, ...forge, ...to });
+  const change = (to: Partial<Forge>) =>
+    onforge({ ...PLAIN, ...forge, ...to, ...(to.level === 0 && { name: "" }) });
 
   // The weapon catches the light when it gets better.
   let shine = $state(0);
@@ -75,29 +84,35 @@
   <header>
     {#key shine}<span class={["art", { shine }]}><Icon item={held.item} size={48} /></span>{/key}
     <div class="who">
-      {#if isForgeable}
-        <input class={{ made: forge }} bind:this={name} maxlength={MOST.weaponName} size={Math.max(6, title.length)} aria-label="Name of this {item.name}" spellcheck="false" autocomplete="off" onchange={rename} onblur={reset} onkeydown={key} />
-      {:else}<strong class={{ made: forge }}>{title}</strong>{/if}
+      {#if canName}
+        <input class={{ made: forge }} bind:this={name} maxlength={app.catalog.forgeNameLen} size={Math.max(6, title.length)} aria-label="Name of this {item.name}" spellcheck="false" autocomplete="off" onchange={rename} onblur={reset} onkeydown={key} />
+      {:else}<strong class={{ made: forge }}>{app.nameOf(held)}</strong>{/if}
       <span class="quiet">{note}</span>
     </div>
     {#if !off}<div class="acts">{@render actions?.()}</div>{/if}
   </header>
 
   <div class="parts">
-    {#if isWeapon}
+    {#if hasParts}
       {#each PARTS as [part, label] (part)}
         {@const value = partOf(item, forge, part)}
         <div class="part">
           {#if isForgeable}
-            <Field id="{id}{part}" {label} {value} was={old ? partOf(item, old.forge, part) : value} max={HIGHEST[part]} onset={(to) => change({ [part]: to - item[part] })} />
+            <Field id="{id}{part}" {label} {value} was={old ? partOf(item, old.forge, part) : value} max={HIGHEST[part]} onset={(to) => change({ [part]: to - partOf(item, null, part) })} />
             <Steps label="Forge {label}" count={MOST_STEPS.part} value={steps(forge, part)} was={steps(old?.forge, part)} onset={(to) => change({ [part]: to * STEP[part] })} />
           {:else}<div class="still"><span class="quiet">{label}</span><b class="num">{value}</b></div>{/if}
         </div>
       {/each}
     {/if}
+    {#if isWeapon && item.forgeable && levels}
+      <div class="part wide">
+        <Field id="{id}level" label="Forged" value={forge?.level ?? 0} was={old ? (old.forge?.level ?? 0) : undefined} plus max={levels} {off} onset={(level) => change({ level })} />
+        <Steps label="Forge" count={levels} value={forge?.level ?? 0} was={old?.forge?.level ?? 0} {off} onset={(level) => change({ level })} />
+      </div>
+    {/if}
     <div class="part">
-      {#if item.uses}<Field id="{id}uses" label="Uses" value={held.uses} was={old?.uses} cap={item.uses} min={1} max={MOST.uses} {off} onset={onuses} />
-      {:else if isWeapon}<div class="still"><span class="quiet">Uses</span><b>∞</b></div>{/if}
+      {#if item.uses}<Field id="{id}uses" label="Uses" value={held.uses} was={old?.uses} cap={item.uses} min={1} max={MOST.uses} off={off || !app.can("uses")} onset={onuses} />
+      {:else if hasParts}<div class="still"><span class="quiet">Uses</span><b>∞</b></div>{/if}
     </div>
   </div>
 
@@ -106,7 +121,7 @@
       {#each RESULTS as [part, label] (part)}<div class="quiet">{label}<b class="num"><Count value={result[part]} /></b></div>{/each}
     </div>
   {/if}
-  {#if upgrades > MOST_STEPS.all}<p class="warn">The shop stops at {MOST_STEPS.all} upgrades. This has {upgrades}.</p>{/if}
+  {#if hasParts && upgrades > MOST_STEPS.all}<p class="warn">The shop stops at {MOST_STEPS.all} upgrades. This has {upgrades}.</p>{/if}
 </div>
 
 <style>
@@ -125,7 +140,7 @@
   .who .quiet { white-space: nowrap; }
   .acts { display: flex; gap: 4px; align-self: flex-start; }
   .parts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
-  .part { display: grid; align-content: start; }
+  .part { display: grid; align-content: start; } .wide { grid-column: span 2; } .parts:not(:has(.part > *)) { display: none; }
   .part :global(.steps) { margin-top: -7px; }
   .still span { display: block; line-height: 19px; }
   .still b { display: block; font-size: 24px; line-height: 1.2; font-weight: 600; letter-spacing: -0.035em; }

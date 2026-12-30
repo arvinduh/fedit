@@ -6,7 +6,7 @@
   import Check from "@lucide/svelte/icons/check";
   import { onMount, tick, untrack } from "svelte";
   import type { Item } from "../lib/engine";
-  import { counted, KINDS, plain, STATS } from "../lib/game";
+  import { counted, isArm, KINDS, plain } from "../lib/game";
   import { app, type Pick } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
   import Sprite from "./Sprite.svelte";
@@ -30,7 +30,7 @@
   const unit = $derived(app.unit);
   const slot = $derived("slot" in pick ? pick.slot : -1);
   const held = $derived(pick.kind === "item" ? unit.items[slot] : undefined);
-  const heldName = $derived(held && (held.forge?.name || app.itemOf(held.item).name));
+  const heldName = $derived(held && app.nameOf(held));
   const equipped = $derived(pick.kind === "skill" ? unit.skills[slot] : undefined);
   const TITLES = {
     class: "Change class",
@@ -39,6 +39,7 @@
     learn: "Learned skills",
     convoy: "Add to the convoy",
   };
+  const canTeach = $derived(app.can("lessons"));
   const NOUNS = {
     class: "class",
     item: "name or type",
@@ -86,26 +87,24 @@
   function items(): Group[] {
     const isConvoy = pick.kind === "convoy";
     const add = (item: Item) =>
-      app.change((now) => {
-        const uses = now.convoy.find((stored) => stored.item === item.id)?.uses ?? 0;
-        return { do: "store", item: item.id, to: uses + Math.max(1, item.uses) };
-      });
+      app.change({ do: "stock", store: app.store, item: item.id });
     const give = (item: Item) => {
       app.places[x] = slot;
       const place = held ? slot : null;
       return app.change({ do: "give", unit: x, place, item: item.id });
     };
-    const isWeapon = (item: Item) => item.weapon && item.kind !== "staff";
+    const noteOf = ({ kind, power }: Item) =>
+      power && kind !== "staff" ? [power.might, power.hit, power.crit] : undefined;
     const option = (item: Item): Option => ({
       id: `i${item.id}`,
       name: item.name,
       item: item.id,
-      note: isWeapon(item) ? [item.might, item.hit, item.crit] : undefined,
+      note: item.weapon ? noteOf(item) : undefined,
       on: held?.item === item.id,
       run: once(() => (isConvoy ? add(item) : give(item))),
     });
-    const all = [...app.items.values()].filter((item) =>
-      has(item.name, ...(KINDS[item.kind] ?? [])),
+    const all = app.catalog.items.filter(
+      (item) => item.free && has(item.name, ...(KINDS[item.kind] ?? [])),
     );
     const group = (title: string, fits: (item: Item) => boolean) => ({
       title,
@@ -119,18 +118,19 @@
     const { name, uses } = app.classOf(unit.class);
     const canUse = (item: Item) => uses.includes(item.kind);
     return [
-      group(`${name} can use`, (item) => item.weapon && canUse(item)),
-      group("Other items", (item) => !item.weapon),
-      group(`${name} can’t use`, (item) => item.weapon && !canUse(item)),
+      group(`${name} can use`, (item) => isArm(item) && canUse(item)),
+      group("Other items", (item) => !isArm(item)),
+      group(`${name} can’t use`, (item) => isArm(item) && !canUse(item)),
     ];
   }
 
   function lessons(): Group[] {
-    const options = [...app.skills.values()]
-      .filter(({ name }) => has(name))
+    const options = app.catalog.skills
+      .filter(({ id, name, free }) => has(name) && ((free && canTeach) || unit.learned.includes(id)))
       .map(({ id, name }) => {
         const on = unit.learned.includes(id);
         const run = () =>
+          canTeach &&
           app.change(
             on
               ? { do: "forget", unit: x, skill: id }
@@ -158,7 +158,7 @@
       on: equipped === id,
       run: once(() => equip(id)),
     });
-    const all = [...app.skills.values()].filter(
+    const all = app.catalog.skills.filter(
       ({ id, name }) => has(name) && (id === equipped || !unit.skills.includes(id)),
     );
     const isLearned = ({ id }: { id: number }) => unit.learned.includes(id);
@@ -166,10 +166,18 @@
       { title: "Learned", options: all.filter(isLearned).map(option) },
       {
         title: "Not learned yet, so choosing one teaches it too",
-        options: all.filter((skill) => !isLearned(skill)).map(option),
+        options: all
+          .filter((skill) => canTeach && skill.free && !isLearned(skill))
+          .map(option),
       },
     ];
   }
+
+  const untaught = $derived(
+    app.catalog.skills
+      .filter(({ id, free }) => free && !unit.learned.includes(id))
+      .map(({ id }) => id),
+  );
 
   const GROUPS = { class: classes, item: items, convoy: items, learn: lessons, skill: skills };
   const groups = $derived(GROUPS[pick.kind]().filter((group) => group.options.length));
@@ -183,11 +191,12 @@
     if (!next) return "Points gained from leveling stay with them.";
     const name = (of: typeof next) => {
       const item = of.equipped === null ? undefined : of.items[of.equipped];
-      return item && (item.forge?.name || app.itemOf(item.item).name);
+      return item && app.nameOf(item);
     };
     const weapon = name(next);
     const old = name(unit);
-    const spare = STATS.filter((_, i) => next.stats[i] > counted(next, i));
+    const names = app.catalog.stats.map((stat) => stat.name);
+    const spare = names.filter((_, i) => next.stats[i] > counted(next, i));
     const parts = [
       weapon !== old && (weapon ? `Equips ${weapon}` : `Can’t use ${old}`),
       next.level < unit.level && `Level ${next.level} is the highest`,
@@ -263,7 +272,7 @@
   <div class="top">
     <h2>{heldName ? `Swap ${heldName}` : TITLES[pick.kind]}</h2>
     <input bind:this={input} bind:value={text} placeholder="Find a {NOUNS[pick.kind]}" aria-label="Find a {NOUNS[pick.kind]}" autocomplete="off" spellcheck="false" onkeydown={key} />
-    {#if pick.kind === "learn" && unit.learned.length < app.skills.size}<button class="chip" onclick={() => app.change({ do: "learn", unit: x, skills: [...app.skills.keys()] })}>Learn all</button>{/if}
+    {#if pick.kind === "learn" && canTeach && untaught.length}<button class="chip" onclick={() => app.change({ do: "learn", unit: x, skills: untaught })}>Learn all</button>{/if}
     {#if equipped !== undefined}<button class="chip" onclick={once(() => app.change({ do: "skills", unit: x, skills: unit.skills.filter((_, i) => i !== slot) }))}>Take off {app.skillOf(equipped).name}</button>{/if}
     <button class="chip" onclick={() => app.close()}>{pick.kind === "learn" ? "Done" : "Cancel"}</button>
   </div>
@@ -294,7 +303,6 @@
   .top { display: flex; align-items: center; gap: 14px; padding: 18px 28px 0 40px; }
   input { flex: 0 1 240px; margin-left: auto; height: 32px; padding: 0 12px; border-radius: 9px; background: var(--well); transition: box-shadow 0.14s; }
   input:focus { box-shadow: 0 0 0 1.5px var(--mark); }
-  h2 { white-space: nowrap; }
   .effect { padding: 6px 40px 0; }
   .list { position: relative; flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 4px 32px 32px; }
   h3 { display: flex; justify-content: space-between; padding: 16px 8px 8px; font-weight: 400; }

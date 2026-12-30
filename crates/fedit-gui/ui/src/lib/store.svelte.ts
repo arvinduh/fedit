@@ -2,19 +2,23 @@
 import { tick } from "svelte";
 import {
   engine,
+  type Ability,
   type Art,
   type Catalog,
   type Change,
   type Class,
   type Item,
+  type Forge,
   type Kind,
+  type Opened,
   type Skill,
   type Slot,
   type Unit,
   type View,
   type World,
 } from "./engine";
-import { changes, clamp, highOf, lowOf, MOST, plain, share, type Key } from "./game";
+import { capOf, changes, clamp, lowOf, plain, share, type Key } from "./game";
+import { tintOf } from "./tints";
 
 export type Place = "army" | "unit" | "convoy" | "save";
 /** A choice being made: a class, or what goes in an item or skill slot. */
@@ -28,26 +32,50 @@ export interface Range { key: Key; from: number; units: number[] }
 
 const NOTHING: World = {
   units: [],
-  fallen: [],
+  away: [],
   bonds: [],
-  convoy: [],
+  stores: [],
   forged: [],
   campaign: {
     chapter: "",
     title: "",
-    gold: 0,
-    renown: 0,
+    route: null,
+    purses: [],
     seconds: 0,
     difficulty: 0,
-    casual: false,
+    difficultyName: "",
+    mode: null,
     difficultyHeld: null,
     modeHeld: null,
     paraloguesHeld: null,
     paralogues: [],
+    facts: [],
+    cleared: [],
   },
   avatar: null,
   shared: null,
   problems: [],
+};
+
+const NO_CATALOG: Catalog = {
+  game: "awakening",
+  can: [],
+  stats: [],
+  totals: true,
+  statLimit: 0,
+  ranked: [],
+  ranks: [],
+  armies: [],
+  difficulties: [],
+  modes: [],
+  carried: 0,
+  equipped: 0,
+  stored: 0,
+  forgeLevels: 0,
+  forgeNameLen: 0,
+  classes: [],
+  items: [],
+  skills: [],
 };
 
 const RECENT = "recent";
@@ -57,6 +85,8 @@ const MESSAGE_MS = 9000;
 
 export const still = () =>
   matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const KINDS_OF_PICTURE: Kind[] = ["portraits", "faces", "sprites", "items", "skills"];
 
 const byId = <T extends { id: number }>(list: T[]) =>
   new Map(list.map((entry) => [entry.id, entry]));
@@ -91,6 +121,8 @@ class App {
   /** Which way the last move between units went, for the portrait. */
   way = $state(0);
   table = $state(false);
+  /** The convoy that is shown, for a game in which each army has its own. */
+  store = $state(0);
   pick = $state.raw<Pick | null>(null);
   /** A class being pointed at but not chosen, and the unit as it would be. */
   pointed = $state<number | null>(null);
@@ -107,10 +139,12 @@ class App {
   /** What to do once the person has decided about unsaved changes. */
   asking = $state.raw<(() => void) | null>(null);
 
-  classes = $state.raw(new Map<number, Class>());
-  items = $state.raw(new Map<number, Item>());
-  skills = $state.raw(new Map<number, Skill>());
-  art = $state.raw<Partial<Art>>({});
+  /** Names and numbers of the open save's game. */
+  catalog = $state.raw(NO_CATALOG);
+  classes = $derived(byId(this.catalog.classes));
+  items = $derived(byId(this.catalog.items));
+  skills = $derived(byId(this.catalog.skills));
+  art = $state.raw<Art>({});
 
   unit = $derived(this.now.units[this.sel]);
   before = $derived(this.saved.units[this.sel]);
@@ -136,8 +170,12 @@ class App {
     });
   });
   count = $derived(Math.max(1, changes(this.now, this.saved)));
-  hasArt = $derived(
-    Object.values(this.art).some((kind) => Object.keys(kind).length > 0),
+  /** How many pictures of this game the person has added. */
+  pictures = $derived(
+    KINDS_OF_PICTURE.reduce(
+      (count, kind) => count + Object.keys(this.art[this.#folder(kind)] ?? {}).length,
+      0,
+    ),
   );
 
   #queue: Promise<unknown> = Promise.resolve();
@@ -145,40 +183,54 @@ class App {
   #stamp = 0;
   #hush = 0;
 
+  can = (what: Ability) => this.catalog.can.includes(what);
   classOf(id: number): Class {
     const none = { id, name: "Unknown class", slug: "", male: true, female: true };
     return this.classes.get(id) ?? { ...none, uses: [] };
   }
   itemOf(id: number): Item {
-    const none = { id, name: `Item ${id}`, slug: "", kind: "unknown", uses: 0 };
-    const zero = { might: 0, hit: 0, crit: 0, weapon: false, forgeable: false };
-    return this.items.get(id) ?? { ...none, ...zero };
+    const none = { id, name: "Unknown item", slug: "", kind: "unknown", uses: 0 };
+    const not = { power: null, weapon: false, forgeable: false, free: false };
+    return this.items.get(id) ?? { ...none, ...not };
   }
   skillOf(id: number): Skill {
-    return this.skills.get(id) ?? { id, name: `Skill ${id}`, slug: "" };
+    const name = this.catalog.equipped ? "Unknown skill" : "Unknown art";
+    return this.skills.get(id) ?? { id, name, slug: "", free: false };
+  }
+  /** What an item is called: its own name, or that of what it was made from. */
+  nameOf({ item, forge }: { item: number; forge: Forge | null }): string {
+    const level = forge?.level ? ` +${forge.level}` : "";
+    return forge?.name || this.itemOf(item).name + level;
+  }
+  keyName(key: Key): string {
+    if (typeof key === "number") return this.catalog.stats[key].name;
+    return key === "level" ? "Level" : "Exp";
+  }
+  tintOf = (unit: Unit) => tintOf(this.catalog.game, unit.character, unit.hair);
+  /** The other games have a folder of their own for the same kinds. */
+  #folder(kind: Kind): string {
+    const { game } = this.catalog;
+    return game === "awakening" ? kind : `${game}/${kind}`;
   }
   /** Finds a picture that the person has added. */
   picture(kind: Kind, name: string) {
-    const size = this.art[kind]?.[name];
-    return size && { ...size, src: `${this.#base}${kind}/${name}?${this.#stamp}` };
+    const folder = this.#folder(kind);
+    const size = this.art[folder]?.[name];
+    return size && { ...size, src: `${this.#base}${folder}/${name}?${this.#stamp}` };
   }
+
+  /** Finds a small picture of a character, or takes the large one. */
+  face = (character: string) =>
+    this.picture("faces", character) ?? this.picture("portraits", character);
 
   async start() {
     this.#base = engine.art();
-    const { catalog, art } = await engine.start();
-    this.#learn(catalog);
-    this.art = art;
+    this.art = await engine.pictures();
     void engine.onDrop((path) => this.leave(() => this.load(path)));
     void engine.onLeave(() => this.leave(() => void engine.close()));
     if (this.recent[0]) await this.load(this.recent[0], true);
     this.ready = true;
   }
-  #learn(catalog: Catalog) {
-    this.classes = byId(catalog.classes);
-    this.items = byId(catalog.items);
-    this.skills = byId(catalog.skills);
-  }
-
   /** Opens a folder or a save. */
   async load(path: string, quietly = false) {
     this.close();
@@ -188,6 +240,7 @@ class App {
       return;
     }
     this.sel = 0;
+    this.store = 0;
     this.places = {};
     this.range = null;
     this.find = "";
@@ -226,7 +279,7 @@ class App {
    * Asks the engine for something, one thing at a time and in order. Says why
    * if it can't be done. Returns whether it was.
    */
-  #ask(act: () => Promise<View | null>, quietly = false): Promise<boolean> {
+  #ask(act: () => Promise<Opened | View | null>, quietly = false): Promise<boolean> {
     const done = this.#queue.then(act).then(
       (view) => {
         if (view) this.#show(view);
@@ -240,7 +293,8 @@ class App {
     this.#queue = done;
     return done;
   }
-  #show(view: View) {
+  #show(view: Opened | View) {
+    if ("catalog" in view) this.catalog = view.catalog;
     this.now = share(this.now, view.now);
     // The files hold what is shown now, unless there were changes.
     if (view.saved) this.saved = share(this.now, view.saved);
@@ -318,18 +372,22 @@ class App {
     }
     return this.change({ do: key, units: free, to });
   }
+  /** Whether a number of a unit can be changed. */
+  isFree = (unit: Unit, key: Key) =>
+    !unit.locked && (typeof key !== "number" || this.can("stats"));
   /** Raises a number to its highest, without lowering any. */
   async raise(units: number[], key: Key) {
     const free = units.filter((x) => !this.now.units[x].locked);
     if (typeof key === "number") {
       return this.change({ do: "maxStats", units: free, stat: key });
     }
-    const all = free.map((x) => highOf(this.now.units[x], key));
+    const all = free.map((x) => capOf(this.now.units[x], key) ?? 0);
     return this.change({ do: key, units: free, to: Math.max(...all) });
   }
+  /** The lowest a number can be, and the highest it should be. */
   bounds(x: number, key: Key): [low: number, high: number] {
     const unit = this.now.units[x];
-    return [lowOf(unit, key), highOf(unit, key)];
+    return [lowOf(unit, key), capOf(unit, key) ?? this.catalog.statLimit];
   }
   /** Units that fedit can change. */
   free = $derived(
@@ -338,9 +396,10 @@ class App {
   /** Whether a unit carries something that isn't as good as new. */
   isWorn(unit: Unit): boolean {
     const isWorn = unit.items.some(({ item, uses }) => uses < this.itemOf(item).uses);
-    return isWorn && !unit.locked;
+    return isWorn && !unit.locked && this.can("uses");
   }
-  hasRoom = (unit: Unit) => unit.items.length < MOST.carried && !unit.locked;
+  hasRoom = (unit: Unit) =>
+    unit.items.length < this.catalog.carried && !unit.locked && this.can("items");
 }
 export const app = new App();
 

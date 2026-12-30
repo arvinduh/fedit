@@ -7,22 +7,18 @@ use std::fs;
 use std::path;
 use std::time;
 
-use fedit_awakening::GlobalSave;
-use fedit_core::SaveFile;
 use fedit_core::SaveSet;
 use fedit_core::SlotKind;
 use fedit_core::SlotSummary;
 
+use crate::catalog::Catalog;
 use crate::change::Change;
-use crate::change::State;
 use crate::error::Error;
+use crate::state::State;
 use crate::view;
 
 /// Most changes that can be undone.
 const MOST_STEPS: usize = 500;
-
-/// Name of the file that all slots share.
-const SHARED_FILE: &str = "Global";
 
 /// A slot in the open folder.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -62,6 +58,17 @@ pub struct View {
   pub redo: bool,
 }
 
+/// What a screen gets when it opens a save.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+  /// Names and numbers of the save's game.
+  pub catalog: Catalog,
+  /// The folder and the save.
+  #[serde(flatten)]
+  pub view: View,
+}
+
 /// An open save folder.
 #[derive(Debug)]
 pub struct Session {
@@ -82,11 +89,13 @@ pub struct Session {
 impl Session {
   /// Opens a folder of saves, or one save and the folder it is in.
   ///
-  /// A folder opens at the slot that was written last.
+  /// A folder opens at the slot that was written last, of those that fedit can
+  /// open.
   ///
   /// # Errors
   ///
-  /// Fails if there is nothing to open, or if it isn't an Awakening save.
+  /// Fails if there is nothing to open, or if the save is of a kind that fedit
+  /// can't open.
   pub fn open(path: impl AsRef<path::Path>) -> Result<Self, Error> {
     let (set, file) = SaveSet::open_path(path)?;
     // By the minute, since a copied folder has its files moments apart.
@@ -99,10 +108,13 @@ impl Session {
     let chosen =
       file.and_then(|file| slots().find(|slot| slot.filename == file));
     // Of slots from the same minute, the first in the list is chosen.
-    let latest = || slots().rev().max_by_key(written);
+    let latest = || {
+      let slots = slots().rev();
+      slots.max_by_key(|slot| (slot.game.is_some(), written(slot)))
+    };
     let slot = chosen.or_else(latest).ok_or(Error::NoSlots)?;
     let file = slot.filename.clone();
-    let state = load(&set, &file)?;
+    let state = State::load(&set, &file)?;
     Ok(Self {
       set,
       file,
@@ -128,7 +140,22 @@ impl Session {
     Ok(())
   }
 
-  /// Describes everything a screen shows, after opening or saving.
+  /// Lists the names and numbers of the open save's game.
+  #[must_use]
+  pub fn catalog(&self) -> Catalog {
+    self.now.catalog()
+  }
+
+  /// Describes everything a screen shows, after opening.
+  #[must_use]
+  pub fn opened(&self) -> Opened {
+    Opened {
+      catalog: self.catalog(),
+      view: self.view(),
+    }
+  }
+
+  /// Describes everything a screen shows, after saving.
   #[must_use]
   pub fn view(&self) -> View {
     View {
@@ -176,19 +203,19 @@ impl Session {
   /// Describes the save as it is now.
   #[must_use]
   pub fn now(&self) -> view::World {
-    view::World::new(&self.now.save, self.now.shared.as_ref())
+    self.now.world()
   }
 
   /// Describes the save as it is in the files.
   #[must_use]
   pub fn saved(&self) -> view::World {
-    view::World::new(&self.saved.save, self.saved.shared.as_ref())
+    self.saved.world()
   }
 
   /// Returns whether the files hold something else.
   #[must_use]
   pub fn has_changes(&self) -> bool {
-    self.now.shared != self.saved.shared || !is_same(&self.now, &self.saved)
+    !self.now.is_same(&self.saved)
   }
 
   /// Returns whether there is something to undo, and to redo.
@@ -205,7 +232,7 @@ impl Session {
   pub fn change(&mut self, change: &Change) -> Result<(), Error> {
     let mut next = self.now.clone();
     next.make(change)?;
-    if next.shared == self.now.shared && is_same(&next, &self.now) {
+    if next.is_same(&self.now) {
       self.now = next;
       return Ok(());
     }
@@ -222,11 +249,10 @@ impl Session {
   /// # Errors
   ///
   /// Fails if the unit can't have the class.
-  pub fn preview(&self, unit: usize, class: u8) -> Result<view::Unit, Error> {
+  pub fn preview(&self, unit: usize, class: u16) -> Result<view::Unit, Error> {
     let mut next = self.now.clone();
     next.make(&Change::Class { unit, to: class })?;
-    let (id, unit) = next.unit(unit)?;
-    Ok(view::Unit::new(&next.save, id, unit))
+    next.describe(unit)
   }
 
   /// Takes back the last change.
@@ -249,16 +275,8 @@ impl Session {
   ///
   /// Fails if a file can't be written. The old file is still there then.
   pub fn save(&mut self) -> Result<(), Error> {
-    if !is_same(&self.now, &self.saved) {
-      self.set.save_slot(&self.file, &self.now.save)?;
-      self.saved.save = self.now.save.clone();
-    }
-    if let Some(shared) = &self.now.shared
-      && self.now.shared != self.saved.shared
-    {
-      self.set.save_global(shared)?;
-      self.saved.shared.clone_from(&self.now.shared);
-    }
+    self.now.write(&self.saved, &self.set, &self.file)?;
+    self.saved.clone_from(&self.now);
     // The list of slots tells the play time and the chapter.
     self.set = SaveSet::open_dir(self.set.dir())?;
     Ok(())
@@ -289,24 +307,4 @@ impl Slot {
 /// Returns whether a file holds a playthrough.
 fn is_slot(slot: &SlotSummary) -> bool {
   matches!(slot.kind, SlotKind::Chapter(_) | SlotKind::Map(_))
-}
-
-/// Returns whether two states hold the same slot.
-///
-/// The order in which skills were learned doesn't get into the file.
-fn is_same(a: &State, b: &State) -> bool {
-  a.save == b.save
-    || matches!((a.save.to_bytes(), b.save.to_bytes()), (Ok(a), Ok(b)) if a == b)
-}
-
-/// Reads a slot, and the file that all slots share if it can be read.
-fn load(set: &SaveSet, file: &str) -> Result<State, Error> {
-  let path = set.dir().join(file);
-  let bytes =
-    fs::read(&path).map_err(|source| fedit_core::Error::Io { path, source })?;
-  let save = SaveFile::from_bytes(&bytes)?.into_awakening()?;
-  let shared: Option<GlobalSave> = set
-    .find_slot(SHARED_FILE)
-    .and_then(|_| set.load_global().ok());
-  Ok(State::new(save, shared))
 }
