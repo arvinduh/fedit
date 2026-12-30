@@ -533,7 +533,8 @@ fn an_overfull_convoy_can_only_get_emptier() {
 fn a_unit_cannot_hold_what_its_slots_cannot_store() {
   let mut old = sample();
   old.convoy = vec![(Item::Vulnerary.id().0, 0, 99, 1)];
-  let mut save = open(&old);
+  let save = Save::from_container(&old.container());
+  let mut save = save.expect("odd values open too");
   let potion = save.convoy()[0].held();
   let refused = save.edit(|draft| draft.unit(TAKUMI)?.give(potion).map(drop));
   assert!(

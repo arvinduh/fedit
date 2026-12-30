@@ -18,7 +18,7 @@ pub enum Ending {
   Avatar { name: &'static str },
 }
 
-/// A unit to write. Fields left at their default are written as zeros.
+/// A unit to write. Most fields left at their default are written as zeros.
 #[derive(Clone)]
 pub struct Unit {
   pub character: u16,
@@ -53,7 +53,7 @@ impl Default for Unit {
       seals: 0,
       einherjar: false,
       gained: [0; 8],
-      weapon_exp: [0; 8],
+      weapon_exp: [1; 8],
       hp: 0,
       position: (0xFF, 0xFF),
       equipped: [0; 5],

@@ -120,8 +120,7 @@ pub struct EditArgs {
   /// Lock an unlocked paralogue (Awakening, can be repeated).
   #[arg(long, value_name = "NUMBER")]
   pub lock_paralogue: Vec<u8>,
-  /// New play time, up to 999:59:59, as "hh:mm:ss" or total seconds
-  /// (Awakening).
+  /// New play time, up to 999:59:59, as "hh:mm:ss" or total seconds.
   #[arg(long)]
   pub play_time: Option<String>,
   /// Where and how to write the save.
@@ -192,14 +191,8 @@ impl EditArgs {
           .map(|&number| fedit_awakening::Edit::Paralogue { number, state }),
       );
     }
-    if let Some(ref input) = self.play_time {
-      let time = parse_play_time(input).ok_or_else(|| {
-        error::Error::InvalidPlayTime {
-          input: input.clone(),
-        }
-      })?;
-      edits.push(fedit_awakening::Edit::PlayTime(time));
-    }
+    let time = self.new_play_time()?;
+    edits.extend(time.map(fedit_awakening::Edit::PlayTime));
     Ok(edits)
   }
 
@@ -220,6 +213,8 @@ impl EditArgs {
     if let Some(arg) = self.mode {
       edits.push(fedit_fates::Edit::Mode(arg.fates()));
     }
+    let time = self.new_play_time()?;
+    edits.extend(time.map(fedit_fates::Edit::PlayTime));
     Ok(edits)
   }
 
@@ -246,23 +241,37 @@ impl EditArgs {
         options::require(game, "--difficulty", &arg, arg.echoes())?;
       edits.push(fedit_echoes::Edit::Difficulty(difficulty));
     }
+    let time = self.new_play_time()?;
+    edits.extend(time.map(fedit_echoes::Edit::PlayTime));
     Ok(edits)
+  }
+
+  /// Reads the new play time, if there is one.
+  fn new_play_time(
+    &self,
+  ) -> Result<Option<fedit_save::PlayTime>, error::Error> {
+    let input = self.play_time.as_ref();
+    let time = input.map(|input| {
+      parse_play_time(input).ok_or_else(|| error::Error::InvalidPlayTime {
+        input: input.clone(),
+      })
+    });
+    time.transpose()
   }
 
   /// Lists the options that only work on Awakening saves so far, with whether
   /// each was used.
-  const fn only_awakening(&self) -> [(&'static str, bool); 4] {
+  const fn only_awakening(&self) -> [(&'static str, bool); 3] {
     [
       ("--avatar-name", self.avatar_name.is_some()),
       ("--unlock-paralogue", !self.unlock_paralogue.is_empty()),
       ("--lock-paralogue", !self.lock_paralogue.is_empty()),
-      ("--play-time", self.play_time.is_some()),
     ]
   }
 }
 
 /// Parses a duration, as "hh:mm:ss" or whole seconds.
-fn parse_play_time(s: &str) -> Option<fedit_awakening::PlayTime> {
+fn parse_play_time(s: &str) -> Option<fedit_save::PlayTime> {
   let parts = s
     .split(':')
     .map(|part| part.parse().ok())
@@ -274,7 +283,7 @@ fn parse_play_time(s: &str) -> Option<fedit_awakening::PlayTime> {
     }
     _ => return None,
   };
-  Some(fedit_awakening::PlayTime::from_secs(secs))
+  Some(fedit_save::PlayTime::from_secs(secs))
 }
 
 #[cfg(test)]
@@ -283,7 +292,7 @@ mod tests {
 
   #[test]
   fn test_play_time_parsing() {
-    let secs = |s| parse_play_time(s).map(fedit_awakening::PlayTime::as_secs);
+    let secs = |s| parse_play_time(s).map(fedit_save::PlayTime::as_secs);
     assert_eq!(secs("90"), Some(90));
     assert_eq!(secs("150:01:02"), Some(540_062));
     assert_eq!(secs("999:59:59"), Some(3_599_999));

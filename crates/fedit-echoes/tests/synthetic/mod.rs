@@ -181,6 +181,7 @@ impl Save {
   /// Writes the preview header.
   pub fn preview(&self) -> Vec<u8> {
     let mut preview = vec![7; PREVIEW_LEN];
+    preview[0x05..0x09].copy_from_slice(&self.frames.to_le_bytes());
     preview[0x0F] = self.difficulty;
     preview
   }

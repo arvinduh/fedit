@@ -10,6 +10,7 @@ use fedit_fates::chapter;
 use fedit_fates::character;
 use fedit_fates::class;
 use fedit_fates::item;
+use fedit_fates::stat;
 use fedit_fates::unit;
 use fedit_save;
 
@@ -176,7 +177,7 @@ fn reads_a_unit() {
   assert_eq!(unit.class(), class::ClassId(45), "class");
   assert_eq!((unit.level(), unit.exp()), (12, 67), "level");
   assert!(unit.is_einherjar(), "einherjar");
-  let gained = unit::Stats {
+  let gained = stat::Stats {
     hp: 9,
     strength: 8,
     magic: 7,
@@ -187,7 +188,7 @@ fn reads_a_unit() {
     resistance: -2,
   };
   assert_eq!(unit.gained_stats(), gained, "gained stats");
-  assert_eq!(unit.statue_stats(), unit::Stats::default(), "statue stats");
+  assert_eq!(unit.statue_stats(), stat::Stats::default(), "statue stats");
   let weapon_exp = unit::WeaponExp {
     sword: 10,
     lance: 20,

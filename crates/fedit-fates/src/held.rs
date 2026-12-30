@@ -116,6 +116,39 @@ impl HeldItem {
     self
   }
 
+  /// Returns the same item, equipped.
+  pub(crate) const fn equipped(mut self) -> Self {
+    self.is_equipped = true;
+    self
+  }
+
+  /// Returns the same item with another name, or without one.
+  pub(crate) const fn with_name(
+    mut self,
+    name: Option<weapon_name::WeaponNameId>,
+  ) -> Self {
+    self.name = match name {
+      Some(name) => name.reference(),
+      None => 0,
+    };
+    self
+  }
+
+  /// Returns the same item with another number of uses left.
+  ///
+  /// Fails if it isn't known to count its uses.
+  pub(crate) const fn with_uses(
+    mut self,
+    uses: u8,
+  ) -> Result<Self, error::Error> {
+    if self.full_uses().is_none() {
+      let item = self.item;
+      return Err(error::Error::NoUses { item });
+    }
+    self.forge_or_uses = uses;
+    Ok(self)
+  }
+
   /// Returns the same weapon with another forge level.
   pub(crate) const fn with_forge_level(
     mut self,
@@ -154,6 +187,20 @@ impl HeldItem {
     match self.item().known() {
       Some(item) => item.forge_limit(),
       None => None,
+    }
+  }
+
+  /// Returns how many uses it has when it is new, or `None` if it isn't known
+  /// to count them.
+  #[must_use]
+  pub const fn full_uses(&self) -> Option<u8> {
+    let uses = match self.item().known() {
+      Some(item) => item.full_uses(),
+      None => None,
+    };
+    match uses {
+      Some(0) => None,
+      uses => uses,
     }
   }
 

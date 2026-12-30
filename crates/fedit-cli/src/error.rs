@@ -73,6 +73,14 @@ pub enum Error {
     /// Name as typed.
     name: String,
   },
+  /// Name isn't one of those that an option takes.
+  #[error("there is no '{name}'. Use one of: {names}")]
+  NoSuchName {
+    /// Name as typed.
+    name: String,
+    /// Those that there are.
+    names: String,
+  },
   /// Edit would remove more items than there are.
   #[error("entry {entry} of the convoy only has {quantity}")]
   NotThatMany {
@@ -80,6 +88,14 @@ pub enum Error {
     entry: usize,
     /// How many there are.
     quantity: u8,
+  },
+  /// Edit was for a convoy entry, but didn't say what to change.
+  #[error(
+    "nothing to change about entry {entry}. Use --uses, --forge or --weapon-name"
+  )]
+  NothingToChange {
+    /// Place in the convoy.
+    entry: usize,
   },
   /// Edit was for a convoy, but not for a certain one.
   #[error("each army has its own convoy. Pick one with --army")]

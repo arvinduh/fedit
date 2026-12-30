@@ -8,6 +8,7 @@
 //! An [`Edit`] is one of those changes as a value. Suggested fixes are given as
 //! values, so that a program can show them before making them.
 
+use fedit_save;
 use fedit_save::edit;
 use fedit_save::problem;
 
@@ -20,12 +21,15 @@ use crate::error;
 use crate::held;
 use crate::roster::UnitId;
 use crate::save::Save;
+use crate::stat;
 
 /// One change to a save, as a value.
 ///
 /// [`draft::Draft::make`] makes it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Edit {
+  /// Sets the play time, up to 999:59:59.
+  PlayTime(fedit_save::PlayTime),
   /// Sets the difficulty.
   Difficulty(campaign::Difficulty),
   /// Sets the money that both armies share, up to 999 gold and 9,999 silver
@@ -44,6 +48,13 @@ pub enum UnitEdit {
   Level(u8),
   /// Sets the experience towards the next level, up to 99.
   Exp(u8),
+  /// Sets the points gained in a stat, up to 52. The current HP changes with
+  /// those in HP.
+  Growth(stat::StatKind, u8),
+  /// Sets the number of battles fought.
+  Battles(u16),
+  /// Sets the number of battles won.
+  Victories(u16),
 }
 
 /// A change to a convoy, as a value.

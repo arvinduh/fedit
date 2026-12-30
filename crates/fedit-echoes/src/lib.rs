@@ -26,6 +26,7 @@ mod named;
 pub mod preview;
 pub mod roster;
 pub mod save;
+pub mod stat;
 pub mod unit;
 
 pub use army::Army;
@@ -52,4 +53,5 @@ pub use item::Item;
 pub use roster::Group;
 pub use roster::UnitId;
 pub use save::Save;
+pub use stat::StatKind;
 pub use unit::Unit;

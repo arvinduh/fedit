@@ -8,6 +8,7 @@ use std::sync;
 
 use fedit_compress;
 use fedit_save;
+use fedit_save::text;
 
 use crate::campaign;
 use crate::character;
@@ -40,8 +41,8 @@ pub struct Save {
   pub(crate) convoy: Vec<convoy::ConvoyItem>,
   /// Names the player gave forged weapons.
   weapon_names: Vec<weapon_name::WeaponName>,
-  /// Names of items that this edit took, which may not be needed anymore. It is
-  /// empty between edits.
+  /// Names that this edit took from an item, which may not be needed anymore. It
+  /// is empty between edits.
   pub(crate) loose_names: Vec<weapon_name::WeaponNameId>,
   /// The index, and every block that isn't understood yet.
   frame: fedit_save::Frame,
@@ -209,6 +210,45 @@ impl Save {
     }
   }
 
+  /// Returns an item with another custom name, or without one.
+  ///
+  /// The name goes into the list of names, unless nothing else has the item's
+  /// old one. That one changes instead.
+  pub(crate) fn name_item(
+    &mut self,
+    held: held::HeldItem,
+    name: Option<&str>,
+  ) -> Result<held::HeldItem, error::Error> {
+    let item = held.item();
+    let old = held.name_id();
+    let Some(name) = name else {
+      self.loose_names.extend(old);
+      return Ok(held.with_name(None));
+    };
+    let is_weapon = held.forge_limit().is_some();
+    let text = text::Text::new(name).filter(|_| is_weapon);
+    let text = text.ok_or(error::Error::CannotName { item })?;
+    let used: Vec<_> =
+      self.items().filter_map(|(of, _)| of.name_id()).collect();
+    let is_shared = used.iter().filter(|id| Some(**id) == old).count() > 1;
+    let mut names = self.weapon_names.iter_mut();
+    let own = names.find(|name| Some(name.id()) == old && !is_shared);
+    if let Some(own) = own {
+      own.rename(text);
+      return Ok(held);
+    }
+    // An item can refer to a name that isn't there, so both count as used.
+    let listed = self.weapon_names.iter().map(weapon_name::WeaponName::id);
+    let used: Vec<_> = used.into_iter().chain(listed).collect();
+    let id = weapon_name::WeaponNameId::next_free(&used);
+    let id = id.ok_or(error::Error::TooManyNames)?;
+    self.loose_names.extend(old);
+    let place = self.weapon_names.partition_point(|name| name.id().0 < id.0);
+    let name = weapon_name::WeaponName::new(id, text);
+    self.weapon_names.insert(place, name);
+    Ok(held.with_name(Some(id)))
+  }
+
   /// Returns every item that units carry or the convoy stores, with how many
   /// there are of it.
   pub(crate) fn items(&self) -> impl Iterator<Item = (held::HeldItem, u32)> {
@@ -226,8 +266,8 @@ impl Save {
     alike.map(|(_, count)| count).sum()
   }
 
-  /// Drops the names of items that were taken, if nothing has them anymore, as
-  /// the game does.
+  /// Drops the names that were taken from an item, if nothing has them anymore,
+  /// as the game does.
   pub(crate) fn drop_loose_names(&mut self) {
     for id in std::mem::take(&mut self.loose_names) {
       let is_used = self.items().any(|(item, _)| item.name_id() == Some(id));

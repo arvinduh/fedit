@@ -13,6 +13,7 @@ use crate::class;
 use crate::error;
 use crate::held;
 use crate::roster;
+use crate::stat;
 
 /// Layout of the whole record.
 const LAYOUT: u8 = 0x15;
@@ -29,32 +30,23 @@ const LEVEL: usize = 0x01;
 /// Offset of the experience in the main section.
 const EXP: usize = 0x02;
 
+/// Offset of the points gained in each stat in the main section.
+const GAINED: usize = 0x18;
+
+/// Offset of the current HP in the main section.
+const CURRENT_HP: usize = 0x20;
+
+/// Offset of the number of battles in the record.
+const BATTLES: usize = 0x06;
+
+/// Offset of the number of battles won in the record.
+const VICTORIES: usize = 0x08;
+
 /// Highest level of any unit.
 pub const MAX_LEVEL: u8 = 20;
 
 /// Value of the map position of a unit that isn't on the map.
 const NOT_ON_MAP: u8 = 0xFF;
-
-/// Points gained in each stat.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Stats {
-  /// Hit points.
-  pub hp: i8,
-  /// Attack.
-  pub attack: i8,
-  /// Skill.
-  pub skill: i8,
-  /// Speed.
-  pub speed: i8,
-  /// Luck.
-  pub luck: i8,
-  /// Defense.
-  pub defense: i8,
-  /// Resistance.
-  pub resistance: i8,
-  /// Movement.
-  pub movement: i8,
-}
 
 /// A combat art a unit is still learning.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -184,6 +176,36 @@ impl Unit {
     self.main[EXP] = exp;
   }
 
+  /// Sets the points gained in a stat.
+  ///
+  /// The current HP is a total that includes the points gained in HP, so it
+  /// changes by the difference, but never to more than anyone can have.
+  pub(crate) fn set_growth(&mut self, kind: stat::StatKind, points: i8) {
+    let at = GAINED + kind.place();
+    let old = self.main[at].cast_signed();
+    self.main[at] = points.cast_unsigned();
+    let hp = self.current_hp();
+    if kind != stat::StatKind::Hp || hp == 0 {
+      return;
+    }
+    // HP that is already above the limit doesn't rise, but it can fall.
+    let shifted = i16::from(hp) + i16::from(points) - i16::from(old);
+    let shifted = shifted.clamp(1, i16::from(stat::MAX_HP.max(hp)));
+    self.main[CURRENT_HP] = u8::try_from(shifted).unwrap_or(hp);
+  }
+
+  /// Sets the number of battles fought.
+  pub(crate) fn set_battles(&mut self, battles: u16) {
+    let stored = &mut self.record[BATTLES..BATTLES + 2];
+    stored.copy_from_slice(&battles.to_le_bytes());
+  }
+
+  /// Sets the number of battles won.
+  pub(crate) fn set_victories(&mut self, victories: u16) {
+    let stored = &mut self.record[VICTORIES..VICTORIES + 2];
+    stored.copy_from_slice(&victories.to_le_bytes());
+  }
+
   /// Returns the name the player knows it by, which is the character's.
   #[must_use]
   pub fn name(&self) -> String {
@@ -225,7 +247,7 @@ impl Unit {
   /// These are not the numbers the game shows, which add the character's own
   /// stats. Those aren't in the save.
   #[must_use]
-  pub fn gained_stats(&self) -> Stats {
+  pub fn gained_stats(&self) -> stat::Stats {
     let [
       hp,
       attack,
@@ -235,8 +257,8 @@ impl Unit {
       defense,
       resistance,
       movement,
-    ] = std::array::from_fn(|stat| self.main[0x18 + stat].cast_signed());
-    Stats {
+    ] = std::array::from_fn(|stat| self.main[GAINED + stat].cast_signed());
+    stat::Stats {
       hp,
       attack,
       skill,
@@ -251,7 +273,7 @@ impl Unit {
   /// Returns the HP it has left.
   #[must_use]
   pub const fn current_hp(&self) -> u8 {
-    self.main[0x20]
+    self.main[CURRENT_HP]
   }
 
   /// Returns its column and row on the map, if it has been placed there.
@@ -287,13 +309,13 @@ impl Unit {
   /// Returns how many battles it has fought.
   #[must_use]
   pub const fn battles(&self) -> u16 {
-    u16::from_le_bytes([self.record[0x06], self.record[0x07]])
+    u16::from_le_bytes([self.record[BATTLES], self.record[BATTLES + 1]])
   }
 
   /// Returns how many battles it has won.
   #[must_use]
   pub const fn victories(&self) -> u16 {
-    u16::from_le_bytes([self.record[0x08], self.record[0x09]])
+    u16::from_le_bytes([self.record[VICTORIES], self.record[VICTORIES + 1]])
   }
 
   /// Reads an ID at an offset in the main section.

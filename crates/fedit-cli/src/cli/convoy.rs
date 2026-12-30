@@ -19,6 +19,7 @@ use crate::cli::write;
 
 /// Arguments for the `convoy` subcommand.
 #[derive(Debug, clap::Args)]
+#[command(group(clap::ArgGroup::new("entry_change").multiple(true)))]
 pub struct ConvoyArgs {
   /// Path to save slot file.
   pub file: path::PathBuf,
@@ -28,12 +29,30 @@ pub struct ConvoyArgs {
     visible_alias = "slot",
     alias = "item-id",
     requires = "uses",
-    conflicts_with = "change"
+    conflicts_with_all = ["change", "entry_change"],
+    group = "target"
   )]
   pub item: Option<u16>,
-  /// New uses count for the target convoy item (Awakening).
-  #[arg(long, requires = "item")]
+  /// New uses count for the target item, or for each item in an entry
+  /// (Awakening and Fates).
+  #[arg(long, requires = "target")]
   pub uses: Option<u16>,
+  /// Entry to change, as the list shows it. Goes with --uses, --forge or
+  /// --weapon-name (Fates).
+  #[arg(long, conflicts_with = "change", group = "target")]
+  pub entry: Option<usize>,
+  /// New forge level of the weapons in the entry, up to 7 (Fates).
+  #[arg(
+    long,
+    value_name = "LEVEL",
+    requires = "entry",
+    group = "entry_change"
+  )]
+  pub forge: Option<u8>,
+  /// New custom name of the forged weapons in the entry. Pass "" to take it off
+  /// (Fates).
+  #[arg(long, value_name = "NAME", requires = "entry", group = "entry_change")]
+  pub weapon_name: Option<String>,
   /// Item to add, such as "Silver Sword +3" (Fates and Echoes).
   #[arg(long, value_name = "NAME", group = "change")]
   pub add: Option<item_name::ItemName>,
@@ -90,6 +109,7 @@ impl ConvoyArgs {
   ) -> Result<(), error::Error> {
     let game = fedit_save::Game::Awakening;
     options::refuse(game, &self.only_others())?;
+    options::refuse(game, &self.only_fates())?;
     options::refuse(game, &self.only_echoes())?;
     if let (Some(target), Some(uses)) = (self.item, self.uses) {
       let item = fedit_awakening::Item::from_id(target);
@@ -121,8 +141,17 @@ impl ConvoyArgs {
   /// Shows or changes a Fates convoy.
   fn run_on_fates(&self, save: fedit_fates::Save) -> Result<(), error::Error> {
     let game = fedit_save::Game::Fates;
-    options::refuse(game, &self.only_awakening())?;
+    options::refuse(game, &[("--item", self.item.is_some())])?;
     options::refuse(game, &self.only_echoes())?;
+    if let Some(entry) = self.entry {
+      let edits = self.entry_edits(entry);
+      if edits.is_empty() {
+        return Err(error::Error::NothingToChange { entry });
+      }
+      self.write.write(&self.file, save, &edits)?;
+      println!("Updated convoy entry {entry}");
+      return Ok(());
+    }
     if let Some(ref name) = self.add {
       let count = self.count.unwrap_or(1);
       let edit = fedit_fates::ConvoyEdit::Add(name.in_fates()?);
@@ -151,13 +180,33 @@ impl ConvoyArgs {
     view::fates::print_convoy(&save, self.json)
   }
 
+  /// Lists the changes to one entry of a Fates convoy.
+  fn entry_edits(&self, entry: usize) -> Vec<fedit_fates::Edit> {
+    let forge = self.forge;
+    let forge =
+      forge.map(|level| fedit_fates::ConvoyEdit::Forge { entry, level });
+    let uses = self.uses.map(|uses| {
+      // More than can be stored is over the limit too, so that rule refuses it.
+      let uses = u8::try_from(uses).unwrap_or(u8::MAX);
+      fedit_fates::ConvoyEdit::Uses { entry, uses }
+    });
+    // A weapon has to be forged before it can have a name.
+    let name = self.weapon_name.as_ref().map(|name| {
+      let name = (!name.is_empty()).then(|| name.clone());
+      fedit_fates::ConvoyEdit::WeaponName { entry, name }
+    });
+    let edits = [forge, uses, name].into_iter().flatten();
+    edits.map(fedit_fates::Edit::Convoy).collect()
+  }
+
   /// Shows or changes the convoys in an Echoes save.
   fn run_on_echoes(
     &self,
     save: fedit_echoes::Save,
   ) -> Result<(), error::Error> {
     let game = fedit_save::Game::Echoes;
-    options::refuse(game, &self.only_awakening())?;
+    options::refuse(game, &[("--item", self.item.is_some())])?;
+    options::refuse(game, &self.only_fates())?;
     options::refuse(game, &[("--count", self.count.is_some())])?;
     let army = || {
       let army = self.army.ok_or(error::Error::NoArmy)?;
@@ -188,12 +237,13 @@ impl ConvoyArgs {
     view::echoes::print_convoy(&save, self.json)
   }
 
-  /// Lists the options that only work on Awakening saves, with whether each was
+  /// Lists the options that only work on Fates saves, with whether each was
   /// used.
-  const fn only_awakening(&self) -> [(&'static str, bool); 2] {
+  const fn only_fates(&self) -> [(&'static str, bool); 3] {
     [
-      ("--item", self.item.is_some()),
-      ("--uses", self.uses.is_some()),
+      ("--entry", self.entry.is_some()),
+      ("--forge", self.forge.is_some()),
+      ("--weapon-name", self.weapon_name.is_some()),
     ]
   }
 

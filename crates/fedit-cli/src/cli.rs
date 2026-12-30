@@ -3,6 +3,7 @@
 //! Subcommands and arguments for viewing and editing Nintendo 3DS Fire Emblem
 //! save files, and for unpacking and repacking them.
 
+mod amount;
 pub mod backup;
 pub mod convoy;
 pub mod edit;
@@ -67,7 +68,7 @@ pub enum Command {
   /// Inspect and modify convoy inventory storage.
   Convoy(convoy::ConvoyArgs),
   /// Inspect and modify character unit attributes and statistics.
-  Unit(unit::UnitArgs),
+  Unit(Box<unit::UnitArgs>),
   /// List and change support ranks and marriages.
   Supports(supports::SupportsArgs),
   /// Create a snapshot backup of a save file in `AppData` storage.

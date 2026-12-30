@@ -12,6 +12,8 @@ use crate::check;
 use crate::class;
 use crate::item;
 use crate::roster;
+use crate::skill;
+use crate::stat;
 use crate::unit;
 use crate::weapon_name;
 
@@ -108,8 +110,22 @@ pub enum Error {
     class: class::Class,
   },
   /// An edit would equip skill 0, which stands for an empty slot.
-  #[error("skill 0 is an empty slot, so it can't be equipped")]
+  #[error("skill 0 is an empty slot, so it can't be equipped or learned")]
   NotASkill,
+  /// An edit would teach a skill that the save has no place for.
+  #[error("{skill} belongs to one character, so nobody can learn it")]
+  PersonalSkill {
+    /// The skill.
+    skill: skill::SkillId,
+  },
+  /// An edit would raise a stat by more than the save can store.
+  #[error("{points} points in {stat} are more than a save can store")]
+  TooManyPoints {
+    /// The stat.
+    stat: stat::StatKind,
+    /// Number of points gained.
+    points: u8,
+  },
   /// An edit would equip more skills than there are slots.
   #[error("{count} skills don't fit in {} slots", unit::EQUIPPED_SKILLS_LEN)]
   TooManySkills {
@@ -158,6 +174,22 @@ pub enum Error {
     /// Most uses there can be.
     max: u8,
   },
+  /// An edit would change the uses of an item that isn't known to have any.
+  #[error("{item} doesn't count its uses")]
+  NoUses {
+    /// The item.
+    item: item::ItemId,
+  },
+  /// An edit would name something that isn't a known weapon, or give it a name
+  /// that can't be stored.
+  #[error("{item} can't be given that name")]
+  CannotName {
+    /// The item.
+    item: item::ItemId,
+  },
+  /// An edit would add a custom name to a save that has no number left for one.
+  #[error("the save has no room for another custom name")]
+  TooManyNames,
   /// An edit was for a convoy entry that doesn't exist.
   #[error("the convoy has no entry {entry}")]
   NoSuchEntry {
