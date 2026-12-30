@@ -45,6 +45,8 @@ export interface Unit {
   movement: { tiles: number; boots: number } | null;
   battles: number;
   victories: number;
+  /** How often it fell, for a game that counts it. */
+  falls: number | null;
   /** Rank with each kind in the catalog, from 0 for the lowest. */
   ranks: number[];
   items: Carried[];
@@ -88,6 +90,8 @@ export interface Bond {
   /** Highest rank the two can ever have, and the highest they can have now. */
   top: number;
   limit: number;
+  /** Why they can't have the highest one now. */
+  limited: string | null;
   /** For friends who can have rank A+: whether `a` has it with `b`, and back. */
   plus: [boolean, boolean] | null;
   child: string | null;

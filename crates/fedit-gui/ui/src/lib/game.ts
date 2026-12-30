@@ -123,7 +123,7 @@ export const bondsOf = (world: World, unit: number) =>
   world.bonds
     .filter((bond) => bond.a === unit || bond.b === unit)
     .map((bond) => {
-      const { a, b, rank, top, limit, plus, child, held } = bond;
+      const { a, b, rank, top, limit, limited, plus, child, held } = bond;
       const isMine = plus?.[a === unit ? 0 : 1];
       return {
         other: a === unit ? b : a,
@@ -135,6 +135,7 @@ export const bondsOf = (world: World, unit: number) =>
         isMarried: rank === S,
         child,
         held,
+        why: held ?? limited ?? undefined,
       };
     });
 export type Side = ReturnType<typeof bondsOf>[number];

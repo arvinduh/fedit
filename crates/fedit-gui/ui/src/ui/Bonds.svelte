@@ -40,14 +40,14 @@
         </div>
       {/each}
       {#each bonds as bond (bond.other)}
-        {@const { other, names, step, steps, limit, isMarried, child, held } = bond}
+        {@const { other, names, step, steps, limit, isMarried, child, held, why } = bond}
         {@const unit = app.now.units[other]}
         <div class={["bond", { none: !step }]}>
           {@render face(other)}
           <div>
             <span class="name">{unit.name}{#if isMarried}<Heart size={12} fill="currentColor" strokeWidth={0} />{:else if step}<b>{names[step - 1]}</b>{/if}</span>
             {#if child}<span class="quiet" title={held}>{child}’s {unit.female ? "mother" : "father"}</span>
-            {:else}<Steps label="Support with {unit.name}" {names} count={steps} {limit} off={!!held} title={held ?? undefined} value={step} was={was.get(other)} onset={(to) => set(bond, to)} />{/if}
+            {:else}<Steps label="Support with {unit.name}" {names} count={steps} {limit} off={!!held} title={why} value={step} was={was.get(other)} onset={(to) => set(bond, to)} />{/if}
           </div>
         </div>
       {/each}

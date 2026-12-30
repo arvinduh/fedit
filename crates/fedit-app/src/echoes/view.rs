@@ -7,13 +7,16 @@ use fedit_core::assets;
 use fedit_echoes::Art;
 use fedit_echoes::Character;
 use fedit_echoes::Class;
+use fedit_echoes::Group;
 use fedit_echoes::HeldItem;
 use fedit_echoes::Item;
 use fedit_echoes::Marks;
+use fedit_echoes::Mode;
 use fedit_echoes::Problem;
 use fedit_echoes::Rule;
 use fedit_echoes::Save;
 use fedit_echoes::StatKind;
+use fedit_echoes::SupportRank;
 use fedit_echoes::Unit;
 use fedit_echoes::UnitId;
 use fedit_echoes::army::Army;
@@ -30,7 +33,7 @@ pub(crate) fn world(save: &Save) -> view::World {
   view::World {
     units: army(save).map(|(_, unit)| describe(unit)).collect(),
     away: Vec::new(),
-    bonds: Vec::new(),
+    bonds: bonds(save),
     stores: Army::ALL
       .map(|army| convoy::store(save.convoy(army)))
       .to_vec(),
@@ -76,6 +79,7 @@ pub(crate) fn describe(unit: &Unit) -> view::Unit {
     movement: None,
     battles: unit.battles(),
     victories: unit.victories(),
+    falls: Some(unit.falls()),
     ranks: Vec::new(),
     items: unit.inventory().iter().flatten().map(item).collect(),
     equipped: None,
@@ -111,6 +115,46 @@ pub(crate) fn forge_of(held: HeldItem) -> Option<view::Forge> {
   (level > 0).then(|| view::Forge {
     level,
     ..view::Forge::default()
+  })
+}
+
+/// Lists the pairs of units that can support each other.
+fn bonds(save: &Save) -> Vec<view::Bond> {
+  let units: Vec<(usize, Character)> = army(save)
+    .enumerate()
+    .filter_map(|(number, (_, unit))| Some((number, unit.character().known()?)))
+    .collect();
+  let mut bonds = Vec::new();
+  for (index, one) in units.iter().enumerate() {
+    for other in &units[index + 1..] {
+      bonds.extend(bond(save, *one, *other));
+    }
+  }
+  bonds
+}
+
+/// Describes the support between two units, or `None` if they can't have one.
+fn bond(
+  save: &Save,
+  (number_a, a): (usize, Character),
+  (number_b, b): (usize, Character),
+) -> Option<view::Bond> {
+  let rank = save.support(a, b).ok()?;
+  let top = a.highest_support_with(b);
+  let limit = save.highest_support_now(a, b).ok()?.max(rank);
+  let next = SupportRank::ALL.get(limit as usize + 1);
+  Some(view::Bond {
+    a: number_a,
+    b: number_b,
+    rank: rank as u8,
+    top: top as u8,
+    limit: limit as u8,
+    limited: next
+      .filter(|next| **next <= top)
+      .map(|next| format!("Rank {next} comes later in the story.")),
+    plus: None,
+    child: None,
+    held: None,
   })
 }
 
@@ -156,8 +200,14 @@ fn campaign(save: &Save) -> view::Campaign {
     difficulty: u8::try_from(difficulty).unwrap_or(0),
     difficulty_name: catalog::DIFFICULTIES[difficulty],
     difficulty_held: None,
-    mode: None,
-    mode_held: None,
+    mode: Mode::ALL
+      .iter()
+      .position(|of| *of == save.mode())
+      .and_then(|mode| u8::try_from(mode).ok()),
+    mode_held: save
+      .units()
+      .any(|(id, _)| id.group != Group::Camp)
+      .then_some("The mode can’t change while units are away from the camp."),
     paralogues_held: None,
     paralogues: Vec::new(),
     facts: vec![

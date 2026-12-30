@@ -77,6 +77,8 @@ pub struct Unit {
   pub battles: u16,
   /// Battles won.
   pub victories: u16,
+  /// How often it fell in battle, for a game that counts it.
+  pub falls: Option<u16>,
   /// Rank with each kind of weapon in the catalog, from 0 for the lowest.
   pub ranks: Vec<u8>,
   /// Items carried.
@@ -237,6 +239,8 @@ pub struct Bond {
   pub top: u8,
   /// Highest rank they can have now.
   pub limit: u8,
+  /// Why that isn't the highest one.
+  pub limited: Option<String>,
   /// For friends who can have rank A+ in Fates, whether `a` has it with `b`, and
   /// `b` with `a`. Each unit has it with one friend at most.
   pub plus: Option<[bool; 2]>,
@@ -405,6 +409,11 @@ impl Away {
   pub(crate) fn list(all: impl IntoIterator<Item = Self>) -> Vec<Self> {
     all.into_iter().filter(|of| !of.names.is_empty()).collect()
   }
+}
+
+/// Says why a child's parents can't part, nor marry anyone else.
+pub(crate) fn stay_married(child: &str) -> String {
+  format!("{child} has joined, so {child}’s parents stay married.")
 }
 
 /// Returns the rank that weapon experience stands for, from 0 for the lowest,

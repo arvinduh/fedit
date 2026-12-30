@@ -1,11 +1,14 @@
 //! How changes are made in Echoes saves.
 
+use fedit_echoes::Character;
 use fedit_echoes::Difficulty;
 use fedit_echoes::Draft;
 use fedit_echoes::Error as Refused;
+use fedit_echoes::Mode;
 use fedit_echoes::PlayTime;
 use fedit_echoes::Save;
 use fedit_echoes::StatKind;
+use fedit_echoes::SupportRank;
 use fedit_echoes::Unit;
 use fedit_echoes::UnitDraft;
 use fedit_echoes::UnitId;
@@ -56,6 +59,12 @@ impl State {
       | Change::Exp { .. }
       | Change::Battles { .. }
       | Change::Victories { .. } => self.change_units(change),
+      Change::Bond { a, b, to } => {
+        let rank = SupportRank::ALL.get(*to).copied();
+        let rank = rank.ok_or(Error::Missing("support rank"))?;
+        let (a, b) = (self.character(*a)?, self.character(*b)?);
+        self.edit(|draft| draft.set_support(a, b, rank))
+      }
       Change::Stock { store, item } => {
         let (army, item) = (army(*store)?, convoy::item(*item)?);
         self.edit(|draft| draft.convoy(army).add(item).map(drop))
@@ -88,6 +97,14 @@ impl State {
         let difficulty = difficulty.ok_or(Error::Missing("difficulty"))?;
         self.edit(|draft| {
           draft.set_difficulty(difficulty);
+          Ok(())
+        })
+      }
+      Change::Mode { to } => {
+        let mode = Mode::ALL.get(*to).copied();
+        let mode = mode.ok_or(Error::Missing("mode"))?;
+        self.edit(|draft| {
+          draft.set_mode(mode);
           Ok(())
         })
       }
@@ -135,6 +152,12 @@ impl State {
   fn unit(&self, number: usize) -> Result<(UnitId, &Unit), Error> {
     let mut units = view::army(&self.save);
     units.nth(number).ok_or(Error::Missing("unit"))
+  }
+
+  /// Returns which character one of the player's units is.
+  fn character(&self, number: usize) -> Result<Character, Error> {
+    let character = self.unit(number)?.1.character().known();
+    character.ok_or(Error::Missing("character"))
   }
 
   /// Makes changes to the save as one step.
