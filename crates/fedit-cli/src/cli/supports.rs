@@ -1,5 +1,7 @@
 //! Support rank and marriage command.
 
+mod fates;
+
 use std::io;
 use std::path;
 
@@ -9,14 +11,18 @@ use fedit_awakening::Character;
 use fedit_awakening::Support;
 use fedit_awakening::SupportRank;
 use fedit_awakening::Unit;
+use fedit_core;
+use fedit_fates;
+use fedit_save;
 use serde_json;
 
 use crate::cli::error;
 use crate::cli::open;
+use crate::cli::options;
 use crate::cli::write;
 
 /// CLI support rank argument.
-#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
 pub enum RankArg {
   /// No rank.
   None,
@@ -26,6 +32,9 @@ pub enum RankArg {
   B,
   /// A rank.
   A,
+  /// A+ rank, which the first character has with the other one (Fates).
+  #[value(name = "a+")]
+  APlus,
   /// S rank, which marries the two.
   S,
 }
@@ -36,10 +45,22 @@ impl From<RankArg> for SupportRank {
       RankArg::None => Self::None,
       RankArg::C => Self::C,
       RankArg::B => Self::B,
-      RankArg::A => Self::A,
+      // A+ is stored on its own, for pairs with rank A.
+      RankArg::A | RankArg::APlus => Self::A,
       RankArg::S => Self::S,
     }
   }
+}
+
+/// A support to print.
+#[derive(Debug)]
+struct Row {
+  /// Name of a character.
+  character: &'static str,
+  /// Name of the other one.
+  partner: &'static str,
+  /// The rank they have.
+  rank: String,
 }
 
 /// Arguments for the `supports` subcommand.
@@ -71,51 +92,81 @@ impl SupportsArgs {
   ///
   /// Returns an error if the save file cannot be read or changed.
   pub fn run(self) -> Result<(), error::Error> {
-    let save = open::open(&self.file)?.into_awakening()?;
+    match open::open(&self.file)? {
+      fedit_core::SaveFile::Fates(save) => self.run_on_fates(*save),
+      fedit_core::SaveFile::Echoes(_) => Err(error::Error::NotAvailable {
+        option: "supports".to_string(),
+        game: fedit_save::Game::Echoes,
+      }),
+      other => self.run_on_awakening(other.into_awakening()?),
+    }
+  }
+
+  /// Runs the command on an Awakening save.
+  fn run_on_awakening(
+    &self,
+    save: fedit_awakening::Save,
+  ) -> Result<(), error::Error> {
     let name = self.name.as_deref();
     let character = name.map(|n| find_character(&save, n)).transpose()?;
     if let (Some(a), Some(with), Some(rank)) =
       (character, &self.with, self.rank)
     {
       let b = find_character(&save, with)?;
-      let rank = SupportRank::from(rank);
-      return self.change(save, a, b, rank);
+      let known = (rank != RankArg::APlus).then(|| SupportRank::from(rank));
+      let game = fedit_save::Game::Awakening;
+      let rank = options::require(game, "--rank", &rank, known)?;
+      let edit = fedit_awakening::Edit::Support { a, b, rank };
+      self.write.write(&self.file, save, &[edit])?;
+      println!("Set the support of {a} and {b} to {rank}");
+      return Ok(());
     }
-    self.list(&save, character)
-  }
-
-  /// Changes one support and writes the save.
-  fn change(
-    &self,
-    save: fedit_awakening::Save,
-    a: Character,
-    b: Character,
-    rank: SupportRank,
-  ) -> Result<(), error::Error> {
-    let edit = fedit_awakening::Edit::Support { a, b, rank };
-    self.write.write(&self.file, save, &[edit])?;
-    println!("Set the support of {a} and {b} to {rank}");
-    Ok(())
-  }
-
-  /// Prints the supports of one character, or of everyone.
-  fn list(
-    &self,
-    save: &fedit_awakening::Save,
-    character: Option<Character>,
-  ) -> Result<(), error::Error> {
     let supports = match character {
       Some(character) => save.supports_of(character),
-      None => every_support(save),
+      None => every_support(&save),
     };
+    let rows = supports.into_iter().map(|support| Row {
+      character: support.character.name(),
+      partner: support.partner.name(),
+      rank: support.rank.to_string(),
+    });
+    self.print(&rows.collect::<Vec<_>>())
+  }
+
+  /// Runs the command on a Fates save.
+  fn run_on_fates(&self, save: fedit_fates::Save) -> Result<(), error::Error> {
+    let name = self.name.as_deref();
+    let found = name.map(|n| fates::find_character(&save, n));
+    let found = found.transpose()?;
+    if let (Some(found), Some(with), Some(rank)) =
+      (found, &self.with, self.rank)
+    {
+      let (_, a) = found;
+      let (_, b) = fates::find_character(&save, with)?;
+      let edits = fates::edits(&save, found, b, rank);
+      self.write.write(&self.file, save, &edits)?;
+      if rank == RankArg::APlus {
+        println!("Gave {a} rank A+ with {b}");
+      } else {
+        let rank = SupportRank::from(rank);
+        println!("Set the support of {a} and {b} to {rank}");
+      }
+      return Ok(());
+    }
+    let character = found.map(|(_, character)| character);
+    self.print(&fates::rows(&save, character))
+  }
+
+  /// Prints supports.
+  fn print(&self, supports: &[Row]) -> Result<(), error::Error> {
     if self.json {
       let rows: Vec<serde_json::Value> = supports
         .iter()
         .map(|support| {
           serde_json::json!({
-            "character": support.character.name(),
-            "partner": support.partner.name(),
-            "rank": support.rank.to_string(),
+            "character": support.character,
+            "partner": support.partner,
+            "rank": support.rank,
           })
         })
         .collect();
@@ -127,9 +178,7 @@ impl SupportsArgs {
     for support in supports {
       println!(
         "{:<5} {} and {}",
-        support.rank.to_string(),
-        support.character,
-        support.partner
+        support.rank, support.character, support.partner
       );
     }
     Ok(())

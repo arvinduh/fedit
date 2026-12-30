@@ -8,6 +8,8 @@
 //! The limits come from public saves of all three stories and from public
 //! guides. Nothing has been compared with the game itself.
 
+mod social;
+
 use std::collections;
 
 use fedit_save::PlayTime;
@@ -75,6 +77,22 @@ pub enum Rule {
   Victories,
   /// Edits only teach skills that playable units can learn.
   SkillAllowed,
+  /// Both units of a pair hold the same support points.
+  SupportMatches,
+  /// Parents, children and siblings have no support of the usual kind.
+  SupportFamily,
+  /// A character is married to one other at most.
+  OneSpouse,
+  /// A unit has rank A+ only with a friend of rank A.
+  APlusPartner,
+  /// The parents of a child in the save are married.
+  ParentsMarried,
+  /// An unlocked paralogue is one the story has reached.
+  ParalogueReached,
+  /// A paralogue that the story has reached is unlocked.
+  ParalogueOpen,
+  /// No edit completes a paralogue, or undoes that.
+  ParalogueCompleted,
   /// Equipped skills have been learned.
   SkillLearned,
   /// No skill is equipped twice.
@@ -136,6 +154,7 @@ pub(crate) fn find(save: &Save) -> Vec<Problem> {
     problems.extend(item_states(save, unit, id, &name));
     problems.extend(items_away(unit, id, &name));
   }
+  problems.extend(social::find(save));
   problems.extend(stacks(save));
   problems.extend(convoy_total(save));
   problems.extend(name_count(save));

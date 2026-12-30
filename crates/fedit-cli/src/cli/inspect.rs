@@ -71,24 +71,12 @@ impl InspectArgs {
 
 /// Lists the paralogues that are unlocked or completed.
 fn describe_paralogues(save: &fedit_awakening::Save) -> String {
-  let states = [
-    (fedit_awakening::ParalogueState::Completed, "completed"),
-    (fedit_awakening::ParalogueState::Unlocked, "unlocked"),
-  ];
-  let parts: Vec<String> = states
-    .into_iter()
-    .filter_map(|(state, label)| {
-      let numbers: Vec<String> = save
-        .paralogues()
-        .filter(|&(_, s)| s == state)
-        .map(|(number, _)| number.to_string())
-        .collect();
-      (!numbers.is_empty()).then(|| format!("{} {label}", numbers.join(", ")))
-    })
-    .collect();
-  if parts.is_empty() {
-    "None".to_string()
-  } else {
-    parts.join("; ")
-  }
+  let numbers = |state| -> Vec<u8> {
+    let paralogues = save.paralogues().filter(|&(_, own)| own == state);
+    paralogues.map(|(number, _)| number).collect()
+  };
+  view::paralogues(
+    &numbers(fedit_awakening::ParalogueState::Completed),
+    &numbers(fedit_awakening::ParalogueState::Unlocked),
+  )
 }

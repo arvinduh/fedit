@@ -460,7 +460,10 @@ fn a_class_that_is_not_usual_only_warns() {
     character: character.id().0,
     class: Class::ArcherMale.id().0,
     items: vec![],
-    ending: synthetic::Ending::Child { father: 3 },
+    ending: synthetic::Ending::Child {
+      father: 3,
+      mother: 4,
+    },
     ..silas()
   };
   let corrin = synthetic::Unit {

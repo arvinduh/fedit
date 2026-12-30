@@ -325,6 +325,7 @@ fn some_classes_are_only_for_certain_units() {
     character: Character::Velouria.id().0,
     ending: synthetic::Ending::Child {
       father: Character::Keaton.id().0,
+      mother: Character::Elise.id().0,
     },
     ..hana()
   };

@@ -113,11 +113,11 @@ pub struct EditArgs {
   /// New game mode to set (Awakening and Fates).
   #[arg(long)]
   pub mode: Option<ModeArg>,
-  /// Unlock a paralogue that the story has reached (Awakening, can be
+  /// Unlock a paralogue that the story has reached (Awakening and Fates, can be
   /// repeated).
   #[arg(long, value_name = "NUMBER")]
   pub unlock_paralogue: Vec<u8>,
-  /// Lock an unlocked paralogue (Awakening, can be repeated).
+  /// Lock an unlocked paralogue (Awakening and Fates, can be repeated).
   #[arg(long, value_name = "NUMBER")]
   pub lock_paralogue: Vec<u8>,
   /// New play time, up to 999:59:59, as "hh:mm:ss" or total seconds.
@@ -199,8 +199,11 @@ impl EditArgs {
   /// Lists the edits to a Fates save.
   fn fates_edits(&self) -> Result<Vec<fedit_fates::Edit>, error::Error> {
     let game = fedit_save::Game::Fates;
-    options::refuse(game, &[("--silver", self.silver.is_some())])?;
-    options::refuse(game, &self.only_awakening())?;
+    let not_there = [
+      ("--silver", self.silver.is_some()),
+      ("--avatar-name", self.avatar_name.is_some()),
+    ];
+    options::refuse(game, &not_there)?;
     let mut edits = Vec::new();
     if let Some(gold) = self.gold {
       edits.push(fedit_fates::Edit::Gold(gold));
@@ -213,6 +216,18 @@ impl EditArgs {
     if let Some(arg) = self.mode {
       edits.push(fedit_fates::Edit::Mode(arg.fates()));
     }
+    for (numbers, state) in [
+      (
+        &self.unlock_paralogue,
+        fedit_fates::ParalogueState::Unlocked,
+      ),
+      (&self.lock_paralogue, fedit_fates::ParalogueState::Locked),
+    ] {
+      let numbers = numbers.iter();
+      edits.extend(
+        numbers.map(|&number| fedit_fates::Edit::Paralogue { number, state }),
+      );
+    }
     let time = self.new_play_time()?;
     edits.extend(time.map(fedit_fates::Edit::PlayTime));
     Ok(edits)
@@ -224,8 +239,13 @@ impl EditArgs {
     save: &fedit_echoes::Save,
   ) -> Result<Vec<fedit_echoes::Edit>, error::Error> {
     let game = fedit_save::Game::Echoes;
-    options::refuse(game, &[("--mode", self.mode.is_some())])?;
-    options::refuse(game, &self.only_awakening())?;
+    let not_there = [
+      ("--mode", self.mode.is_some()),
+      ("--avatar-name", self.avatar_name.is_some()),
+      ("--unlock-paralogue", !self.unlock_paralogue.is_empty()),
+      ("--lock-paralogue", !self.lock_paralogue.is_empty()),
+    ];
+    options::refuse(game, &not_there)?;
     let mut edits = Vec::new();
     if self.gold.is_some() || self.silver.is_some() {
       // What isn't named stays. An amount too large to store is over the limit
@@ -257,16 +277,6 @@ impl EditArgs {
       })
     });
     time.transpose()
-  }
-
-  /// Lists the options that only work on Awakening saves so far, with whether
-  /// each was used.
-  const fn only_awakening(&self) -> [(&'static str, bool); 3] {
-    [
-      ("--avatar-name", self.avatar_name.is_some()),
-      ("--unlock-paralogue", !self.unlock_paralogue.is_empty()),
-      ("--lock-paralogue", !self.lock_paralogue.is_empty()),
-    ]
   }
 }
 

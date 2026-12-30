@@ -49,7 +49,10 @@ fn full_save() -> synthetic::Save {
   let child = synthetic::Unit {
     character: 0x0123,
     supports: vec![9],
-    ending: synthetic::Ending::Child { father: 0x0102 },
+    ending: synthetic::Ending::Child {
+      father: 0x0102,
+      mother: 0x0304,
+    },
     ..Default::default()
   };
   synthetic::Save {
@@ -270,6 +273,7 @@ fn units_of_different_lengths_line_up() {
     panic!("second unit is a child: {:?}", units[1].origin());
   };
   assert_eq!(child.father(), character::CharacterId(0x0102), "father");
+  assert_eq!(child.mother(), character::CharacterId(0x0304), "mother");
   assert_eq!(units[2].origin(), &unit::Origin::Standard, "after a child");
 }
 

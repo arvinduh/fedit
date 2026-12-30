@@ -23,6 +23,10 @@ pub fn summary(save: &fedit_fates::Save) -> Vec<view::Field> {
   let counts = counts
     .iter()
     .map(|(group, count)| format!("{count} {group}"));
+  let paralogues = |state| -> Vec<u8> {
+    let paralogues = save.paralogues().filter(|&(_, own)| own == state);
+    paralogues.map(|(number, _)| number).collect()
+  };
   vec![
     ("Game", fedit_save::Game::Fates.to_string()),
     ("Container Kind", "Slot Save".to_string()),
@@ -32,6 +36,13 @@ pub fn summary(save: &fedit_fates::Save) -> Vec<view::Field> {
     (
       "Chapters Cleared",
       save.cleared_chapters().len().to_string(),
+    ),
+    (
+      "Paralogues",
+      view::paralogues(
+        &paralogues(fedit_fates::ParalogueState::Completed),
+        &paralogues(fedit_fates::ParalogueState::Unlocked),
+      ),
     ),
     ("Difficulty", save.difficulty().to_string()),
     ("Mode", save.mode().to_string()),
@@ -198,8 +209,12 @@ pub fn unit(save: &fedit_fates::Save, unit: &unit::Unit) -> Vec<view::Field> {
       format!("{}, {} won", unit.battles(), unit.victories()),
     ),
   ];
-  if let unit::Origin::Child(child) = unit.origin() {
-    fields.push(("Father", child.father().to_string()));
+  if let Some(friend) = unit.a_plus_partner() {
+    fields.push(("Rank A+ With", friend.to_string()));
+  }
+  if let Some([father, mother]) = unit.parents() {
+    fields.push(("Father", father.to_string()));
+    fields.push(("Mother", mother.to_string()));
   }
   fields
 }

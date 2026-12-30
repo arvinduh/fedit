@@ -2,7 +2,7 @@
 //!
 //! Owns the block index every decompressed save starts with, rebuilding a save
 //! from its blocks, telling the games apart, bounds-checked byte reading, play
-//! time, and the steps that every edit goes through. Lower layers handle
+//! time, support ranks, and the steps that every edit goes through. Lower layers handle
 //! compression and checksums; each game's crate owns what its blocks mean and
 //! which edits are safe.
 
@@ -16,6 +16,7 @@ pub mod frame;
 pub mod game;
 pub mod play_time;
 pub mod problem;
+pub mod support_rank;
 pub mod text;
 
 pub use blocks::Block;
@@ -27,3 +28,4 @@ pub use error::Error;
 pub use frame::Frame;
 pub use game::Game;
 pub use play_time::PlayTime;
+pub use support_rank::SupportRank;

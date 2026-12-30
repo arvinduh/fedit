@@ -91,7 +91,8 @@ cargo run -p fedit-cli -- edit Chapter0 --lock-paralogue 5
 
 ### Inspect & Change Supports
 
-List support ranks in _Awakening_, or change one. Rank S marries two characters:
+List support ranks in _Awakening_ and _Fates_, or change one. Rank S marries two
+characters:
 
 ```bash
 # List every support, or those of one character
@@ -101,10 +102,18 @@ cargo run -p fedit-cli -- supports Chapter0 --name lissa --json
 # Marry two characters, and unlock the paralogue of their child
 cargo run -p fedit-cli -- supports Chapter0 \
   --name lissa --with vaike --rank s --fix --backup
+
+# Give Hinata rank A+ with Subaki, which only Fates has
+cargo run -p fedit-cli -- supports Chapter0 \
+  --name hinata --with subaki --rank a+
 ```
 
+Rank A+ needs rank A first, and belongs to the character given with `--name`. The
+other one can have it with someone else.
+
 Where a save keeps some supports is not known yet, mostly those of a female
-Robin. They are left out of the list and can't be changed.
+Robin in _Awakening_ and those between two children in _Fates_. They are left out
+of the list and can't be changed.
 
 ### Edit _Fates_ and _Echoes_ Saves
 
@@ -117,6 +126,9 @@ These edits work so far. Other options are refused:
 | `edit --difficulty`           | Normal, Hard, Lunatic                | Normal, Hard                           |
 | `edit --mode`                 | Classic, Casual, Phoenix             | No                                     |
 | `edit --play-time`            | Up to 999:59:59                      | Up to 999:59:59                        |
+| `edit --unlock-paralogue`     | Those the story has reached          | No                                     |
+| `edit --lock-paralogue`       | Any that isn't completed             | No                                     |
+| `supports --rank`             | Up to S or A+, as the pair allows    | No                                     |
 | `unit --level`                | Up to the class limit                | Up to 20                               |
 | `unit --exp`                  | Up to 99                             | Up to 99                               |
 | `unit --gained`               | Up to 80 points in a stat            | Up to 52 points in a stat              |
@@ -212,9 +224,12 @@ a skill twice or one that isn't learned, teaching a skill that only enemies have
 or that belongs to one character, a class for the other gender or for enemies,
 equipping an item that the class can't use, giving items to units that aren't with
 the army, giving out items `fedit` doesn't know, and naming a weapon that isn't
-forged. These are made with a warning: a class that a character doesn't normally
-have, more points in a stat, equipping another weapon, more victories than
-battles, and more than six custom names.
+forged. So are second marriages, ending the marriage of a recruited child's
+parents, rank A+ without rank A, paralogues the story hasn't reached, and changing
+a paralogue to or from completed. These are made with a warning: a class that a
+character doesn't normally have, more points in a stat, equipping another weapon,
+more victories than battles, more than six custom names, and paralogues left
+locked although the story has reached them.
 
 The options of one command count as one edit: either all of them are made or none
 is. Add `--fix` to `edit`, `unit`, `supports` or `convoy` to make and print the

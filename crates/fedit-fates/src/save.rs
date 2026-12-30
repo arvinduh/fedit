@@ -20,13 +20,19 @@ use crate::preview;
 use crate::roster;
 use crate::unit;
 use crate::weapon_name;
+use crate::world_map;
 
 /// Block that only saves made during a battle have.
 const BATTLE: fedit_save::Tag = fedit_save::Tag(*b"SREP");
 
 /// Blocks that are read into types of this crate, and written from them.
-const WRITTEN: [fedit_save::Tag; 4] =
-  [campaign::TAG, roster::TAG, weapon_name::TAG, convoy::TAG];
+const WRITTEN: [fedit_save::Tag; 5] = [
+  campaign::TAG,
+  world_map::TAG,
+  roster::TAG,
+  weapon_name::TAG,
+  convoy::TAG,
+];
 
 /// A Fates chapter save.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -35,6 +41,8 @@ pub struct Save {
   pub(crate) preview: preview::Preview,
   /// Campaign progress.
   pub(crate) campaign: campaign::Campaign,
+  /// The world map.
+  pub(crate) map: world_map::WorldMap,
   /// Units by where they are.
   pub(crate) groups: Vec<roster::UnitGroup>,
   /// Items in storage.
@@ -100,6 +108,7 @@ impl Save {
     Ok(Self {
       preview: preview::Preview::parse(&container.preview)?,
       campaign: campaign::Campaign::parse(&index)?,
+      map: world_map::WorldMap::parse(&index)?,
       groups: roster::parse(&index)?,
       convoy: convoy::parse(&index)?,
       weapon_names: weapon_name::parse(&index)?,
@@ -120,6 +129,7 @@ impl Save {
   pub fn container(&self) -> Result<fedit_compress::Container, error::Error> {
     let payload = self.frame.build(&[
       (campaign::TAG, self.campaign.write()),
+      (world_map::TAG, self.map.write()),
       (roster::TAG, roster::write(&self.groups)),
       (weapon_name::TAG, weapon_name::write(&self.weapon_names)),
       (convoy::TAG, convoy::write(&self.convoy)),

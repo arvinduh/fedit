@@ -24,7 +24,8 @@ three. Add to it when a crate gains something that another one already has.
   `Save`, `Draft`, `UnitDraft`, `ConvoyDraft`, `Edit`, `UnitEdit`, `ConvoyEdit`,
   `UnitId`, `Group`, `Unit`, `Applied`, `Rejected`, `Problem`, `Fix`, `Rule`,
   `Error`, `Character`, `Class`, `Item`, `HeldItem`, `Difficulty`, `StatKind` and
-  `PlayTime`, and also `Mode`, `Skill` and `WeaponKind` where the game has them.
+  `PlayTime`, and also `Mode`, `Skill`, `WeaponKind`, `Support`, `SupportRank`,
+  `ParalogueState` and `ParalogueNeed` where the game has them.
 - **Reading mirrors writing:** `save.gold()` goes with `draft.set_gold(..)`, and
   `unit.level()` with `unit.set_level(..)`. A draft can also be read like what it
   changes, and shows the changes so far.
@@ -94,6 +95,29 @@ three. Add to it when a crate gains something that another one already has.
   says why not. An item with one, or one with no known name, can only be moved or
   removed, and an item of the story only moved.
 
+## Supports And Paralogues
+
+Awakening and Fates have these. Echoes doesn't yet.
+
+- **A pair has one rank:** `save.support(a, b)` returns it, and
+  `draft.set_support(a, b, rank)` changes both records. `supports_of` lists those
+  of one character, and `spouse_of` returns who they are married to.
+- **What a pair can reach:** `a.highest_support_with(b)` says so. A rank above that
+  has no place in the save, so the setter refuses it.
+- **Who has to stay married:** A second marriage is refused with
+  `Rule::OneSpouse`, and a child whose parents aren't married with
+  `Rule::ParentsMarried`.
+- **Places that aren't known:** Which number belongs to which pair was worked out
+  from saves. No save has settled some of them, and those supports can't be read
+  or changed.
+- **Paralogues go by their number:** `save.paralogue(number)` returns a
+  `ParalogueState`, and `paralogue_need` says what the story still needs for it.
+  One it doesn't need anything for but that is locked gives the warning
+  `Rule::ParalogueOpen`, and one unlocked too early is refused with
+  `Rule::ParalogueReached`. None can be changed to or from completed.
+- **Children:** `child.paralogue()` returns the number of the one they join in, and
+  `child.primary_parent()` the parent who is always the same.
+
 ## What Still Differs
 
 - Awakening lists some edits that are always refused, because `fedit` can't store
@@ -115,5 +139,7 @@ three. Add to it when a crate gains something that another one already has.
 - In Fates the equipped item is always the first one, so `equip` moves it there.
   The skills there that belong to one character can't be learned or forgotten.
 - Echoes can't change classes yet.
+- Only Fates has rank A+. It is stored for one of the two, with
+  `unit.set_a_plus_partner(..)`, and needs rank A.
 - Weapon experience is an array in Awakening, and a struct with a field for each
   kind in Fates.

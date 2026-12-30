@@ -9,8 +9,7 @@
 //! support lists. Where the saves don't settle a place, it stays unknown and
 //! supports that depend on it can't be read or changed.
 
-use std::fmt;
-
+pub use fedit_save::SupportRank;
 use thiserror;
 
 use crate::save::roster::unit::character::Character;
@@ -54,38 +53,6 @@ pub enum Error {
     /// Missing character.
     character: Character,
   },
-}
-
-/// Support ranks between character pairs, lowest first.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum SupportRank {
-  /// No active support rank.
-  None = 0,
-  /// Rank C support.
-  C = 1,
-  /// Rank B support.
-  B = 2,
-  /// Rank A support.
-  A = 3,
-  /// Rank S support (marriage / romantic union).
-  S = 4,
-}
-
-impl SupportRank {
-  /// All ranks, lowest first.
-  pub const ALL: [Self; 5] = [Self::None, Self::C, Self::B, Self::A, Self::S];
-}
-
-impl fmt::Display for SupportRank {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Self::None => write!(f, "None"),
-      Self::C => write!(f, "C"),
-      Self::B => write!(f, "B"),
-      Self::A => write!(f, "A"),
-      Self::S => write!(f, "S"),
-    }
-  }
 }
 
 /// How many points a pair needs for each rank.

@@ -55,6 +55,15 @@ pub enum Error {
     /// Their places in the roster.
     indexes: Vec<usize>,
   },
+  /// Name is that of several characters.
+  #[error(
+    "several characters in this save are called '{name}'. \
+     Add \"(male)\" or \"(female)\" to the name"
+  )]
+  SeveralCharacters {
+    /// Name as typed.
+    name: String,
+  },
   /// Class isn't one that the game has.
   #[error("there is no class called '{name}'")]
   NoSuchClass {

@@ -13,6 +13,7 @@ use fedit_save::edit;
 use fedit_save::problem;
 
 use crate::campaign;
+use crate::character::Character;
 use crate::check;
 use crate::check::Rule;
 use crate::class;
@@ -20,6 +21,7 @@ use crate::draft;
 use crate::error;
 use crate::held;
 use crate::item;
+use crate::paralogue;
 use crate::roster::UnitId;
 use crate::save::Save;
 use crate::skill;
@@ -39,6 +41,22 @@ pub enum Edit {
   /// Sets what happens to units that fall in battle. Phoenix mode needs Normal
   /// difficulty, and only Classic mode allows units that have already fallen.
   Mode(campaign::Mode),
+  /// Unlocks a paralogue that the story has reached, or locks it again.
+  Paralogue {
+    /// The paralogue's number, from 1.
+    number: u8,
+    /// The new state.
+    state: paralogue::ParalogueState,
+  },
+  /// Sets the support rank between two characters, for both of them.
+  Support {
+    /// One of the two.
+    a: Character,
+    /// The other one.
+    b: Character,
+    /// The new rank.
+    rank: fedit_save::SupportRank,
+  },
   /// Changes one unit.
   Unit(UnitId, UnitEdit),
   /// Changes the convoy.
@@ -63,6 +81,8 @@ pub enum UnitEdit {
   Growth(stat::StatKind, u8),
   /// Sets the experience with a kind of weapon, from 1 to 251.
   WeaponExp(item::WeaponKind, u8),
+  /// Sets the friend it has rank A+ with. They need rank A.
+  APlusPartner(Option<Character>),
   /// Sets the number of battles fought.
   Battles(u16),
   /// Sets the number of battles won.

@@ -66,6 +66,20 @@ fn print_table<const N: usize>(names: [&str; N], rows: &[[String; N]]) {
   }
 }
 
+/// Lists the paralogues that are completed or unlocked, by their numbers.
+pub fn paralogues(completed: &[u8], unlocked: &[u8]) -> String {
+  let groups = [(completed, "completed"), (unlocked, "unlocked")];
+  let groups = groups.iter().filter(|(numbers, _)| !numbers.is_empty());
+  let groups: Vec<String> = groups
+    .map(|(numbers, state)| format!("{} {state}", list(*numbers)))
+    .collect();
+  if groups.is_empty() {
+    "None".to_string()
+  } else {
+    groups.join("; ")
+  }
+}
+
 /// Joins values with commas, or says that there are none.
 fn list<T: fmt::Display>(values: impl IntoIterator<Item = T>) -> String {
   let texts: Vec<String> =
