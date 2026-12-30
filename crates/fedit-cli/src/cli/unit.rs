@@ -62,6 +62,13 @@ pub struct UnitArgs {
   /// New resistance stat.
   #[arg(long)]
   pub resistance: Option<u8>,
+  /// New class, like a Heart Seal: the level stays (Fates).
+  #[arg(long, value_name = "NAME", conflicts_with = "promote")]
+  pub class: Option<String>,
+  /// Advanced class to promote to, like a Master Seal: the level starts over at
+  /// 1 (Fates).
+  #[arg(long, value_name = "CLASS")]
+  pub promote: Option<String>,
   /// Learned skills to equip in place of the current ones, separated by commas.
   /// Pass "" to equip none (Fates).
   #[arg(long, value_name = "NAMES", value_delimiter = ',')]
@@ -132,7 +139,51 @@ impl UnitArgs {
   /// Shows or changes a Fates unit.
   fn run_on_fates(&self, save: fedit_fates::Save) -> Result<(), error::Error> {
     options::refuse(fedit_save::Game::Fates, &self.stat_options())?;
+    let edits = self.fates_edits()?;
+    let units = save.units();
+    let (_, (id, unit)) =
+      self.find_unit(units, &edits, |(_, unit), name| {
+        unit.name().eq_ignore_ascii_case(name)
+          || unit.character().to_string().eq_ignore_ascii_case(name)
+      })?;
+    if edits.is_empty() {
+      view::print_fields(&view::fates::unit(&save, unit));
+      return Ok(());
+    }
+    let name = unit.name();
+    // Most classes have a version for each gender under the same name.
+    let fit = |class: fedit_fates::Class| {
+      let version = unit.gender().and_then(|gender| class.for_gender(gender));
+      version.unwrap_or(class)
+    };
+    let edits: Vec<fedit_fates::Edit> = edits
+      .into_iter()
+      .map(|edit| match edit {
+        fedit_fates::UnitEdit::Class(class) => {
+          fedit_fates::UnitEdit::Class(fit(class))
+        }
+        fedit_fates::UnitEdit::Promote(class) => {
+          fedit_fates::UnitEdit::Promote(fit(class))
+        }
+        other => other,
+      })
+      .map(|edit| fedit_fates::Edit::Unit(id, edit))
+      .collect();
+    self.write.write(&self.file, save, &edits)?;
+    println!("Updated {name}");
+    Ok(())
+  }
+
+  /// Lists the changes to a Fates unit, in the order they are made.
+  fn fates_edits(&self) -> Result<Vec<fedit_fates::UnitEdit>, error::Error> {
     let mut edits: Vec<fedit_fates::UnitEdit> = Vec::new();
+    // The class comes first, so that a promoted unit can get a new level too.
+    if let Some(ref name) = self.class {
+      edits.push(fedit_fates::UnitEdit::Class(find_class(name)?));
+    }
+    if let Some(ref name) = self.promote {
+      edits.push(fedit_fates::UnitEdit::Promote(find_class(name)?));
+    }
     edits.extend(self.level.map(fedit_fates::UnitEdit::Level));
     edits.extend(self.exp.map(fedit_fates::UnitEdit::Exp));
     if let Some(ref names) = self.equip_skills {
@@ -154,24 +205,7 @@ impl UnitArgs {
     for name in &self.give {
       edits.push(fedit_fates::UnitEdit::Give(name.in_fates()?));
     }
-    let units = save.units();
-    let (_, (id, unit)) =
-      self.find_unit(units, &edits, |(_, unit), name| {
-        unit.name().eq_ignore_ascii_case(name)
-          || unit.character().to_string().eq_ignore_ascii_case(name)
-      })?;
-    if edits.is_empty() {
-      view::print_fields(&view::fates::unit(&save, unit));
-      return Ok(());
-    }
-    let name = unit.name();
-    let edits: Vec<fedit_fates::Edit> = edits
-      .into_iter()
-      .map(|edit| fedit_fates::Edit::Unit(id, edit))
-      .collect();
-    self.write.write(&self.file, save, &edits)?;
-    println!("Updated {name}");
-    Ok(())
+    Ok(edits)
   }
 
   /// Shows or changes an Echoes unit.
@@ -229,8 +263,10 @@ impl UnitArgs {
 
   /// Lists the options that only work on Fates saves, with whether each was
   /// used.
-  const fn only_fates(&self) -> [(&'static str, bool); 4] {
+  const fn only_fates(&self) -> [(&'static str, bool); 6] {
     [
+      ("--class", self.class.is_some()),
+      ("--promote", self.promote.is_some()),
       ("--equip-skills", self.equip_skills.is_some()),
       ("--forge", self.forge.is_some()),
       ("--give", !self.give.is_empty()),
@@ -278,6 +314,15 @@ impl UnitArgs {
     let error = || io::Error::new(io::ErrorKind::NotFound, missing);
     Ok(found.ok_or_else(error)?)
   }
+}
+
+/// Finds a Fates class by its name, in the version for either gender.
+fn find_class(name: &str) -> Result<fedit_fates::Class, error::Error> {
+  let mut classes = fedit_fates::Class::ALL.iter().copied();
+  let found = classes.find(|class| class.name().eq_ignore_ascii_case(name));
+  found.ok_or_else(|| error::Error::NoSuchClass {
+    name: name.to_string(),
+  })
 }
 
 /// Finds a Fates skill by its name.

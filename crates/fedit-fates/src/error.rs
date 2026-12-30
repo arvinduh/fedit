@@ -9,6 +9,7 @@ use fedit_save;
 
 use crate::character;
 use crate::check;
+use crate::class;
 use crate::item;
 use crate::roster;
 use crate::unit;
@@ -91,6 +92,20 @@ pub enum Error {
   NoSuchUnit {
     /// Where the unit was looked for.
     id: roster::UnitId,
+  },
+  /// An edit would promote a unit that isn't in a base class, or to a class
+  /// that isn't an advanced one.
+  #[error(
+    "{unit} can't promote from {from} to {class}. \
+     Only a base class promotes, and only to an advanced one"
+  )]
+  CannotPromote {
+    /// Name of the unit.
+    unit: String,
+    /// The unit's class.
+    from: class::ClassId,
+    /// The class it can't promote to.
+    class: class::Class,
   },
   /// An edit would equip skill 0, which stands for an empty slot.
   #[error("skill 0 is an empty slot, so it can't be equipped")]

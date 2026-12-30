@@ -118,6 +118,8 @@ These edits work so far. Other options are refused:
 | `edit --mode`         | Classic, Casual, Phoenix       | No                                     |
 | `unit --level`        | Up to the class limit          | Up to 20                               |
 | `unit --exp`          | Up to 99                       | Up to 99                               |
+| `unit --class`        | Any that suits the gender      | No                                     |
+| `unit --promote`      | From a base to an advanced one | No                                     |
 | `unit --equip-skills` | Skills the unit learned        | No                                     |
 | `unit --slot --forge` | Up to +7                       | No                                     |
 | `unit --give, --take` | Up to 5 items                  | No                                     |
@@ -128,6 +130,10 @@ These edits work so far. Other options are refused:
 cargo run -p fedit-cli -- edit Chapter0 --difficulty normal --mode phoenix
 cargo run -p fedit-cli -- unit Chapter0 --name felicia --level 12 --exp 50
 cargo run -p fedit-cli -- unit Chapter0 --index 3 --equip-skills "HP +5, Luna"
+
+# Change a class but keep the level, or promote and start over at level 1
+cargo run -p fedit-cli -- unit Chapter0 --name silas --class mercenary
+cargo run -p fedit-cli -- unit Chapter0 --name silas --promote "Great Knight"
 
 # Forge the weapon in the first slot, which `unit` lists as 0
 cargo run -p fedit-cli -- unit Chapter0 --index 3 --slot 0 --forge 2
@@ -143,6 +149,10 @@ cargo run -p fedit-cli -- convoy Chapter0 --remove 12
 # The same in Echoes, where each army has a convoy
 cargo run -p fedit-cli -- convoy Chapter0 --army celica --add Soup
 ```
+
+A class brings its own HP, so the current HP changes with it. A weapon that the
+new class can't use has to be unequipped, which `--fix` does. `fedit` doesn't check
+weapon ranks yet.
 
 New items have all their uses. Those that belong to the story, such as Raijinto
 or Falchion, can't be given out or removed. Items that only enemies use can't be
@@ -172,8 +182,10 @@ In _Awakening_:
 
 In _Fates_ and _Echoes_, any value over a limit is refused, and so is Phoenix mode
 above Normal difficulty, leaving Classic mode after units have fallen, equipping
-a skill twice or one that isn't learned, giving items to units that aren't with
-the army, and giving out items `fedit` doesn't know.
+a skill twice or one that isn't learned, a class for the other gender or for
+enemies, keeping a weapon equipped that the class can't use, giving items to units
+that aren't with the army, and giving out items `fedit` doesn't know. A class that
+a character doesn't normally have is made with a warning.
 
 The options of one command count as one edit: either all of them are made or none
 is. Add `--fix` to `edit`, `unit`, `supports` or `convoy` to make and print the

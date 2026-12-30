@@ -1,6 +1,7 @@
 //! Tests for giving, taking, storing and removing items.
 
 use fedit_fates::Character;
+use fedit_fates::Class;
 use fedit_fates::ConvoyEdit;
 use fedit_fates::Edit;
 use fedit_fates::Error;
@@ -48,6 +49,7 @@ const FORREST: UnitId = UnitId {
 fn sample() -> synthetic::Save {
   let unit = |character: Character| synthetic::Unit {
     character: character.id().0,
+    class: Class::SamuraiMale.id().0,
     ..Default::default()
   };
   let leo = synthetic::Unit {

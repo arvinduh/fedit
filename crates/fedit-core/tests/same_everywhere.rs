@@ -268,7 +268,8 @@ works_in!(echoes_game, fedit_echoes, echoes_save, Alm, Mae);
 /// Tests what more than one of the games has, but not all.
 macro_rules! more_works_in {
   (
-    $name:ident, $game:ident, $save:ident, $present:ident, $skill:ident
+    $name:ident, $game:ident, $save:ident, $present:ident, $skill:ident,
+    $class:ident, $enemy_class:ident
   ) => {
     mod $name {
       use $game::Save;
@@ -332,6 +333,38 @@ macro_rules! more_works_in {
       }
 
       #[test]
+      fn classes() {
+        let mut save = open();
+        let id = save.find($game::Character::$present).expect("there is one");
+        let class = $game::Class::$class;
+        let change = |class| {
+          let change = $game::UnitEdit::Class(class);
+          $game::Edit::Unit(id, change)
+        };
+        // A weapon that the new class can't use has to be unequipped.
+        let applied = save
+          .edit_with_fixes(|draft| draft.make(&change(class)))
+          .expect("allowed with fixes");
+        let mut rules = applied.fixed.iter().map(|problem| problem.rule);
+        let is_refused = rules.any(|rule| rule == $game::Rule::ClassAllowed);
+        assert!(!is_refused, "the class was fine: {applied:?}");
+        let unit = save.unit(id).expect("it is there");
+        assert_eq!(unit.class(), class.into(), "the new one");
+        let hp: u8 = unit.current_hp();
+        assert!(hp > 0, "it is alive");
+
+        let enemy = $game::Class::$enemy_class;
+        assert!(enemy.is_enemy_only() && !class.is_enemy_only(), "which is");
+        let refused = save.edit(|draft| draft.make(&change(enemy)));
+        let Err($game::Error::Rejected(rejected)) = refused else {
+          panic!("it isn't for players: {refused:?}");
+        };
+        let mut rules = rejected.blocking().map(|problem| problem.rule);
+        let is_broken = rules.any(|rule| rule == $game::Rule::ClassAllowed);
+        assert!(is_broken, "{rejected}");
+      }
+
+      #[test]
       fn items() {
         let mut save = open();
         let id = save.find($game::Character::$present).expect("there is one");
@@ -386,6 +419,16 @@ more_works_in!(
   fedit_awakening,
   awakening_save,
   Stahl,
-  Discipline
+  Discipline,
+  Archer,
+  Soldier
 );
-more_works_in!(fates_more, fedit_fates, fates_save, Takumi, HpPlus5);
+more_works_in!(
+  fates_more,
+  fedit_fates,
+  fates_save,
+  Takumi,
+  HpPlus5,
+  ArcherMale,
+  Faceless
+);

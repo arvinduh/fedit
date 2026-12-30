@@ -25,10 +25,12 @@ pub struct Unit {
   pub class: u8,
   pub level: u8,
   pub exp: u8,
+  pub promoted_at: u8,
   pub seals: u8,
   pub einherjar: bool,
   pub gained: [i8; 8],
   pub weapon_exp: [u8; 8],
+  pub hp: u8,
   pub position: (u8, u8),
   pub equipped: [u16; 5],
   pub learned: Vec<u8>,
@@ -47,10 +49,12 @@ impl Default for Unit {
       class: 1,
       level: 1,
       exp: 0,
+      promoted_at: 0,
       seals: 0,
       einherjar: false,
       gained: [0; 8],
       weapon_exp: [0; 8],
+      hp: 0,
       position: (0xFF, 0xFF),
       equipped: [0; 5],
       learned: vec![],
@@ -70,11 +74,13 @@ impl Unit {
     main[0x00] = 0x07;
     main[0x09] = self.level;
     main[0x0A] = self.exp;
+    main[0x0B] = self.promoted_at;
     main[0x0C] = self.seals;
     main[0x0D..0x0F].copy_from_slice(&self.character.to_le_bytes());
     main[0x0F] = self.class;
     main[0x1F..0x27].copy_from_slice(&self.gained.map(i8::cast_unsigned));
     main[0x3F..0x47].copy_from_slice(&self.weapon_exp);
+    main[0x47] = self.hp;
     (main[0x48], main[0x49]) = self.position;
     main[0x4F] = if self.einherjar { 0x18 } else { 0 };
     for (slot, skill) in self.equipped.iter().enumerate() {

@@ -362,6 +362,29 @@ named::named! {
   }
 }
 
+/// A kind of weapon that a unit can use, by its class.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WeaponKind {
+  /// Swords and katanas.
+  Sword,
+  /// Lances and naginatas.
+  Lance,
+  /// Axes and clubs.
+  Axe,
+  /// Daggers and shuriken.
+  Shuriken,
+  /// Bows and yumi.
+  Bow,
+  /// Tomes and scrolls.
+  Tome,
+  /// Staves and rods.
+  Staff,
+  /// Dragonstones.
+  Dragonstone,
+  /// Beaststones and beastrunes.
+  Beaststone,
+}
+
 /// Highest level a weapon can be forged to.
 pub const MAX_FORGE_LEVEL: u8 = 7;
 
@@ -409,6 +432,35 @@ impl Item {
         }
       }
     }
+  }
+
+  /// Returns which kind of weapon it is, or `None` if it isn't one that players
+  /// can use.
+  #[must_use]
+  pub const fn weapon_kind(self) -> Option<WeaponKind> {
+    Some(match self {
+      Self::Ganglari2
+      | Self::Falchion
+      | Self::Ragnell
+      | Self::ParallelFalchion
+      | Self::MarthsSpatha
+      | Self::IkesBackup
+      | Self::LucinasEstoc => WeaponKind::Sword,
+      Self::Thoron | Self::RobinsPrimer => WeaponKind::Tome,
+      // The others are in order.
+      _ => match self.id().0 {
+        0..=50 => WeaponKind::Sword,
+        51..=89 => WeaponKind::Lance,
+        90..=130 => WeaponKind::Axe,
+        131..=161 => WeaponKind::Shuriken,
+        162..=201 => WeaponKind::Bow,
+        202..=233 => WeaponKind::Tome,
+        234..=261 => WeaponKind::Staff,
+        262..=263 => WeaponKind::Dragonstone,
+        264..=266 => WeaponKind::Beaststone,
+        _ => return None,
+      },
+    })
   }
 
   /// Returns the uses of a new one, or `None` for weapons and for items that no

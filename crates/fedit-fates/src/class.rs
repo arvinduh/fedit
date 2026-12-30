@@ -3,7 +3,27 @@
 //! The names, and the order that numbers them, come from the constants of
 //! exalt-rs, which is MIT licensed. Its notice is in `third-party/exalt-rs-LICENSE.md`.
 
+use crate::character;
+use crate::item;
 use crate::named;
+
+mod line;
+
+/// Highest base HP of any class.
+pub(crate) const MAX_BASE_HP: u8 = 24;
+
+/// Where a class is on the way from base to advanced classes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kind {
+  /// Promotes to an advanced class.
+  Base,
+  /// What a base class promotes to.
+  Advanced,
+  /// Has nothing to promote to or from.
+  Special,
+  /// Only enemies have it.
+  Enemy,
+}
 
 named::named! {
   /// The number of a class.
@@ -144,27 +164,81 @@ named::named! {
 }
 
 impl Class {
+  /// Returns where it is on the way from base to advanced classes.
+  #[must_use]
+  pub const fn kind(self) -> Kind {
+    line::of(self).kind
+  }
+
+  /// Returns whether only enemies have it.
+  #[must_use]
+  pub const fn is_enemy_only(self) -> bool {
+    matches!(self.kind(), Kind::Enemy)
+  }
+
+  /// Returns the gender of the units that can have it, or `None` for the
+  /// classes of enemies.
+  #[must_use]
+  pub const fn gender(self) -> Option<character::Gender> {
+    let line = line::of(self);
+    match (line.kind, line.male) {
+      (Kind::Enemy, _) => None,
+      (_, Some(male)) if male.id().0 == self.id().0 => {
+        Some(character::Gender::Male)
+      }
+      _ => Some(character::Gender::Female),
+    }
+  }
+
+  /// Returns the same class for units of a gender, if there is one.
+  #[must_use]
+  pub const fn for_gender(self, gender: character::Gender) -> Option<Self> {
+    match gender {
+      character::Gender::Male => line::of(self).male,
+      character::Gender::Female => line::of(self).female,
+    }
+  }
+
+  /// Returns whether its units can use a kind of weapon.
+  ///
+  /// Each weapon also needs a certain rank, which fedit doesn't know.
+  #[must_use]
+  pub fn can_use(self, kind: item::WeaponKind) -> bool {
+    line::of(self).weapons.contains(&kind)
+  }
+
+  /// Returns the HP it adds to a unit's own.
+  #[must_use]
+  pub const fn base_hp(self) -> u8 {
+    line::of(self).base_hp
+  }
+
+  /// Returns the most HP a unit can have in it, without skills.
+  #[must_use]
+  pub const fn max_hp(self) -> u8 {
+    line::of(self).max_hp
+  }
+
   /// Returns the highest level its units can reach without Eternal Seals.
   ///
-  /// Special classes, which have nothing to promote to or from, go up to 40.
+  /// Special classes go up to 40, and so do those of a few bosses.
   #[must_use]
   pub const fn level_limit(self) -> u8 {
-    match self {
-      Self::Songstress
-      | Self::DreadFighterMale
-      | Self::DreadFighterFemale
-      | Self::DarkFalconMale
-      | Self::DarkFalconFemale
-      | Self::Ballistician
-      | Self::Witch
-      | Self::Lodestar
-      | Self::Vanguard
-      | Self::GreatLord
-      | Self::Grandmaster
-      | Self::BlightDragon
-      | Self::NohrianKing
-      | Self::EmptyVessel => 40,
+    match (self.kind(), self) {
+      (Kind::Special, _)
+      | (_, Self::BlightDragon | Self::NohrianKing | Self::EmptyVessel) => 40,
       _ => 20,
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn no_class_has_a_higher_base_hp() {
+    let highest = Class::ALL.iter().map(|class| class.base_hp()).max();
+    assert_eq!(highest, Some(MAX_BASE_HP), "the constant is up to date");
   }
 }

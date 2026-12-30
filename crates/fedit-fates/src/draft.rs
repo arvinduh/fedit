@@ -8,6 +8,7 @@
 use std::ops;
 
 use crate::campaign;
+use crate::class;
 use crate::convoy;
 use crate::edit::ConvoyEdit;
 use crate::edit::Edit;
@@ -147,6 +148,34 @@ impl UnitDraft<'_> {
     &mut self.save.groups[self.group].units[self.index]
   }
 
+  /// Changes the class, like a Heart Seal: the level and the points gained from
+  /// leveling stay. The current HP changes by as much as the class's share.
+  ///
+  /// The class has to suit the character's gender, and the unit can't keep a
+  /// weapon equipped that the class can't use. Going back to a base class makes
+  /// the unit one that never promoted.
+  pub fn set_class(&mut self, class: class::Class) {
+    self.unit_mut().set_class(class);
+  }
+
+  /// Promotes the unit to an advanced class, like a Master Seal: it starts over
+  /// at level 1 without experience. The rest is the same as for
+  /// [`Self::set_class`].
+  ///
+  /// The game asks for level 10, but this doesn't.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`error::Error::CannotPromote`] if the unit isn't in a base class,
+  /// or if the new class isn't an advanced one.
+  pub fn promote(&mut self, class: class::Class) -> Result<(), error::Error> {
+    if self.unit_mut().promote(class) {
+      return Ok(());
+    }
+    let (unit, from) = (self.name(), self.class());
+    Err(error::Error::CannotPromote { unit, from, class })
+  }
+
   /// Sets the level, up to what the class and Eternal Seals allow.
   ///
   /// Points gained from leveling stay.
@@ -224,6 +253,12 @@ impl UnitDraft<'_> {
     Ok(item.unequipped())
   }
 
+  /// Unequips the weapon that the unit has equipped, if any. It stays in its
+  /// slot.
+  pub fn unequip(&mut self) {
+    self.unit_mut().unequip();
+  }
+
   /// Sets the forge level of the weapon in a slot, up to 7.
   ///
   /// Level 0 is a weapon that isn't forged.
@@ -247,6 +282,8 @@ impl UnitDraft<'_> {
   /// Fails if there is no place for the change.
   pub fn make(&mut self, edit: &UnitEdit) -> Result<(), error::Error> {
     match *edit {
+      UnitEdit::Class(class) => self.set_class(class),
+      UnitEdit::Promote(class) => self.promote(class)?,
       UnitEdit::Level(level) => self.set_level(level),
       UnitEdit::Exp(exp) => self.set_exp(exp),
       UnitEdit::Skills(ref skills) => {
@@ -254,6 +291,7 @@ impl UnitDraft<'_> {
       }
       UnitEdit::Give(item) => drop(self.give(item)?),
       UnitEdit::Take { slot } => drop(self.take(slot)?),
+      UnitEdit::Unequip => self.unequip(),
       UnitEdit::Forge { slot, level } => self.forge(slot, level)?,
     }
     Ok(())
