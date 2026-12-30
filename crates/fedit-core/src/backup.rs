@@ -65,6 +65,7 @@ pub fn create_backup_to(
   })?;
 
   let content_hash = hash::compute_sha256(&content);
+  let _lock = manifest::Manifest::lock(manifest_file)?;
   let mut manifest = manifest::Manifest::load_or_default(manifest_file)?;
 
   if let Some(existing) = manifest.snapshots.get(&content_hash) {
@@ -249,6 +250,8 @@ fn time_rfc3339() -> String {
 
 #[cfg(test)]
 mod tests {
+  use std::thread;
+
   use super::*;
 
   #[test]
@@ -302,5 +305,36 @@ mod tests {
     assert!(outcome2.is_ok());
 
     let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn backups_made_at_the_same_moment_are_all_kept() {
+    let folder = std::env::temp_dir()
+      .join(format!("fedit_backups_at_once_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&folder);
+    let backups = folder.join("backups");
+    let manifest = backups.join("manifest.json");
+    fs::create_dir_all(&folder).expect("create the folder");
+
+    let saves: Vec<_> = (0..16)
+      .map(|number| folder.join(format!("Chapter{number}")))
+      .collect();
+    thread::scope(|scope| {
+      for save in &saves {
+        let (backups, manifest) = (&backups, &manifest);
+        scope.spawn(move || {
+          for edit in 0..5 {
+            fs::write(save, format!("{} {edit}", save.display()))
+              .expect("write the save");
+            create_backup_to(save, backups, manifest).expect("back it up");
+          }
+        });
+      }
+    });
+    for save in &saves {
+      let history = list_history_from(save, &manifest).expect("list them");
+      assert_eq!(history.len(), 5, "backups of {}", save.display());
+    }
+    let _ = fs::remove_dir_all(&folder);
   }
 }
