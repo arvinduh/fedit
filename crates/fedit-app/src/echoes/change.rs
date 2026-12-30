@@ -4,6 +4,7 @@ use fedit_echoes::Character;
 use fedit_echoes::Difficulty;
 use fedit_echoes::Draft;
 use fedit_echoes::Error as Refused;
+use fedit_echoes::Mode;
 use fedit_echoes::PlayTime;
 use fedit_echoes::Save;
 use fedit_echoes::StatKind;
@@ -96,6 +97,14 @@ impl State {
         let difficulty = difficulty.ok_or(Error::Missing("difficulty"))?;
         self.edit(|draft| {
           draft.set_difficulty(difficulty);
+          Ok(())
+        })
+      }
+      Change::Mode { to } => {
+        let mode = Mode::ALL.get(*to).copied();
+        let mode = mode.ok_or(Error::Missing("mode"))?;
+        self.edit(|draft| {
+          draft.set_mode(mode);
           Ok(())
         })
       }

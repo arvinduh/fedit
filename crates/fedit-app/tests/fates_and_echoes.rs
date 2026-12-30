@@ -613,10 +613,26 @@ fn an_echoes_save_shows_both_armies() {
   let units: Vec<(&str, Option<usize>)> =
     units.map(|unit| (unit.name.as_str(), unit.army)).collect();
   assert_eq!(units, [("Alm", Some(0)), ("Celica", Some(1))]);
-  assert_eq!(now.campaign.mode, None, "a save doesn't say");
+  assert_eq!(catalog.modes[..2], ["Classic", "Casual"]);
+  assert_eq!((now.campaign.mode, now.campaign.mode_held), (Some(0), None));
+  assert_eq!(now.units[0].falls, Some(0));
   let sword = item(&session, "Iron Sword");
   assert_eq!(stored(&session, 0), [(sword, 0, 2), (sword, 2, 1)]);
   assert_eq!(stored(&session, 1), []);
+}
+
+#[test]
+fn the_echoes_mode_changes_at_camp() {
+  let mut session = open("echoes_mode", echoes_save().container());
+  make(&mut session, r#"{"do":"mode","to":1}"#);
+  assert_eq!(session.now().campaign.mode, Some(1), "Casual");
+  session.undo();
+  let mut battle = echoes_save();
+  let deployed = 0;
+  battle.groups[0].0 = deployed;
+  let mut session = open("echoes_mode_battle", battle.container());
+  assert!(session.now().campaign.mode_held.is_some());
+  assert!(change(&mut session, r#"{"do":"mode","to":1}"#).is_err());
 }
 
 #[test]

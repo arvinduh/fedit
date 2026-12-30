@@ -72,7 +72,7 @@ pub(crate) fn new() -> Catalog {
     ranks: Vec::new(),
     armies: vec!["Alm’s army", "Celica’s army"],
     difficulties: DIFFICULTIES.to_vec(),
-    modes: Vec::new(),
+    modes: vec!["Classic", "Casual"],
     carried: 1,
     equipped: 0,
     stored: SLOTS,

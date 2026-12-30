@@ -45,6 +45,8 @@ export interface Unit {
   movement: { tiles: number; boots: number } | null;
   battles: number;
   victories: number;
+  /** How often it fell, for a game that counts it. */
+  falls: number | null;
   /** Rank with each kind in the catalog, from 0 for the lowest. */
   ranks: number[];
   items: Carried[];

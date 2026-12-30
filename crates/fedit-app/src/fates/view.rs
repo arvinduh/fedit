@@ -116,6 +116,7 @@ pub(crate) fn describe(save: &Save, unit: &Unit) -> view::Unit {
     movement: None,
     battles: unit.battles(),
     victories: unit.victories(),
+    falls: None,
     ranks: ranks.collect(),
     equipped: carried.iter().position(HeldItem::is_equipped),
     items: carried.into_iter().map(|held| item(save, held)).collect(),

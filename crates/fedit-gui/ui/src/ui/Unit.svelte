@@ -103,6 +103,7 @@
               {#if unit.hp !== null}<Field id="{x}:hp" label="HP now" value={unit.hp} was={was.hp ?? 0} jump={isTrial} off onset={() => {}} />{/if}
               <Field id="{x}:battles" label="Battles" value={now.battles} was={was.battles} max={MOST.battles} off={off || !canBattles} onset={(to) => app.change({ do: "battles", unit: x, to })} />
               <Field id="{x}:victories" label="Wins" value={now.victories} was={was.victories} max={MOST.battles} off={off || !canBattles} onset={(to) => app.change({ do: "victories", unit: x, to })} />
+              {#if unit.falls !== null}<Field id="{x}:falls" label="Falls" value={unit.falls} was={was.falls ?? 0} off onset={() => {}} />{/if}
             </div>
           </section>
         </div>

@@ -7,9 +7,11 @@ use fedit_core::assets;
 use fedit_echoes::Art;
 use fedit_echoes::Character;
 use fedit_echoes::Class;
+use fedit_echoes::Group;
 use fedit_echoes::HeldItem;
 use fedit_echoes::Item;
 use fedit_echoes::Marks;
+use fedit_echoes::Mode;
 use fedit_echoes::Problem;
 use fedit_echoes::Rule;
 use fedit_echoes::Save;
@@ -77,6 +79,7 @@ pub(crate) fn describe(unit: &Unit) -> view::Unit {
     movement: None,
     battles: unit.battles(),
     victories: unit.victories(),
+    falls: Some(unit.falls()),
     ranks: Vec::new(),
     items: unit.inventory().iter().flatten().map(item).collect(),
     equipped: None,
@@ -197,8 +200,14 @@ fn campaign(save: &Save) -> view::Campaign {
     difficulty: u8::try_from(difficulty).unwrap_or(0),
     difficulty_name: catalog::DIFFICULTIES[difficulty],
     difficulty_held: None,
-    mode: None,
-    mode_held: None,
+    mode: Mode::ALL
+      .iter()
+      .position(|of| *of == save.mode())
+      .and_then(|mode| u8::try_from(mode).ok()),
+    mode_held: save
+      .units()
+      .any(|(id, _)| id.group != Group::Camp)
+      .then_some("The mode can’t change while units are away from the camp."),
     paralogues_held: None,
     paralogues: Vec::new(),
     facts: vec![

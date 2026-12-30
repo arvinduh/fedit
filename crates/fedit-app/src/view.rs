@@ -77,6 +77,8 @@ pub struct Unit {
   pub battles: u16,
   /// Battles won.
   pub victories: u16,
+  /// How often it fell in battle, for a game that counts it.
+  pub falls: Option<u16>,
   /// Rank with each kind of weapon in the catalog, from 0 for the lowest.
   pub ranks: Vec<u8>,
   /// Items carried.

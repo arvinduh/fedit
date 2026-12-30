@@ -117,6 +117,7 @@ pub(crate) fn describe(save: &Save, id: UnitId, unit: &roster::Unit) -> Unit {
     }),
     battles: unit.battles(),
     victories: unit.victories(),
+    falls: None,
     ranks: ranks.to_vec(),
     items: carried.iter().map(|(_, held)| item(save, *held)).collect(),
     equipped: carried
