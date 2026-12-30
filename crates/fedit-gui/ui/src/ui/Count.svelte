@@ -3,9 +3,15 @@
   import { untrack } from "svelte";
   import { still } from "../lib/store.svelte";
 
-  let { value, jump = false }: { value: number; jump?: boolean } = $props();
+  let { value, jump = false, plus = false }: {
+    value: number;
+    jump?: boolean;
+    /** Whether it is something gained, which is written as "+3". */
+    plus?: boolean;
+  } = $props();
   const MS = 380;
-  const write = (number: number) => number.toLocaleString("en");
+  const write = (number: number) =>
+    (plus && number > 0 ? "+" : "") + number.toLocaleString("en");
   let element: HTMLSpanElement;
   let shown = untrack(() => value);
 

@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
-  import { canMax, MOST, STATS, type Key } from "../lib/game";
+  import { canMax, MOST, type Key } from "../lib/game";
   import { app } from "../lib/store.svelte";
   import Bonds from "./Bonds.svelte";
   import Field from "./Field.svelte";
@@ -26,7 +26,15 @@
   const className = $derived(app.classOf(unit.class).name);
   const isPicking = $derived(app.pick?.kind === "class");
   /** What hits and moves, then what keeps the unit alive. */
-  const ORDER = [1, 2, 3, 4, 0, 5, 6, 7];
+  const ORDERS = {
+    awakening: [1, 2, 3, 4, 0, 5, 6, 7],
+    fates: [1, 2, 3, 4, 0, 5, 6, 7],
+    echoes: [1, 2, 3, 7, 0, 4, 5, 6],
+  };
+  const { game, stats, totals } = $derived(app.catalog);
+  const canStats = $derived(app.can("stats"));
+  const canBattles = $derived(app.can("battles"));
+  const statue = (points: number) => (points ? `+${points} from statues` : "");
   const LONG = 8;
   const set = (key: Key) => (to: number) => void app.set([x], key, to);
 
@@ -52,17 +60,18 @@
   <div class="stage">
     <div class="who" data-group>
       {#key x}<div class="name"><h1 class={{ long: unit.name.length > LONG }}>{unit.name}</h1></div>{/key}
+      {#if unit.note}<p class="quiet">{unit.note}</p>{/if}
       <div class="line">
-        <button class={["class", { fresh: unit.class !== was.class }]} disabled={off} aria-expanded={isPicking} aria-label="Class: {className}" onclick={() => (isPicking ? app.close() : app.choose({ kind: "class" }))}>
+        <button class={["class", { fresh: unit.class !== was.class }]} disabled={off || !app.can("class")} aria-expanded={isPicking} aria-label="Class: {className}" onclick={() => (isPicking ? app.close() : app.choose({ kind: "class" }))}>
           {#key `${x}:${unit.class}`}<span class={["stand", { turned: hasTurned() }]} data-walker={x}><Sprite {unit} live scale={2} /></span>{/key}
-          <span>{className}{#if !off}<ChevronDown size={15} strokeWidth={2.2} />{/if}</span>
+          <span>{className}{#if !off && app.can("class")}<ChevronDown size={15} strokeWidth={2.2} />{/if}</span>
         </button>
         <div class="level">
           <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="29" /><circle class="xp" cx="32" cy="32" r="29" pathLength="100" stroke-dasharray="{unit.exp} 100" /></svg>
           {#key x}<Field id="{x}:level" label="Level" bare value={unit.level} was={was.level} min={1} max={unit.maxLevel} jump={isTrial} {off} onset={set("level")} />{/key}
         </div>
       </div>
-      <div class="xpn">{#key x}<Field id="{x}:exp" label="Exp" bare value={unit.exp} was={was.exp} max={99} unit="exp" {off} onset={set("exp")} />{/key}</div>
+      <div class="xpn">{#key x}<Field id="{x}:exp" label="Exp" bare value={unit.exp} was={was.exp} max={unit.maxExp} unit="exp" {off} onset={set("exp")} />{/key}</div>
     </div>
     {#key x}
       <div class="hero" style:--way={app.way} style:--up={app.way ? "0px" : "48px"} style:--ratio={portrait ? portrait.width / portrait.height : 1}>
@@ -75,10 +84,10 @@
     <div class="scroll" bind:this={paper} inert={app.pick !== null && !isPicking}>
       <section>
         {#if off}<p class="quiet locked">{now.name} is on the battle map, where fedit can’t change units yet.</p>{/if}
-        <div class="head"><h2>Stats</h2>{#if canMax(now) && !isTrial}<button class="quiet end" onclick={() => app.change({ do: "maxStats", units: [x], stat: null })}>Max all</button>{/if}</div>
+        <div class="head"><h2>{totals ? "Stats" : "Points gained"}</h2>{#if !totals}<span class="quiet hint">A save holds only these, not the totals the game shows.</span>{/if}{#if canMax(now) && !isTrial}<button class="quiet end" onclick={() => app.change({ do: "maxStats", units: [x], stat: null })}>Max all</button>{/if}</div>
         <div class="stats" data-group>
-          {#each ORDER as stat (stat)}
-            {#key x}<Field id="{x}:{stat}" label={STATS[stat]} value={unit.stats[stat]} was={(isTrial ? now : was).stats[stat]} cap={unit.caps[stat]} min={unit.lows[stat]} max={99} spare jump={isTrial} {off} onset={set(stat)} />{/key}
+          {#each ORDERS[game] as stat (stat)}
+            {#key x}<Field id="{x}:{stat}" label={stats[stat].name} value={unit.stats[stat]} was={(isTrial ? now : was).stats[stat]} cap={unit.caps[stat]} min={unit.lows[stat]} max={99} spare plus={!totals} unit={statue(unit.statues[stat])} jump={isTrial} off={off || !canStats} onset={set(stat)} />{/key}
           {/each}
         </div>
       </section>
@@ -89,9 +98,10 @@
           <section>
             <div class="head"><h2>On the field</h2></div>
             <div class="stats small" data-group>
-              <Field id="{x}:boots" label="Boots" value={now.boots} was={was.boots} max={MOST.boots} unit="moves {unit.movement}" {off} onset={(to) => app.change({ do: "boots", unit: x, to })} />
-              <div class="still"><span class="quiet">Battles</span><b class="num">{now.battles}</b></div>
-              <div class="still"><span class="quiet">Wins</span><b class="num">{now.victories}</b></div>
+              {#if now.movement}<Field id="{x}:boots" label="Boots" value={now.movement.boots} was={was.movement?.boots} max={MOST.boots} unit="moves {unit.movement?.tiles}" {off} onset={(to) => app.change({ do: "boots", unit: x, to })} />{/if}
+              {#if unit.hp !== null}<Field id="{x}:hp" label="HP now" value={unit.hp} was={was.hp ?? 0} jump={isTrial} off onset={() => {}} />{/if}
+              <Field id="{x}:battles" label="Battles" value={now.battles} was={was.battles} max={MOST.battles} off={off || !canBattles} onset={(to) => app.change({ do: "battles", unit: x, to })} />
+              <Field id="{x}:victories" label="Wins" value={now.victories} was={was.victories} max={MOST.battles} off={off || !canBattles} onset={(to) => app.change({ do: "victories", unit: x, to })} />
             </div>
           </section>
         </div>
@@ -112,7 +122,7 @@
   .class { display: flex; align-items: center; gap: 0; margin-left: -20px; font-size: 16px; font-weight: 550; letter-spacing: -0.015em; }
   .class > span:last-child { display: flex; align-items: center; gap: 4px; }
   .class :global(svg) { color: var(--ink-2); transition: transform 0.35s var(--spring); margin-top: 1px; }
-  .class:hover :global(svg) { transform: translateY(2px); }
+  .class:hover:not(:disabled) :global(svg) { transform: translateY(2px); }
   .class[aria-expanded="true"] :global(svg) { transform: rotate(180deg); }
   .class.fresh { color: var(--mark); }
   .stand { display: block; margin: -14px -8px -2px 0; }
@@ -130,7 +140,7 @@
   .hero { position: absolute; z-index: 1; inset: auto 0 0; height: min(calc(100% - 214px), calc(clamp(330px, 34vw, 500px) * 1.2 / var(--ratio))); display: flex; justify-content: center; animation: enter 0.6s var(--out); }
   /* Without a portrait, the first letter of the name has the room. */
   .letter { position: absolute; bottom: -0.2em; font-size: min(70vh, 34vw); font-weight: 700; line-height: 1; color: light-dark(oklch(from var(--tint) 0.8 min(c * 0.6, 0.08) h), oklch(from var(--tint) 0.36 min(c * 0.7, 0.09) h)); mask-image: linear-gradient(#000 40%, transparent 92%); }
-  .hero img { height: 100%; width: auto; max-width: none; mask-image: linear-gradient(#000 82%, rgb(0 0 0 / 0.86)); }
+  .hero img { height: 100%; width: auto; max-width: none; mask-image: linear-gradient(transparent, #000 5%, #000 82%, rgb(0 0 0 / 0.86)); }
   @keyframes enter { from { opacity: 0; transform: translate(calc(var(--way) * 70px), var(--up)); } }
   @keyframes slide { from { opacity: 0; transform: translateX(calc(var(--way, 0) * 24px)); } }
 
@@ -147,8 +157,8 @@
   .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px 32px; }
   .small { --size: 22px; }
   .locked { margin: 0 auto 22px; }
-  .still span { display: block; line-height: 19px; }
-  .still b { font-size: 22px; line-height: 1.2; font-weight: 600; letter-spacing: -0.035em; }
+  .hint { margin-left: 12px; }
+  .class:disabled { cursor: default; }
 
   @media (max-width: 1140px) { article :global(.five) { grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); } .scroll { padding-inline: 28px; } .stats { column-gap: 22px; } }
   @media (max-width: 859px) {
@@ -165,7 +175,7 @@
     .hero { inset: auto -34px 0 auto; height: 256px; width: 270px; } .letter { font-size: 260px; }
     .paper { margin: -18px 0 0; min-height: calc(100% - 244px); border-radius: 22px 22px 0 0; overflow: visible; }
     .scroll { height: auto; overflow: visible; padding: 24px 20px 110px; }
-    .stats { gap: 20px 18px; --size: 25px; }
+    .stats { gap: 20px 18px; --size: 25px; } .stats :global(.unit) { width: min-content; white-space: normal; font-size: 12px; line-height: 1.15; }
     .small { --size: 20px; }
     .rest { gap: 34px; margin-top: 34px; }
     article :global(.five) { grid-template-columns: 1fr 1fr; gap: 18px 20px; }

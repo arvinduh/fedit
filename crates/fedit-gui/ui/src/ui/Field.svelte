@@ -12,7 +12,7 @@
   let {
     id, label, value, was = value, cap, min = 0, max = cap ?? 99,
     meter = cap !== undefined, spare = false, jump = false, bare = false,
-    off = false, unit = "", onset,
+    plus = false, off = false, unit = "", onset,
   }: {
     id: string;
     label: string;
@@ -28,6 +28,8 @@
     /** Whether to show a new number at once instead of counting to it. */
     jump?: boolean;
     bare?: boolean;
+    /** Whether it is something gained, which is written as "+3". */
+    plus?: boolean;
     off?: boolean;
     unit?: string;
     onset: (value: number) => void;
@@ -119,7 +121,7 @@
   }
 </script>
 
-{#snippet shown()}<span class="label">{label}</span><b class="num"><Count value={counts} {jump} /></b>{#if unit}<span class="unit">{unit}</span>{/if}{/snippet}
+{#snippet shown()}<span class="label">{label}</span><b class="num"><Count value={counts} {jump} {plus} /></b>{#if unit}<span class="unit">{unit}</span>{/if}{/snippet}
 
 <div class={["f", { typing, off, over: over && !spare, fresh: value !== was, bare }]} data-f={off ? undefined : id} bind:this={box} {title}>
   {#if typing}
@@ -165,6 +167,6 @@
   .over .bar i { background: var(--bad); }
   .bare { padding-bottom: 0; }
   .bare:not(.top) { padding-top: 0; }
-  .bare .label { position: absolute; clip-path: inset(50%); }
+  .bare .label { width: 1px; overflow: hidden; clip-path: inset(50%); }
   @media (pointer: coarse) { input { font-size: var(--size, 30px) !important; } }
 </style>

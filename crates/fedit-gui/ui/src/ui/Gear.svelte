@@ -1,7 +1,7 @@
 <!-- What a unit carries: the five slots, and a bench for the one you are on. -->
 <script lang="ts">
   import Plus from "@lucide/svelte/icons/plus";
-  import { KINDS, LETTERS, RANKED } from "../lib/game";
+  import { KINDS } from "../lib/game";
   import { app } from "../lib/store.svelte";
   import Bench from "./Bench.svelte";
   import Icon from "./Icon.svelte";
@@ -12,32 +12,35 @@
   const held = $derived(unit.items[place]);
   const uses = $derived(app.classOf(unit.class).uses);
   const ranks = $derived(
-    RANKED.map((name, kind) => ({ name, kind })).filter(({ name }) => uses.includes(name)),
+    app.catalog.ranked.map((name, kind) => ({ name, kind })).filter(({ name }) => uses.includes(name)),
   );
+  const letters = $derived(app.catalog.ranks);
+  const canRanks = $derived(app.can("ranks") && !unit.locked);
+  const canItems = $derived(app.can("items"));
   const canUse = (item: number) => uses.includes(app.itemOf(item).kind);
   const isNew = (at: number) =>
     JSON.stringify(unit.items[at]) !== JSON.stringify(app.before.items[at]);
   const isEquipped = $derived(unit.equipped === place);
-  const name = (at: number) =>
-    unit.items[at].forge?.name || app.itemOf(unit.items[at].item).name;
 </script>
 
 <section>
   <div class="head">
-    <h2>Weapons and items</h2>
+    <h2>{app.catalog.carried > 1 ? "Weapons and items" : "Item"}</h2>
+    {#if !canItems}<span class="quiet hint">fedit can’t change it yet, because the unit’s arts depend on it.</span>{/if}
     {#each ranks as { name, kind } (name)}
       {@const label = `${KINDS[name][0]} rank`}
-      <label class={["rank", "quiet", { fresh: unit.ranks[kind] !== app.before.ranks[kind] }]} title={label}><Icon type={name} size={16} />{KINDS[name][0]}<b>{LETTERS[unit.ranks[kind]]}</b>
-        {#if !unit.locked}<select aria-label={label} value={unit.ranks[kind]} onchange={(e) => app.change({ do: "rank", unit: x, kind, to: Number(e.currentTarget.value) })}>{#each LETTERS as letter, rank (letter)}<option value={rank}>{letter}</option>{/each}</select>{/if}</label>
+      <label class={["rank", "quiet", { fresh: unit.ranks[kind] !== app.before.ranks[kind] }]} title={label}><Icon type={name} size={16} />{KINDS[name][0]}<b>{letters[unit.ranks[kind]]}</b>
+        {#if canRanks}<select aria-label={label} value={unit.ranks[kind]} onchange={(e) => app.change({ do: "rank", unit: x, kind, to: Number(e.currentTarget.value) })}>{#each letters as letter, rank (letter)}<option value={rank}>{letter}</option>{/each}</select>{/if}</label>
     {/each}
     {#if app.isWorn(app.unit)}<button class="quiet end" onclick={() => app.change({ do: "refill", units: [x] })}>Refill all</button>{/if}
   </div>
-  <div class={["gear", { none: !unit.items.length }]}>
+  <div class={["gear", { none: !unit.items.length, one: app.catalog.carried === 1 }]}>
     <div class="slots" style:--at={place}>
       {#if held}<span class="thumb"></span>{/if}
-      {#each unit.items as { item }, at (at)}
+      {#each unit.items as held, at (at)}
+        {@const { item } = held}
         <button class={["slot", { on: at === place, dim: app.itemOf(item).weapon && !canUse(item), fresh: isNew(at) }]} aria-current={at === place} onclick={() => (app.places[x] = at)}>
-          <Icon {item} size={32} /><span class="name">{name(at)}</span>
+          <Icon {item} size={32} /><span class="name">{app.nameOf(held)}</span>
           {#if unit.equipped === at}<i title="Equipped">E</i>{/if}
         </button>
       {/each}
@@ -48,14 +51,16 @@
         {#key `${place}:${held.item}`}
           <Bench id="{x}i{place}" {held} was={app.before.items[place]} {unit} equipped={isEquipped} off={unit.locked} onforge={(forge) => app.change({ do: "forge", unit: x, place, forge })} onuses={(to) => app.change({ do: "uses", unit: x, place, to })}>
             {#snippet actions()}
-              {#if canUse(held.item) && app.itemOf(held.item).weapon}<button class="chip" onclick={() => app.change({ do: "equip", unit: x, place: isEquipped ? null : place })}>{isEquipped ? "Unequip" : "Equip"}</button>{/if}
-              <button class="chip" onclick={() => app.choose({ kind: "item", slot: place })}>Swap</button>
-              <button class="chip" onclick={() => app.change({ do: "drop", unit: x, place })}>Remove</button>
+              {#if app.can("equip") && canUse(held.item) && app.itemOf(held.item).weapon}<button class="chip" onclick={() => app.change({ do: "equip", unit: x, place: isEquipped ? null : place })}>{isEquipped ? "Unequip" : "Equip"}</button>{/if}
+              {#if canItems}
+                <button class="chip" onclick={() => app.choose({ kind: "item", slot: place })}>Swap</button>
+                <button class="chip" onclick={() => app.change({ do: "drop", unit: x, place })}>Remove</button>
+              {/if}
             {/snippet}
           </Bench>
         {/key}
       </div>
-    {/if}
+    {:else if !canItems}<p class="quiet">Holds nothing.</p>{/if}
   </div>
 </section>
 
@@ -67,7 +72,9 @@
   .rank select { position: absolute; inset: -8px -6px; opacity: 0; cursor: pointer; appearance: none; }
   .rank:focus-within { outline: 2px solid var(--mark); outline-offset: 4px; border-radius: 4px; }
   .gear { display: grid; grid-template-columns: minmax(190px, 5fr) 9fr; min-height: 220px; }
-  .none { min-height: 0; }
+  .none, .one { min-height: 0; }
+  .one .slots { display: none; } .one .detail { grid-column: 1 / -1; border-radius: 14px; }
+  .hint { margin-left: 12px; }
   .slots { --h: 44px; position: relative; padding: 0; }
   .slot { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; height: var(--h); padding: 0 12px 0 8px; border-radius: 10px 0 0 10px; color: var(--ink-2); transition: color 0.14s; }
   .slot:hover, .on { color: var(--ink); }

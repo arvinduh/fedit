@@ -1,15 +1,22 @@
 <!-- An item, weapon type or skill. Drawn plainly if there is no picture of it. -->
 <script lang="ts">
+  import Apple from "@lucide/svelte/icons/apple";
   import Axe from "@lucide/svelte/icons/axe";
   import Book from "@lucide/svelte/icons/book";
   import Bow from "@lucide/svelte/icons/bow-arrow";
   import Chevrons from "@lucide/svelte/icons/chevrons-up";
+  import Circle from "@lucide/svelte/icons/circle-dot";
   import Coins from "@lucide/svelte/icons/coins";
   import Flask from "@lucide/svelte/icons/flask-conical";
+  import Diamond from "@lucide/svelte/icons/diamond";
   import Gem from "@lucide/svelte/icons/gem";
   import Package from "@lucide/svelte/icons/package";
   import Slash from "@lucide/svelte/icons/move-up-right";
+  import Gift from "@lucide/svelte/icons/gift";
+  import Scroll from "@lucide/svelte/icons/scroll-text";
+  import Shield from "@lucide/svelte/icons/shield";
   import Sparkle from "@lucide/svelte/icons/sparkle";
+  import Star from "@lucide/svelte/icons/star";
   import Stamp from "@lucide/svelte/icons/stamp";
   import Sword from "@lucide/svelte/icons/sword";
   import Wand from "@lucide/svelte/icons/wand";
@@ -25,7 +32,9 @@
   const LOOKS: Record<string, typeof Axe> = {
     sword: Sword, lance: Slash, axe: Axe, bow: Bow, tome: Book, staff: Wand,
     stone: Gem, stat_booster: Chevrons, seal: Stamp, consumable: Flask,
-    valuable: Coins, skill: Sparkle,
+    valuable: Coins, skill: Sparkle, shuriken: Star, dragonstone: Gem,
+    beaststone: Gem, tonic: Flask, scroll: Scroll, shield: Shield, ring: Circle,
+    keepsake: Gift, food: Apple, shard: Diamond,
   };
   const kind = $derived(
     skill !== undefined

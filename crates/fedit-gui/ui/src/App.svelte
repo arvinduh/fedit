@@ -7,7 +7,6 @@
   import Table from "@lucide/svelte/icons/table-2";
   import { onMount, tick } from "svelte";
   import { app, go, type Place } from "./lib/store.svelte";
-  import { tintOf } from "./lib/tints";
   import Army from "./ui/Army.svelte";
   import Ask from "./ui/Ask.svelte";
   import Campaign from "./ui/Campaign.svelte";
@@ -25,8 +24,7 @@
   $effect(() => {
     const unit = app.unit;
     if (!unit) return;
-    const tint = tintOf(unit.character, unit.hair);
-    document.documentElement.style.setProperty("--tint", tint);
+    document.documentElement.style.setProperty("--tint", app.tintOf(unit));
   });
 
   function step(by: number) {

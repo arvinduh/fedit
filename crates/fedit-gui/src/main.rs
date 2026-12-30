@@ -13,7 +13,6 @@
 use std::path;
 use std::sync;
 
-use fedit_app::Catalog;
 use fedit_app::Change;
 use fedit_app::Session;
 use fedit_app::art;
@@ -39,16 +38,6 @@ struct App {
 /// Why nothing happened, worded for the person.
 type Reason = String;
 
-/// What the screen needs once, when it starts.
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Start {
-  /// Names of everything in the game.
-  catalog: Catalog,
-  /// Pictures the person has added.
-  art: Art,
-}
-
 /// Locks a value. A panic elsewhere can't have left it half changed, because
 /// changes go to a copy.
 fn lock<T>(value: &sync::Mutex<T>) -> sync::MutexGuard<'_, T> {
@@ -67,12 +56,10 @@ impl App {
   }
 }
 
+/// Returns the pictures the person has added.
 #[tauri::command]
-fn start(app: tauri::State<'_, App>) -> Start {
-  Start {
-    catalog: Catalog::new(),
-    art: lock(&app.art).clone(),
-  }
+fn pictures(app: tauri::State<'_, App>) -> Art {
+  lock(&app.art).clone()
 }
 
 /// Opens a folder or a save. Unsaved changes are lost, so the screen asks first.
@@ -80,11 +67,11 @@ fn start(app: tauri::State<'_, App>) -> Start {
 fn open(
   app: tauri::State<'_, App>,
   path: path::PathBuf,
-) -> Result<session::View, Reason> {
-  let opened = Session::open(path).map_err(|error| error.to_string())?;
-  let view = opened.view();
-  *lock(&app.session) = Some(opened);
-  Ok(view)
+) -> Result<session::Opened, Reason> {
+  let session = Session::open(path).map_err(|error| error.to_string())?;
+  let opened = session.opened();
+  *lock(&app.session) = Some(session);
+  Ok(opened)
 }
 
 #[tauri::command]
@@ -102,7 +89,7 @@ fn change(
 fn preview(
   app: tauri::State<'_, App>,
   unit: usize,
-  class: u8,
+  class: u16,
 ) -> Result<view::Unit, Reason> {
   app.with(|session| session.preview(unit, class))
 }
@@ -163,11 +150,12 @@ fn close(window: tauri::Window) -> Result<(), Reason> {
   window.destroy().map_err(|error| error.to_string())
 }
 
-/// Serves a picture that was found, such as `/portraits/chrom`.
+/// Serves a picture that was found, such as `/portraits/chrom` or
+/// `/fates/portraits/leo`.
 fn picture(app: &App, path: &str) -> http::Response<Vec<u8>> {
   let found = path
     .trim_start_matches('/')
-    .split_once('/')
+    .rsplit_once('/')
     .and_then(|(kind, name)| lock(&app.art).read(kind, name));
   let (status, (bytes, format)) = found.map_or(
     (http::StatusCode::NOT_FOUND, (Vec::new(), "text/plain")),
@@ -224,7 +212,7 @@ fn main() {
       }
     })
     .invoke_handler(tauri::generate_handler![
-      start,
+      pictures,
       open,
       change,
       preview,

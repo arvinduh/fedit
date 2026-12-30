@@ -1,20 +1,36 @@
 //! Why something the person asked for didn't happen.
 
-use fedit_awakening::Group;
-use fedit_awakening::check;
+use std::fmt;
+
 use fedit_awakening::global;
 use fedit_awakening::save;
+use fedit_save::problem;
 use thiserror;
 
 /// Why a file couldn't be opened, changed or saved.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
   /// A file couldn't be read or written.
-  #[error(transparent)]
+  #[error("{}", capitalize(&.0.to_string()))]
   Core(#[from] fedit_core::Error),
-  /// The save refused a change.
-  #[error("{}", explain(.0))]
-  Save(#[from] save::Error),
+  /// An Awakening save refused a change.
+  #[error("{}", explain(.0, match .0 {
+    save::Error::Rejected(rejected) => Some(rejected),
+    _ => None,
+  }))]
+  Awakening(#[from] save::Error),
+  /// A Fates save refused a change.
+  #[error("{}", explain(.0, match .0 {
+    fedit_fates::Error::Rejected(rejected) => Some(rejected),
+    _ => None,
+  }))]
+  Fates(#[from] fedit_fates::Error),
+  /// An Echoes save refused a change.
+  #[error("{}", explain(.0, match .0 {
+    fedit_echoes::Error::Rejected(rejected) => Some(rejected),
+    _ => None,
+  }))]
+  Echoes(#[from] fedit_echoes::Error),
   /// The file that all slots share refused a change.
   #[error(transparent)]
   Global(#[from] global::Error),
@@ -24,6 +40,9 @@ pub enum Error {
   /// The screen asked for something that isn't there.
   #[error("There is no {0} here.")]
   Missing(&'static str),
+  /// The screen asked for a change that fedit can't make in this game's saves.
+  #[error("fedit can’t change that in this game yet.")]
+  NotYet,
   /// There are changes that opening another save would lose.
   #[error("Save or undo your changes first.")]
   Unsaved,
@@ -31,8 +50,11 @@ pub enum Error {
 
 /// Words a refusal for the person who asked, leaving out the fixes that the
 /// command line offers.
-fn explain(error: &save::Error) -> String {
-  let save::Error::Rejected(rejected) = error else {
+fn explain<R, E>(
+  error: &impl fmt::Display,
+  rejected: Option<&problem::Rejected<R, E>>,
+) -> String {
+  let Some(rejected) = rejected else {
     return capitalize(&error.to_string());
   };
   let problems: Vec<String> = rejected.blocking().map(describe).collect();
@@ -40,16 +62,18 @@ fn explain(error: &save::Error) -> String {
 }
 
 /// Words a problem, without the place that tells units with one name apart.
-fn describe(problem: &check::Problem) -> String {
+fn describe<R, E>(problem: &problem::Problem<R, E>) -> String {
   let subject = without_place(&problem.subject);
   capitalize(&format!("{subject}: {}", problem.detail))
 }
 
-/// Removes the place in the save from the name of a unit.
+/// Removes the place in the save from the name of a unit, such as
+/// "Chrom (Camp, unit 0)".
 pub(crate) fn without_place(subject: &str) -> &str {
-  let place = |group: Group| subject.rfind(&format!(" ({group}, unit "));
-  let end = Group::ALL.into_iter().find_map(place);
-  &subject[..end.unwrap_or(subject.len())]
+  match subject.rsplit_once(" (") {
+    Some((name, place)) if place.contains(", unit ") => name,
+    _ => subject,
+  }
 }
 
 /// Starts a sentence with a capital.
