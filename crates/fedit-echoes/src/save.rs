@@ -18,10 +18,12 @@ use crate::held;
 use crate::item;
 use crate::preview;
 use crate::roster;
+use crate::support;
 use crate::unit;
 
 /// Blocks that are read into types of this crate, and written from them.
-const WRITTEN: [fedit_save::Tag; 3] = [campaign::TAG, roster::TAG, convoy::TAG];
+const WRITTEN: [fedit_save::Tag; 4] =
+  [campaign::TAG, roster::TAG, convoy::TAG, support::TAG];
 
 /// An Echoes chapter save.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -34,6 +36,8 @@ pub struct Save {
   pub(crate) groups: Vec<roster::UnitGroup>,
   /// Items in storage.
   pub(crate) convoys: convoy::Convoys,
+  /// Supports between characters.
+  pub(crate) supports: support::Supports,
   /// The index, and every block that isn't understood yet.
   frame: fedit_save::Frame,
   /// The save as it was opened, unless this is that save.
@@ -89,6 +93,7 @@ impl Save {
       campaign: campaign::Campaign::parse(&index)?,
       groups: roster::parse(&index)?,
       convoys: convoy::Convoys::parse(&index)?,
+      supports: support::Supports::parse(&index)?,
       frame: fedit_save::Frame::new(&index, &WRITTEN)?,
       opened: None,
     })
@@ -107,6 +112,7 @@ impl Save {
       (campaign::TAG, self.campaign.write()),
       (roster::TAG, roster::write(&self.groups)),
       (convoy::TAG, self.convoys.write()),
+      (support::TAG, self.supports.write()),
     ])?;
     Ok(fedit_compress::Container {
       kind: fedit_compress::ContainerKind::Slot,

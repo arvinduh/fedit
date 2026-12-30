@@ -16,8 +16,9 @@ const AWAKENING: &[u8] = include_bytes!(
   "../../fedit-awakening/tests/fixtures/20200831-225628/Chapter0"
 );
 
-/// Positions of the blocks this crate reads: campaign, units and convoys.
-const READ_BLOCKS: [usize; 3] = [0, 2, 3];
+/// Positions of the blocks this crate reads: campaign, units, convoys and
+/// supports. The last one has no layout number.
+const READ_BLOCKS: [usize; 4] = [0, 2, 3, 5];
 
 /// An item with a known name.
 const RAPIER: synthetic::Item = synthetic::Item {
@@ -71,6 +72,7 @@ fn full_save() -> synthetic::Save {
       (3, vec![learning, synthetic::Unit::default()]),
     ],
     convoys: [vec![Some(RAPIER), None], vec![None, None, Some(RAPIER)]],
+    supports: vec![(1, [0, 3, 2, 20]), (2, [3, 98, 98, 99])],
     ..Default::default()
   }
 }
@@ -347,7 +349,8 @@ fn refuses_a_missing_block() {
 
 #[test]
 fn refuses_a_layout_it_does_not_know() {
-  for changed in READ_BLOCKS {
+  for changed in &READ_BLOCKS[..3] {
+    let changed = *changed;
     let mut blocks = synthetic::Save::default().blocks();
     blocks[changed][4] += 1;
     let built = synthetic::container(vec![0; 0xC0], &blocks);
@@ -373,6 +376,10 @@ fn refuses_values_it_does_not_know() {
     },
     synthetic::Save {
       army: 3,
+      ..Default::default()
+    },
+    synthetic::Save {
+      supports: vec![(1, [4, 98, 98, 99])],
       ..Default::default()
     },
   ];
@@ -434,7 +441,7 @@ fn refuses_two_lists_for_one_group() {
 
 #[test]
 fn refuses_blocks_with_bytes_left_over() {
-  for longer in [2, 3] {
+  for longer in [2, 3, 5] {
     let mut blocks = full_save().blocks();
     blocks[longer].push(0);
     let built = synthetic::container(vec![0; 0xC0], &blocks);
@@ -455,8 +462,7 @@ fn refuses_blocks_with_bytes_left_over() {
 #[test]
 fn refuses_a_save_cut_short_anywhere() {
   let whole = full_save().container();
-  let last_blocks = b"IFER\x32\x06ILER\x1A\x07\x08\x09".len();
-  for len in 0..whole.payload.len() - last_blocks {
+  for len in 0..whole.payload.len() {
     let mut cut = whole.clone();
     cut.payload.truncate(len);
     let result = fedit_echoes::Save::from_container(&cut);

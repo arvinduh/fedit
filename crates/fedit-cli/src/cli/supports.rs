@@ -1,5 +1,6 @@
 //! Support rank and marriage command.
 
+mod echoes;
 mod fates;
 
 use std::io;
@@ -12,6 +13,7 @@ use fedit_awakening::Support;
 use fedit_awakening::SupportRank;
 use fedit_awakening::Unit;
 use fedit_core;
+use fedit_echoes;
 use fedit_fates;
 use fedit_save;
 use serde_json;
@@ -94,10 +96,7 @@ impl SupportsArgs {
   pub fn run(self) -> Result<(), error::Error> {
     match open::open(&self.file)? {
       fedit_core::SaveFile::Fates(save) => self.run_on_fates(*save),
-      fedit_core::SaveFile::Echoes(_) => Err(error::Error::NotAvailable {
-        option: "supports".to_string(),
-        game: fedit_save::Game::Echoes,
-      }),
+      fedit_core::SaveFile::Echoes(save) => self.run_on_echoes(*save),
       other => self.run_on_awakening(other.into_awakening()?),
     }
   }
@@ -113,9 +112,7 @@ impl SupportsArgs {
       (character, &self.with, self.rank)
     {
       let b = find_character(&save, with)?;
-      let known = (rank != RankArg::APlus).then(|| SupportRank::from(rank));
-      let game = fedit_save::Game::Awakening;
-      let rank = options::require(game, "--rank", &rank, known)?;
+      let rank = without_a_plus(fedit_save::Game::Awakening, rank)?;
       let edit = fedit_awakening::Edit::Support { a, b, rank };
       self.write.write(&self.file, save, &[edit])?;
       println!("Set the support of {a} and {b} to {rank}");
@@ -157,6 +154,26 @@ impl SupportsArgs {
     self.print(&fates::rows(&save, character))
   }
 
+  /// Runs the command on an Echoes save.
+  fn run_on_echoes(
+    &self,
+    save: fedit_echoes::Save,
+  ) -> Result<(), error::Error> {
+    let name = self.name.as_deref();
+    let character = name.map(echoes::find_character).transpose()?;
+    if let (Some(a), Some(with), Some(rank)) =
+      (character, &self.with, self.rank)
+    {
+      let b = echoes::find_character(with)?;
+      let rank = without_a_plus(fedit_save::Game::Echoes, rank)?;
+      let edit = fedit_echoes::Edit::Support { a, b, rank };
+      self.write.write(&self.file, save, &[edit])?;
+      println!("Set the support of {a} and {b} to {rank}");
+      return Ok(());
+    }
+    self.print(&echoes::rows(&save, character))
+  }
+
   /// Prints supports.
   fn print(&self, supports: &[Row]) -> Result<(), error::Error> {
     if self.json {
@@ -183,6 +200,15 @@ impl SupportsArgs {
     }
     Ok(())
   }
+}
+
+/// Returns the rank for a game that has no A+.
+fn without_a_plus(
+  game: fedit_save::Game,
+  rank: RankArg,
+) -> Result<SupportRank, error::Error> {
+  let known = (rank != RankArg::APlus).then(|| SupportRank::from(rank));
+  options::require(game, "--rank", &rank, known)
 }
 
 /// Lists the supports of all characters, with each pair once.
