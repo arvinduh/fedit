@@ -50,6 +50,7 @@ pub struct Unit {
   pub item: Option<Item>,
   pub battles: u16,
   pub victories: u16,
+  pub falls: u16,
 }
 
 impl Default for Unit {
@@ -68,6 +69,7 @@ impl Default for Unit {
       item: None,
       battles: 0,
       victories: 0,
+      falls: 0,
     }
   }
 }
@@ -111,6 +113,7 @@ impl Unit {
     record[0x05] = 3;
     record[0x06..0x08].copy_from_slice(&self.battles.to_le_bytes());
     record[0x08..0x0A].copy_from_slice(&self.victories.to_le_bytes());
+    record[0x0A..0x0C].copy_from_slice(&self.falls.to_le_bytes());
     bytes.extend(record);
     bytes
   }
@@ -123,6 +126,8 @@ pub struct Save {
   /// Number of script variables.
   pub variables: u16,
   pub difficulty: u8,
+  /// Flags, where 0x80 is Casual mode.
+  pub flags: u8,
   pub army: u8,
   pub act: u8,
   pub turns: u16,
@@ -151,6 +156,7 @@ impl Default for Save {
       frames: 0,
       variables: 0,
       difficulty: 0,
+      flags: 0,
       army: 1,
       act: 1,
       turns: 0,
@@ -186,7 +192,9 @@ impl Save {
   pub fn preview(&self) -> Vec<u8> {
     let mut preview = vec![7; PREVIEW_LEN];
     preview[0x05..0x09].copy_from_slice(&self.frames.to_le_bytes());
+    preview[0x0A] = self.flags;
     preview[0x0F] = self.difficulty;
+    preview[0x10] = u8::from(self.flags & 0x80 == 0);
     preview
   }
 
@@ -207,6 +215,7 @@ impl Save {
     }
 
     let mut progress = [0; 0x37];
+    progress[0x00] = self.flags;
     progress[0x04] = 4;
     progress[0x05] = self.difficulty;
     progress[0x09] = self.army;

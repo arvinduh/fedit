@@ -34,6 +34,8 @@ pub enum Edit {
   PlayTime(fedit_save::PlayTime),
   /// Sets the difficulty.
   Difficulty(campaign::Difficulty),
+  /// Sets what happens to units that fall. Only while every unit is at camp.
+  Mode(campaign::Mode),
   /// Sets the money that both armies share, up to 999 gold and 9,999 silver
   /// marks. Refused before the armies have joined.
   JointMarks(campaign::Marks),

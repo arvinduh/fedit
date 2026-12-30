@@ -154,6 +154,23 @@ macro_rules! works_in {
       }
 
       #[test]
+      fn modes() {
+        let mut save = open();
+        for mode in [$game::Mode::Casual, $game::Mode::Classic] {
+          save
+            .edit(|draft| {
+              draft.set_mode(mode);
+              Ok(())
+            })
+            .expect("nobody fell");
+          assert_eq!(save.mode(), mode, "the new one");
+          let edit = $game::Edit::Mode(mode);
+          let applied = save.edit(|draft| draft.make(&edit));
+          assert!(applied.is_ok(), "it was {mode} already: {applied:?}");
+        }
+      }
+
+      #[test]
       fn opening_and_writing() {
         let save = open();
         let built = save.container().expect("save builds");
@@ -614,27 +631,23 @@ macro_rules! more_works_in {
       }
 
       #[test]
-      fn gold_and_mode() {
+      fn gold() {
         let mut save = open();
         save
           .edit(|draft| {
             draft.set_gold(5000);
-            draft.set_mode($game::Mode::Classic);
             Ok(())
           })
           .expect("allowed");
         assert_eq!(save.gold(), 5000, "gold");
-        assert_eq!(save.mode(), $game::Mode::Classic, "mode");
         let applied = save
           .edit_with_fixes(|draft| {
             draft.set_gold(u32::MAX);
-            draft.set_mode($game::Mode::Casual);
             Ok(())
           })
           .expect("allowed with a fix");
         assert_eq!(applied.fixed[0].rule, $game::Rule::GoldLimit, "too much");
         assert_eq!(save.gold(), 999_999, "the most allowed");
-        assert_eq!(save.mode(), $game::Mode::Casual, "mode");
       }
 
       #[test]

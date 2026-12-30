@@ -42,6 +42,9 @@ const BATTLES: usize = 0x06;
 /// Offset of the number of battles won in the record.
 const VICTORIES: usize = 0x08;
 
+/// Offset of the number of times the unit fell in the record.
+const FALLS: usize = 0x0A;
+
 /// Highest level of any unit.
 pub const MAX_LEVEL: u8 = 20;
 
@@ -316,6 +319,12 @@ impl Unit {
   #[must_use]
   pub const fn victories(&self) -> u16 {
     u16::from_le_bytes([self.record[VICTORIES], self.record[VICTORIES + 1]])
+  }
+
+  /// Returns how many times it has fallen in battle.
+  #[must_use]
+  pub const fn falls(&self) -> u16 {
+    u16::from_le_bytes([self.record[FALLS], self.record[FALLS + 1]])
   }
 
   /// Reads an ID at an offset in the main section.

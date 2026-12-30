@@ -16,10 +16,12 @@ use fedit_save::PlayTime;
 use fedit_save::problem;
 
 use crate::campaign::Marks;
+use crate::campaign::Mode;
 use crate::edit::Edit;
 use crate::edit::UnitEdit;
 use crate::item::Item;
 use crate::item::Restriction;
+use crate::roster;
 use crate::roster::UnitId;
 use crate::save::Save;
 use crate::stat;
@@ -38,6 +40,10 @@ pub enum Rule {
   HeaderMatches,
   /// The play time is one the game can show.
   PlayTimeLimit,
+  /// The mode only changes while every unit is at camp.
+  ModeAtCamp,
+  /// Units that fell in Classic mode may stay gone after leaving it.
+  FallenInClassic,
   /// The shared purse holds no more than the game allows.
   MarksLimit,
   /// The level is one the unit can reach.
@@ -92,6 +98,7 @@ pub(crate) fn find(save: &Save) -> Vec<Problem> {
     problems
       .push(problem.with_fix(format!("set it to {max}"), Edit::PlayTime(max)));
   }
+  problems.extend(mode(save));
   problems.extend(marks(save.joint_marks()));
   for (id, unit) in save.units() {
     // Units can share a name, so the place has to be part of it.
@@ -104,6 +111,33 @@ pub(crate) fn find(save: &Save) -> Vec<Problem> {
   }
   problems.extend(social::find(save));
   problems.extend(item_counts(save));
+  problems
+}
+
+/// Checks that the mode can change, if it did.
+///
+/// No public Classic save has a unit that fell, so where those are kept isn't
+/// known. Any unit that isn't at camp might be one of them.
+fn mode(save: &Save) -> Vec<Problem> {
+  let mut problems = Vec::new();
+  if save.mode() == save.opened().mode() {
+    return problems;
+  }
+  let has_units = |group: &&roster::UnitGroup| !group.units.is_empty();
+  let mut groups = save.groups.iter().filter(has_units).map(|of| of.group);
+  if let Some(group) = groups.find(|&group| group != roster::Group::Camp) {
+    let detail = format!("can't change while units are in {group}");
+    problems.push(Problem::block(Rule::ModeAtCamp, "mode", detail));
+  }
+  if save.opened().mode() == Mode::Classic {
+    let fallen = save.units().filter(|(_, unit)| unit.falls() > 0);
+    let fallen: Vec<String> = fallen.map(|(_, unit)| unit.name()).collect();
+    if !fallen.is_empty() {
+      let names = fallen.join(", ");
+      let detail = format!("{names} fell in Classic, and may not return");
+      problems.push(Problem::warn(Rule::FallenInClassic, "mode", detail));
+    }
+  }
   problems
 }
 

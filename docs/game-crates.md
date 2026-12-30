@@ -24,7 +24,7 @@ three. Add to it when a crate gains something that another one already has.
   `Save`, `Draft`, `UnitDraft`, `ConvoyDraft`, `Edit`, `UnitEdit`, `ConvoyEdit`,
   `UnitId`, `Group`, `Unit`, `Applied`, `Rejected`, `Problem`, `Fix`, `Rule`,
   `Error`, `Character`, `Class`, `Item`, `HeldItem`, `Difficulty`, `StatKind`,
-  `PlayTime`, `Support` and `SupportRank`, and also `Mode`, `Skill`, `WeaponKind`,
+  `PlayTime`, `Mode`, `Support` and `SupportRank`, and also `Skill`, `WeaponKind`,
   `ParalogueState` and `ParalogueNeed` where the game has them.
 - **Reading mirrors writing:** `save.gold()` goes with `draft.set_gold(..)`, and
   `unit.level()` with `unit.set_level(..)`. A draft can also be read like what it
@@ -131,6 +131,11 @@ Awakening and Fates have these. Echoes has neither.
 - A number with no known name is a variant in Awakening, such as
   `Item::Unknown(300)`. In the other two it is an ID, such as `ItemId(300)`, whose
   `known()` returns the named value if there is one.
+- Units that fell in Classic mode are in a group of their own in Awakening and
+  Fates, and the mode can't change while there are any. Which units those are in
+  Echoes isn't known. It counts how often each unit fell, so leaving Classic gives
+  the warning `Rule::FallenInClassic` if any did, and `Rule::ModeAtCamp` refuses to
+  change it while units are away from the camp.
 - Each game stores items in its own way. Awakening's convoy adds up the uses of an
   item. Fates stacks identical items in entries, and Echoes has slots with one
   item each, in a convoy for each army.

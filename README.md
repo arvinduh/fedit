@@ -124,7 +124,7 @@ These edits work so far. Other options are refused:
 | `edit --gold`                 | Up to 999,999                        | Up to 999, once the armies share money |
 | `edit --silver`               | No                                   | Up to 9,999, as above                  |
 | `edit --difficulty`           | Normal, Hard, Lunatic                | Normal, Hard                           |
-| `edit --mode`                 | Classic, Casual, Phoenix             | No                                     |
+| `edit --mode`                 | Classic, Casual, Phoenix             | Classic, Casual                        |
 | `edit --play-time`            | Up to 999:59:59                      | Up to 999:59:59                        |
 | `edit --unlock-paralogue`     | Those the story has reached          | No                                     |
 | `edit --lock-paralogue`       | Any that isn't completed             | No                                     |
@@ -219,18 +219,19 @@ In _Awakening_:
   left locked although the story has reached them.
 
 In _Fates_ and _Echoes_, any value over a limit is refused, and so is Phoenix mode
-above Normal difficulty, leaving Classic mode after units have fallen, equipping
-a skill twice or one that isn't learned, teaching a skill that only enemies have
-or that belongs to one character, a class for the other gender or for enemies,
-equipping an item that the class can't use, giving items to units that aren't with
-the army, giving out items `fedit` doesn't know, and naming a weapon that isn't
-forged. So are second marriages, ending the marriage of a recruited child's
+above Normal difficulty, leaving Classic mode in _Fates_ after units have fallen,
+equipping a skill twice or one that isn't learned, teaching a skill that only
+enemies have or that belongs to one character, a class for the other gender or for
+enemies, equipping an item that the class can't use, giving items to units that
+aren't with the army, giving out items `fedit` doesn't know, and naming a weapon
+that isn't forged. So are second marriages, ending the marriage of a recruited child's
 parents, rank A+ without rank A, paralogues the story hasn't reached, and changing
 a paralogue to or from completed. In _Echoes_, a support rank also has to wait for
-its act and for both characters. These are made with a warning: a class that a
-character doesn't normally have, more points in a stat, equipping another weapon,
-more victories than battles, more than six custom names, and paralogues left
-locked although the story has reached them.
+its act and for both characters, and the mode can only change while every unit is
+at camp. These are made with a warning: a class that a character doesn't normally
+have, more points in a stat, equipping another weapon, more victories than
+battles, more than six custom names, paralogues left locked although the story has
+reached them, and leaving Classic mode in _Echoes_ after units have fallen.
 
 The options of one command count as one edit: either all of them are made or none
 is. Add `--fix` to `edit`, `unit`, `supports` or `convoy` to make and print the

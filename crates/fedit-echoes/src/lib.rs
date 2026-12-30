@@ -34,6 +34,7 @@ pub use army::Army;
 pub use art::Art;
 pub use campaign::Difficulty;
 pub use campaign::Marks;
+pub use campaign::Mode;
 pub use character::Character;
 pub use check::Fix;
 pub use check::Problem;

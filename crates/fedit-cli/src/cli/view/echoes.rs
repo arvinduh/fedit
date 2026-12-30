@@ -33,6 +33,7 @@ pub fn summary(save: &fedit_echoes::Save) -> Vec<view::Field> {
     ("Act", save.act().to_string()),
     ("Army", save.current_army().to_string()),
     ("Difficulty", save.difficulty().to_string()),
+    ("Mode", save.mode().to_string()),
     (
       "Turns",
       format!("{}, {} this act", save.turns(), save.act_turns()),
@@ -105,6 +106,7 @@ pub fn print_roster(
           .collect::<Vec<_>>(),
         "battles": unit.battles(),
         "victories": unit.victories(),
+        "falls": unit.falls(),
       })
     });
     return view::print_json(&rows.collect::<Vec<_>>());
@@ -187,6 +189,7 @@ pub fn unit(unit: &unit::Unit) -> Vec<view::Field> {
       "Battles",
       format!("{}, {} won", unit.battles(), unit.victories()),
     ),
+    ("Falls", unit.falls().to_string()),
   ]
 }
 

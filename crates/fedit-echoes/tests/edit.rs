@@ -12,6 +12,7 @@ use fedit_echoes::Edit;
 use fedit_echoes::Error;
 use fedit_echoes::Group;
 use fedit_echoes::Marks;
+use fedit_echoes::Mode;
 use fedit_echoes::PlayTime;
 use fedit_echoes::Rule;
 use fedit_echoes::Save;
@@ -209,6 +210,77 @@ fn each_edit_changes_only_what_it_names() {
       save.container().expect("save builds"),
       "{edit:?} is kept"
     );
+  }
+}
+
+/// The header has the mode twice, and the campaign has it once. Other flags
+/// next to it stay.
+#[test]
+fn the_mode_changes_in_all_its_places() {
+  let camp_only = |flags| synthetic::Save {
+    flags,
+    groups: vec![(3, vec![synthetic::Unit::default()])],
+    ..sample()
+  };
+  for (flags, before, after) in [
+    (0x40, Mode::Classic, Mode::Casual),
+    (0xC0, Mode::Casual, Mode::Classic),
+  ] {
+    let mut save = open(&camp_only(flags));
+    assert_eq!(save.problems(), [], "the header says the same");
+    assert_eq!(save.mode(), before, "mode before");
+    let opened = save.clone();
+    save
+      .edit(|draft| draft.make(&Edit::Mode(before)))
+      .expect("nothing changes");
+    assert!(save == opened, "it was {before} already");
+    save
+      .edit(|draft| {
+        draft.set_mode(after);
+        Ok(())
+      })
+      .expect("mode can change");
+    assert_eq!(save.mode(), after, "mode after");
+    let expected = camp_only(flags ^ 0x80).container();
+    assert_eq!(save.container().expect("save builds"), expected);
+  }
+}
+
+#[test]
+fn the_mode_stays_while_units_are_away_from_camp() {
+  for group in [0, 9] {
+    let units = vec![synthetic::Unit::default()];
+    let mut save = open(&synthetic::Save {
+      groups: vec![(3, units.clone()), (group, units)],
+      ..Default::default()
+    });
+    let broken = broken_rules(&mut save, &[Edit::Mode(Mode::Casual)]);
+    assert_eq!(broken, [Rule::ModeAtCamp], "group {group}");
+  }
+}
+
+/// Where Classic mode keeps the units that fell isn't known, so nobody can say
+/// that they return.
+#[test]
+fn leaving_classic_warns_of_units_that_fell() {
+  for (flags, mode, rules) in [
+    (0x00, Mode::Casual, vec![Rule::FallenInClassic]),
+    (0x80, Mode::Classic, Vec::new()),
+  ] {
+    let unit = synthetic::Unit {
+      falls: 1,
+      ..Default::default()
+    };
+    let mut save = open(&synthetic::Save {
+      flags,
+      groups: vec![(3, vec![unit])],
+      ..Default::default()
+    });
+    let applied = save
+      .edit(|draft| draft.make(&Edit::Mode(mode)))
+      .expect("it is only a warning");
+    let warned = applied.warnings.iter().map(|problem| problem.rule);
+    assert_eq!(warned.collect::<Vec<_>>(), rules, "to {mode}");
   }
 }
 
