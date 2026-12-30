@@ -64,7 +64,7 @@ impl DifficultyArg {
 /// CLI game mode argument.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 pub enum ModeArg {
-  /// Fallen units are gone for good.
+  /// Fallen units are gone for good, unless a shrine in Echoes revives them.
   Classic,
   /// Fallen units return after the battle.
   Casual,
@@ -90,6 +90,15 @@ impl ModeArg {
       Self::Phoenix => fedit_fates::Mode::Phoenix,
     }
   }
+
+  /// Returns the Echoes mode, if the game has it.
+  const fn echoes(self) -> Option<fedit_echoes::Mode> {
+    match self {
+      Self::Classic => Some(fedit_echoes::Mode::Classic),
+      Self::Casual => Some(fedit_echoes::Mode::Casual),
+      Self::Phoenix => None,
+    }
+  }
 }
 
 /// Arguments for the `edit` subcommand.
@@ -110,7 +119,7 @@ pub struct EditArgs {
   /// New difficulty setting to set.
   #[arg(long)]
   pub difficulty: Option<DifficultyArg>,
-  /// New game mode to set (Awakening and Fates).
+  /// New game mode to set.
   #[arg(long)]
   pub mode: Option<ModeArg>,
   /// Unlock a paralogue that the story has reached (Awakening and Fates, can be
@@ -240,7 +249,6 @@ impl EditArgs {
   ) -> Result<Vec<fedit_echoes::Edit>, error::Error> {
     let game = fedit_save::Game::Echoes;
     let not_there = [
-      ("--mode", self.mode.is_some()),
       ("--avatar-name", self.avatar_name.is_some()),
       ("--unlock-paralogue", !self.unlock_paralogue.is_empty()),
       ("--lock-paralogue", !self.lock_paralogue.is_empty()),
@@ -260,6 +268,10 @@ impl EditArgs {
       let difficulty =
         options::require(game, "--difficulty", &arg, arg.echoes())?;
       edits.push(fedit_echoes::Edit::Difficulty(difficulty));
+    }
+    if let Some(arg) = self.mode {
+      let mode = options::require(game, "--mode", &arg, arg.echoes())?;
+      edits.push(fedit_echoes::Edit::Mode(mode));
     }
     let time = self.new_play_time()?;
     edits.extend(time.map(fedit_echoes::Edit::PlayTime));

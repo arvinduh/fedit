@@ -80,6 +80,53 @@ impl Difficulty {
   }
 }
 
+/// What happens to units that fall in battle.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Mode {
+  /// Fallen units are gone, unless a shrine revives them.
+  Classic,
+  /// Fallen units return after the battle.
+  Casual,
+}
+
+impl fmt::Display for Mode {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(match self {
+      Self::Classic => "Classic",
+      Self::Casual => "Casual",
+    })
+  }
+}
+
+impl Mode {
+  /// Every mode, hardest first.
+  pub const ALL: [Self; 2] = [Self::Classic, Self::Casual];
+
+  /// Flag that is on in Casual mode.
+  ///
+  /// Units count how often they fell. In public saves, that is never for those
+  /// without this flag. With it, it is for everyone but Alm and Celica, whose
+  /// fall ends the game.
+  const CASUAL: u8 = 0x80;
+
+  /// Reads the mode from a byte of flags.
+  const fn from_flags(flags: u8) -> Self {
+    if flags & Self::CASUAL == 0 {
+      Self::Classic
+    } else {
+      Self::Casual
+    }
+  }
+
+  /// Changes the mode in a byte of flags, and leaves the others alone.
+  pub(crate) const fn put_in_flags(self, flags: u8) -> u8 {
+    match self {
+      Self::Classic => flags & !Self::CASUAL,
+      Self::Casual => flags | Self::CASUAL,
+    }
+  }
+}
+
 /// Money.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Marks {
@@ -130,8 +177,10 @@ pub(crate) struct Campaign {
   after_frames: [u8; 12],
   /// Script variables.
   variables: Vec<[u8; VARIABLE_LEN]>,
-  /// Bytes after the variables.
-  after_variables: [u8; 5],
+  /// Flags, one of which is the mode.
+  flags: u8,
+  /// Bytes after the flags.
+  after_flags: [u8; 4],
   /// Difficulty setting.
   difficulty: Difficulty,
   /// Bytes after the difficulty.
@@ -192,7 +241,8 @@ impl Campaign {
       .map(|_| cursor.array())
       .collect::<Result<_, _>>()
       .map_err(damaged)?;
-    let after_variables = cursor.array().map_err(damaged)?;
+    let flags = cursor.u8().map_err(damaged)?;
+    let after_flags = cursor.array().map_err(damaged)?;
     let difficulty = Difficulty::parse(cursor.u8().map_err(damaged)?)?;
     let after_difficulty = cursor.array().map_err(damaged)?;
     let army = cursor.u8().map_err(damaged)?;
@@ -234,7 +284,8 @@ impl Campaign {
       frames,
       after_frames,
       variables,
-      after_variables,
+      flags,
+      after_flags,
       difficulty,
       after_difficulty,
       army,
@@ -270,7 +321,8 @@ impl Campaign {
     bytes.extend(self.after_frames);
     bytes.extend([low, high]);
     bytes.extend(self.variables.as_flattened());
-    bytes.extend(self.after_variables);
+    bytes.push(self.flags);
+    bytes.extend(self.after_flags);
     bytes.push(self.difficulty.number());
     bytes.extend(self.after_difficulty);
     bytes.extend([self.army.number(), self.act]);
@@ -312,6 +364,11 @@ impl Campaign {
     self.difficulty = difficulty;
   }
 
+  /// Sets the mode.
+  pub(crate) const fn set_mode(&mut self, mode: Mode) {
+    self.flags = mode.put_in_flags(self.flags);
+  }
+
   /// Sets the money both armies share.
   pub(crate) const fn set_joint_marks(&mut self, marks: Marks) {
     self.joint_marks = marks;
@@ -329,6 +386,12 @@ impl Save {
   #[must_use]
   pub const fn difficulty(&self) -> Difficulty {
     self.campaign.difficulty
+  }
+
+  /// Returns what happens to units that fall.
+  #[must_use]
+  pub const fn mode(&self) -> Mode {
+    Mode::from_flags(self.campaign.flags)
   }
 
   /// Returns the army being played.
