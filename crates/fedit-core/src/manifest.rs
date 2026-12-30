@@ -4,6 +4,7 @@
 
 use std::collections;
 use std::fs;
+use std::io;
 use std::path;
 
 use serde;
@@ -66,6 +67,37 @@ impl Manifest {
       source,
     })?;
     Ok(serde_json::from_slice(&data)?)
+  }
+
+  /// Waits until nothing else is changing the manifest, then keeps others out.
+  ///
+  /// The app and the command line share one manifest. Whoever changes it has to
+  /// hold this from before reading it until after saving it, or it would drop
+  /// what the other added in between. Others can go on once the returned file is
+  /// dropped, which also happens when the program stops.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`error::Error::Io`] if the lock file can't be created or locked.
+  pub fn lock(path: &path::Path) -> Result<fs::File, error::Error> {
+    // The manifest itself is replaced when it is saved, so it can't be locked.
+    let path = path.with_extension("lock");
+    let lock = || {
+      if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+      }
+      let mut options = fs::OpenOptions::new();
+      let file = options.create(true).append(true).open(&path)?;
+      match file.lock() {
+        // Without locks, only two saves at the same moment are a problem.
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => Ok(file),
+        result => result.map(|()| file),
+      }
+    };
+    lock().map_err(|source| error::Error::Io {
+      path: path.clone(),
+      source,
+    })
   }
 
   /// Atomically writes the manifest to disk.
