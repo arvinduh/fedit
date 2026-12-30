@@ -91,8 +91,8 @@ cargo run -p fedit-cli -- edit Chapter0 --lock-paralogue 5
 
 ### Inspect & Change Supports
 
-List support ranks in _Awakening_ and _Fates_, or change one. Rank S marries two
-characters:
+List support ranks, or change one. Rank S marries two characters, which _Echoes_
+doesn't have:
 
 ```bash
 # List every support, or those of one character
@@ -128,7 +128,7 @@ These edits work so far. Other options are refused:
 | `edit --play-time`            | Up to 999:59:59                      | Up to 999:59:59                        |
 | `edit --unlock-paralogue`     | Those the story has reached          | No                                     |
 | `edit --lock-paralogue`       | Any that isn't completed             | No                                     |
-| `supports --rank`             | Up to S or A+, as the pair allows    | No                                     |
+| `supports --rank`             | Up to S or A+, as the pair allows    | Up to A                                |
 | `unit --level`                | Up to the class limit                | Up to 20                               |
 | `unit --exp`                  | Up to 99                             | Up to 99                               |
 | `unit --gained`               | Up to 80 points in a stat            | Up to 52 points in a stat              |
@@ -226,7 +226,8 @@ equipping an item that the class can't use, giving items to units that aren't wi
 the army, giving out items `fedit` doesn't know, and naming a weapon that isn't
 forged. So are second marriages, ending the marriage of a recruited child's
 parents, rank A+ without rank A, paralogues the story hasn't reached, and changing
-a paralogue to or from completed. These are made with a warning: a class that a
+a paralogue to or from completed. In _Echoes_, a support rank also has to wait for
+its act and for both characters. These are made with a warning: a class that a
 character doesn't normally have, more points in a stat, equipping another weapon,
 more victories than battles, more than six custom names, and paralogues left
 locked although the story has reached them.

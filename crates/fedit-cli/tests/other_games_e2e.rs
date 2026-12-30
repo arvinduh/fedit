@@ -218,6 +218,12 @@ fn echoes_save(name: &str) -> SaveOnDisk {
     marks: [(1, 2), (3, 4), (5, 6)],
     groups: vec![(0, vec![alm]), (3, vec![celica])],
     convoys: [vec![None], vec![Some(rapier), None]],
+    // Alm with Faye and Clair, and Celica with Mae.
+    supports: vec![
+      (0x6144_E41F_49F7_29DB, [2, 50, 50, 90]),
+      (0x61A4_21BD_4ABA_7FC9, [0, 9, 9, 20]),
+      (0x77C9_522B_3AED_F86D, [1, 20, 20, 45]),
+    ],
     ..Default::default()
   };
   SaveOnDisk::new(name, &save.container())
@@ -338,6 +344,34 @@ fn changes_fates_supports() {
   save.refuses("edit", &unlock, "Takumi isn't married");
   save.refuses("edit", &["--unlock-paralogue", "20"], "no paralogue 20");
   assert_ne!(fs::read(&save.file).expect("read the save"), original);
+}
+
+#[test]
+fn changes_echoes_supports() {
+  let save = echoes_save("fedit_echoes_supports_test");
+  assert_eq!(
+    save.json("supports"),
+    serde_json::json!([
+      {"character": "Alm", "partner": "Faye", "rank": "B"},
+      {"character": "Celica", "partner": "Mae", "rank": "C"},
+    ]),
+    "each pair once"
+  );
+  let set = |name, with, rank| ["--name", name, "--with", with, "--rank", rank];
+  let printed = save.view("supports", &set("faye", "alm", "c"));
+  assert_has(&printed, &["support of Faye and Alm to C"]);
+  let faye = save.view("supports", &["--name", "Faye"]);
+  assert_has(&faye, &["C     Faye and Alm"]);
+  save.refuses("supports", &set("Alm", "Faye", "a"), "needs act 4");
+  save.refuses(
+    "supports",
+    &set("Alm", "Clair", "c"),
+    "Clair isn't in the save",
+  );
+  save.refuses("supports", &set("Alm", "Faye", "s"), "can't marry");
+  save.refuses("supports", &set("Alm", "Celica", "c"), "can't support");
+  save.refuses("supports", &set("Clive", "Python", "c"), "downloadable");
+  save.refuses("supports", &set("Alm", "Leo", "c"), "no character 'Leo'");
 }
 
 #[test]
@@ -495,7 +529,8 @@ fn refuses_options_that_a_game_does_not_have() {
   save.refuses("convoy", &["--item", "1", "--uses", "5", "--backup"], game);
 
   let save = echoes_save("fedit_option_echoes_test");
-  save.refuses("supports", &[], "'supports'");
+  let a_plus = ["--name", "Alm", "--with", "Clair", "--rank", "a+"];
+  save.refuses("supports", &a_plus, "'--rank a+'");
   let unlock = ["--unlock-paralogue", "1"];
   save.refuses("edit", &unlock, "'--unlock-paralogue'");
   save.refuses("edit", &["--mode", "classic"], "'--mode'");

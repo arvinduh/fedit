@@ -11,6 +11,7 @@ use fedit_save;
 
 use crate::army;
 use crate::campaign;
+use crate::character::Character;
 use crate::edit::ConvoyEdit;
 use crate::edit::Edit;
 use crate::edit::UnitEdit;
@@ -76,6 +77,27 @@ impl Draft<'_> {
     Ok(())
   }
 
+  /// Sets the support rank between two characters, up to A.
+  ///
+  /// Points towards the next rank are kept if the pair already has the rank.
+  /// The story has to have reached the act that the rank needs, and both have to
+  /// have joined for a higher one.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`error::Error::CannotSupport`] if the two have no conversations,
+  /// [`error::Error::CannotMarry`] for rank S, and
+  /// [`error::Error::NoSupportRecord`] if they only have them in downloadable
+  /// content that the save knows nothing about.
+  pub fn set_support(
+    &mut self,
+    a: Character,
+    b: Character,
+    rank: fedit_save::SupportRank,
+  ) -> Result<(), error::Error> {
+    self.save.set_support(a, b, rank)
+  }
+
   /// Returns a unit to change.
   ///
   /// # Errors
@@ -105,6 +127,7 @@ impl Draft<'_> {
       Edit::PlayTime(time) => self.set_play_time(time),
       Edit::Difficulty(difficulty) => self.set_difficulty(difficulty),
       Edit::JointMarks(marks) => self.set_joint_marks(marks)?,
+      Edit::Support { a, b, rank } => self.set_support(a, b, rank)?,
       Edit::Unit(id, ref edit) => self.unit(id)?.make(edit)?,
       Edit::Convoy(army, ref edit) => self.convoy(army).make(edit)?,
     }

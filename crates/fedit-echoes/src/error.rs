@@ -99,6 +99,34 @@ pub enum Error {
   /// An edit would put money in the shared purse before there is one.
   #[error("the two armies don't share a purse yet")]
   NoJointPurse,
+  /// Two characters have no support conversations.
+  #[error("{a} and {b} can't support each other")]
+  CannotSupport {
+    /// One character.
+    a: character::Character,
+    /// The other one.
+    b: character::Character,
+  },
+  /// An edit would marry two characters, which the save has no rank for.
+  #[error("{a} and {b} can't marry, because rank A is the highest in Echoes")]
+  CannotMarry {
+    /// One character.
+    a: character::Character,
+    /// The other one.
+    b: character::Character,
+  },
+  /// Two characters only support each other in downloadable content that the
+  /// save knows nothing about.
+  #[error(
+    "{a} and {b} only support each other in downloadable content that this \
+     save doesn't have"
+  )]
+  NoSupportRecord {
+    /// One character.
+    a: character::Character,
+    /// The other one.
+    b: character::Character,
+  },
   /// An edit was for a convoy slot that is empty or doesn't exist.
   #[error("{army}'s convoy has nothing in slot {slot}")]
   EmptySlot {
