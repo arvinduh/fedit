@@ -53,7 +53,7 @@ pub struct Save {
   /// is empty between edits.
   pub(crate) loose_names: Vec<weapon_name::WeaponNameId>,
   /// The index, and every block that isn't understood yet.
-  frame: fedit_save::Frame,
+  pub(crate) frame: fedit_save::Frame,
   /// The save as it was opened, unless this is that save.
   pub(crate) opened: Option<sync::Arc<Self>>,
 }

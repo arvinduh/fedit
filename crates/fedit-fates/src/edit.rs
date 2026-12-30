@@ -12,6 +12,7 @@ use fedit_save;
 use fedit_save::edit;
 use fedit_save::problem;
 
+use crate::avatar::AvatarCustomization;
 use crate::campaign;
 use crate::character::Character;
 use crate::check;
@@ -41,6 +42,8 @@ pub enum Edit {
   /// Sets what happens to units that fall in battle. Phoenix mode needs Normal
   /// difficulty, and only Classic mode allows units that have already fallen.
   Mode(campaign::Mode),
+  /// Sets what the player chose for their avatar.
+  Avatar(AvatarCustomization),
   /// Unlocks a paralogue that the story has reached, or locks it again.
   Paralogue {
     /// The paralogue's number, from 1.

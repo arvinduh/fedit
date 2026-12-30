@@ -250,7 +250,7 @@ fn supports_in(
 /// Returns whether a unit has a number for everyone its character supports.
 ///
 /// Those from elsewhere, such as the avatars of other players, have none.
-fn has_supports(character: Character, unit: &Unit) -> bool {
+pub(crate) fn has_supports(character: Character, unit: &Unit) -> bool {
   let len = partners::of(character).len();
   len > 0 && unit.support_points().len() == len
 }

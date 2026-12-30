@@ -492,6 +492,31 @@ fn edits_an_echoes_save() {
 }
 
 #[test]
+fn renames_the_avatar_of_a_fates_save() {
+  let avatar = fates::Unit {
+    character: fedit_fates::Character::CorrinFemale.id().0,
+    class: fedit_fates::Class::NohrPrincess.id().0,
+    supports: vec![0; 67],
+    ending: fates::Ending::Avatar { name: "Tester" },
+    ..Default::default()
+  };
+  let save = fates::Save {
+    groups: vec![(3, vec![avatar])],
+    ..Default::default()
+  };
+  let save = SaveOnDisk::new("fedit_rename_fates_test", &save.container());
+  save.view("edit", &["--avatar-name", "Kamui"]);
+  assert_has(&save.view("inspect", &[]), &["Kamui"]);
+  assert_eq!(save.json("roster")[0]["name"], "Kamui", "the unit too");
+  let long = ["--avatar-name", "ThirteenChars"];
+  save.refuses("edit", &long, "1 to 12 characters");
+
+  let guest = fates_save("fedit_rename_guest_test");
+  let name = ["--avatar-name", "Kamui"];
+  guest.refuses("edit", &name, "avatar is not in this save");
+}
+
+#[test]
 fn changes_the_mode_of_an_echoes_save() {
   let save = echoes::Save {
     groups: vec![(3, vec![echoes::Unit::default()])],
@@ -532,11 +557,7 @@ fn refuses_options_that_a_game_does_not_have() {
   let index = ["--index", "0"];
   let save = fates_save("fedit_option_fates_test");
   let game = "work for Fire Emblem Fates saves";
-  for options in [
-    &["--silver", "5"][..],
-    &["--gold", "5", "--avatar-name", "Bob"],
-    &["--difficulty", "lunatic-plus"],
-  ] {
+  for options in [&["--silver", "5"][..], &["--difficulty", "lunatic-plus"]] {
     save.refuses("edit", options, game);
   }
   save.refuses("unit", &[&index[..], &["--hp", "5"]].concat(), "'--hp'");
@@ -548,6 +569,8 @@ fn refuses_options_that_a_game_does_not_have() {
   let unlock = ["--unlock-paralogue", "1"];
   save.refuses("edit", &unlock, "'--unlock-paralogue'");
   save.refuses("edit", &["--mode", "phoenix"], "'--mode phoenix'");
+  let name = ["--gold", "5", "--avatar-name", "Bob"];
+  save.refuses("edit", &name, "'--avatar-name'");
   let lunatic = ["--difficulty", "lunatic"];
   save.refuses("edit", &lunatic, "'--difficulty lunatic'");
   let forge = ["--slot", "0", "--forge", "1"];

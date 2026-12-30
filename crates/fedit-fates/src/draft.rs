@@ -9,6 +9,7 @@ use std::ops;
 
 use fedit_save;
 
+use crate::avatar::AvatarCustomization;
 use crate::campaign;
 use crate::character::Character;
 use crate::class;
@@ -77,6 +78,23 @@ impl Draft<'_> {
   pub fn set_mode(&mut self, mode: campaign::Mode) {
     self.save.preview.set_mode(mode);
     self.save.campaign.set_mode(mode);
+  }
+
+  /// Sets what the player chose for their avatar.
+  ///
+  /// Every copy in the save changes along with it, and so do the boon and bane
+  /// that the avatar's children have on record. The names of the castle and its
+  /// army stay, even if they are based on the avatar's.
+  ///
+  /// # Errors
+  ///
+  /// Fails if it isn't clear which unit the avatar is, or if there is no room
+  /// for the name.
+  pub fn set_avatar(
+    &mut self,
+    choices: &AvatarCustomization,
+  ) -> Result<(), error::Error> {
+    self.save.set_avatar(choices)
   }
 
   /// Sets the state of a paralogue.
@@ -154,6 +172,7 @@ impl Draft<'_> {
       Edit::Gold(gold) => self.set_gold(gold),
       Edit::Difficulty(difficulty) => self.set_difficulty(difficulty),
       Edit::Mode(mode) => self.set_mode(mode),
+      Edit::Avatar(ref choices) => self.set_avatar(choices)?,
       Edit::Paralogue { number, state } => self.set_paralogue(number, state)?,
       Edit::Support { a, b, rank } => self.set_support(a, b, rank)?,
       Edit::Unit(id, ref edit) => self.unit(id)?.make(edit)?,

@@ -123,6 +123,7 @@ These edits work so far. Other options are refused:
 | ----------------------------- | ------------------------------------ | -------------------------------------- |
 | `edit --gold`                 | Up to 999,999                        | Up to 999, once the armies share money |
 | `edit --silver`               | No                                   | Up to 9,999, as above                  |
+| `edit --avatar-name`          | Up to 12 characters                  | No                                     |
 | `edit --difficulty`           | Normal, Hard, Lunatic                | Normal, Hard                           |
 | `edit --mode`                 | Classic, Casual, Phoenix             | Classic, Casual                        |
 | `edit --play-time`            | Up to 999:59:59                      | Up to 999:59:59                        |
@@ -232,6 +233,9 @@ at camp. These are made with a warning: a class that a character doesn't normall
 have, more points in a stat, equipping another weapon, more victories than
 battles, more than six custom names, paralogues left locked although the story has
 reached them, and leaving Classic mode in _Echoes_ after units have fallen.
+
+A new name for the avatar in _Fates_ also goes wherever My Castle shows the
+avatar. The castle and its army keep their own names, such as "Ft. Corrin".
 
 The options of one command count as one edit: either all of them are made or none
 is. Add `--fix` to `edit`, `unit`, `supports` or `convoy` to make and print the

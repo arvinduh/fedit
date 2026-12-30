@@ -77,6 +77,13 @@ impl Frame {
     slots.filter_map(|slot| Some((slot.tag, slot.bytes.as_deref()?)))
   }
 
+  /// Returns the bytes of a block that nothing understands in full, tag
+  /// included, to change the parts that are understood.
+  pub fn block_mut(&mut self, tag: blocks::Tag) -> Option<&mut [u8]> {
+    let mut slots = self.slots.iter_mut();
+    slots.find(|slot| slot.tag == tag)?.bytes.as_deref_mut()
+  }
+
   /// Builds the payload with the blocks that a game's crate has written, tags
   /// included.
   ///
@@ -173,6 +180,18 @@ mod tests {
     assert_eq!(bigger, Ok(expected.clone()), "only the last block moved");
     let moved = self::frame(expected, &[B]);
     assert_eq!(moved, frame, "where blocks are makes no difference");
+  }
+
+  #[test]
+  fn part_of_a_kept_block_can_change() {
+    let whole = payload([30, 36, 42], b"AAAA12BBBB34CCCC56");
+    let mut frame = frame(whole, &[B]);
+    assert_eq!(frame.block_mut(B), None, "its own type changes it");
+    let kept = frame.block_mut(C).expect("it is kept");
+    kept[4] = b'7';
+    let built = frame.build(&[(B, b"BBBB34".to_vec())]);
+    let expected = payload([30, 36, 42], b"AAAA12BBBB34CCCC76");
+    assert_eq!(built, Ok(expected), "nothing else changed");
   }
 
   #[test]

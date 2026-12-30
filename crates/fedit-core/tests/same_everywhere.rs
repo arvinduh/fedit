@@ -57,6 +57,22 @@ fn fates_save() -> fedit_compress::Container {
   save.container()
 }
 
+/// Builds a Fates save with the player's own avatar.
+fn fates_avatar_save() -> fedit_compress::Container {
+  let avatar = fates::Unit {
+    character: fedit_fates::Character::CorrinFemale.id().0,
+    class: fedit_fates::Class::NohrPrincess.id().0,
+    supports: vec![0; 67],
+    ending: fates::Ending::Avatar { name: "Tester" },
+    ..Default::default()
+  };
+  let save = fates::Save {
+    groups: vec![(3, vec![avatar])],
+    ..Default::default()
+  };
+  save.container()
+}
+
 /// Builds a Fates save where Takumi, Oboro and Azura aren't married, and the
 /// story has reached the children.
 fn fates_couple_save() -> fedit_compress::Container {
@@ -837,3 +853,48 @@ more_works_in!(
   ArcherMale,
   Faceless
 );
+
+/// Tests changing the avatar.
+macro_rules! avatars_in {
+  ($name:ident, $game:ident, $save:ident) => {
+    #[test]
+    fn $name() {
+      use $game::Edit;
+      use $game::Save;
+      let mut save = Save::from_container(&$save()).expect("save opens");
+      let old = save.avatar().expect("the avatar is there");
+      let mut new = old.clone();
+      new.name = "Twelve chars".to_string();
+      (new.build, new.face, new.hair, new.voice) = (1, 4, 4, 2);
+      new.hair_color = $game::avatar::Rgb::new(1, 2, 3);
+      (new.birthday_month, new.birthday_day) = (2, 29);
+      save
+        .edit(|draft| draft.set_avatar(&new))
+        .expect("the game has all of these");
+      assert_eq!(save.avatar().ok(), Some(new.clone()), "it reads back");
+      assert_eq!(save.preview().avatar_name(), new.name, "in the header");
+      save
+        .edit(|draft| draft.make(&Edit::Avatar(old.clone())))
+        .expect("a value works too");
+      let container = save.container().expect("save builds");
+      assert!(container == $save(), "nothing else had changed");
+
+      let changes: [fn(&mut $game::AvatarCustomization); 5] = [
+        |new| new.name = "Thirteen char".to_string(),
+        |new| new.name = String::new(),
+        |new| new.build = 7,
+        |new| new.face = 7,
+        |new| (new.birthday_month, new.birthday_day) = (2, 30),
+      ];
+      for change in changes {
+        let mut wrong = old.clone();
+        change(&mut wrong);
+        let refused = save.edit(|draft| draft.set_avatar(&wrong));
+        assert!(refused.is_err(), "it isn't possible: {wrong:?}");
+      }
+    }
+  };
+}
+
+avatars_in!(awakening_avatar, fedit_awakening, awakening_save);
+avatars_in!(fates_avatar, fedit_fates, fates_avatar_save);

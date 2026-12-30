@@ -8,8 +8,8 @@
 use std::cmp;
 
 use fedit_save;
-use fedit_save::text;
 
+use crate::avatar;
 use crate::character;
 use crate::class;
 use crate::error;
@@ -18,6 +18,13 @@ use crate::item;
 use crate::roster;
 use crate::skill;
 use crate::stat;
+
+/// Offset of the father's ID in a child's section, followed by a boon and bane
+/// if it is an avatar.
+const FATHER: usize = 3;
+
+/// Offset of the mother's ID in a child's section, followed by the same.
+const MOTHER: usize = 17;
 
 /// Highest level of any unit.
 pub const MAX_LEVEL: u8 = 99;
@@ -124,21 +131,6 @@ impl WeaponExp {
   }
 }
 
-/// What only a player's avatar has.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Avatar {
-  /// Section bytes.
-  bytes: [u8; 0x2C],
-}
-
-impl Avatar {
-  /// Returns the avatar's name.
-  #[must_use]
-  pub fn name(&self) -> String {
-    text::read_utf16le(&self.bytes[..0x18])
-  }
-}
-
 /// What only a child unit has.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Child {
@@ -150,13 +142,19 @@ impl Child {
   /// Returns the child's father.
   #[must_use]
   pub const fn father(&self) -> character::CharacterId {
-    character::CharacterId(u16::from_le_bytes([self.bytes[3], self.bytes[4]]))
+    self.parent_at(FATHER)
   }
 
   /// Returns the child's mother.
   #[must_use]
   pub const fn mother(&self) -> character::CharacterId {
-    character::CharacterId(u16::from_le_bytes([self.bytes[17], self.bytes[18]]))
+    self.parent_at(MOTHER)
+  }
+
+  /// Reads a parent's ID.
+  const fn parent_at(&self, at: usize) -> character::CharacterId {
+    let id = u16::from_le_bytes([self.bytes[at], self.bytes[at + 1]]);
+    character::CharacterId(id)
   }
 }
 
@@ -167,7 +165,7 @@ pub enum Origin {
   Standard,
   /// A player's avatar. Avatars from other players' castles are included, so a
   /// save can hold several.
-  Avatar(Avatar),
+  Avatar(avatar::Avatar),
   /// A child of two units.
   Child(Child),
 }
@@ -221,9 +219,9 @@ impl Unit {
       1 => Origin::Child(Child {
         bytes: cursor.array().map_err(damaged)?,
       }),
-      4 => Origin::Avatar(Avatar {
-        bytes: cursor.array().map_err(damaged)?,
-      }),
+      4 => {
+        Origin::Avatar(avatar::Avatar::new(cursor.array().map_err(damaged)?))
+      }
       // The length of any other ending isn't known, so the units after it
       // couldn't be found.
       value => {
@@ -265,7 +263,7 @@ impl Unit {
       }
       Origin::Avatar(avatar) => {
         bytes.push(4);
-        bytes.extend(avatar.bytes);
+        bytes.extend(avatar.bytes());
       }
     }
   }
@@ -340,7 +338,7 @@ impl Unit {
   /// It never goes above what the class allows, so if it is already at that
   /// limit, it can end up below the maximum. That is safe, but HP above the
   /// maximum may not be.
-  fn shift_hp(&mut self, change: i16) {
+  pub(crate) fn shift_hp(&mut self, change: i16) {
     let hp = self.current_hp();
     if hp == 0 {
       return;
@@ -744,6 +742,42 @@ impl Unit {
   ) {
     let id = friend.map_or(0, |friend| friend.id().0);
     [self.extra[A_PLUS], self.extra[A_PLUS + 1]] = id.to_le_bytes();
+  }
+
+  /// Returns what only an avatar has, if the unit is one.
+  #[must_use]
+  pub const fn avatar(&self) -> Option<&avatar::Avatar> {
+    match &self.origin {
+      Origin::Avatar(avatar) => Some(avatar),
+      Origin::Standard | Origin::Child(_) => None,
+    }
+  }
+
+  /// Replaces what only an avatar has.
+  pub(crate) const fn set_avatar(&mut self, avatar: avatar::Avatar) {
+    self.origin = Origin::Avatar(avatar);
+  }
+
+  /// Changes the boon and bane of a parent, if this is a child of that avatar.
+  ///
+  /// A child can come from the avatar of another player, so the old boon and
+  /// bane have to match too.
+  pub(crate) fn set_parent_traits(
+    &mut self,
+    parent: character::CharacterId,
+    old: [u8; 2],
+    new: [u8; 2],
+  ) {
+    let Origin::Child(child) = &mut self.origin else {
+      return;
+    };
+    let [low, high] = parent.0.to_le_bytes();
+    for at in [FATHER, MOTHER] {
+      let place = &mut child.bytes[at..at + 4];
+      if *place == [low, high, old[0], old[1]] {
+        place[2..].copy_from_slice(&new);
+      }
+    }
   }
 
   /// Returns the father and mother, if the unit is a child.

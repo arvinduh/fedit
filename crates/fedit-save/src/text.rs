@@ -22,6 +22,17 @@ pub fn read_utf16le(bytes: &[u8]) -> String {
   String::from_utf16_lossy(&units)
 }
 
+/// Writes text into a field of fixed size, with nulls after it.
+///
+/// Text that is too long is cut off, so its length has to be checked first.
+pub fn write_utf16le(field: &mut [u8], text: &str) {
+  field.fill(0);
+  let places = field.as_chunks_mut::<2>().0;
+  for (place, unit) in places.iter_mut().zip(text.encode_utf16()) {
+    *place = unit.to_le_bytes();
+  }
+}
+
 /// Text of any length, exactly as a save stores it.
 ///
 /// Prints with U+FFFD in place of a code unit that isn't valid text.
@@ -76,6 +87,15 @@ mod tests {
     assert_eq!(read_utf16le(b"A\0b\0\0\0c\0"), "Ab", "null ends it");
     assert_eq!(read_utf16le(b"A\0b\0"), "Ab", "a full field has no null");
     assert_eq!(read_utf16le(&[0x00, 0xD8]), "\u{FFFD}", "lone surrogate");
+  }
+
+  #[test]
+  fn fixed_width_text_fills_its_field() {
+    let mut field = [7; 6];
+    write_utf16le(&mut field, "A");
+    assert_eq!(field, [b'A', 0, 0, 0, 0, 0], "nulls follow");
+    write_utf16le(&mut field, "\u{e9}bcd");
+    assert_eq!(field, [0xE9, 0, b'b', 0, b'c', 0], "the rest is cut off");
   }
 
   #[test]

@@ -1,7 +1,6 @@
-//! RGB color representation for avatar cosmetic customization.
+//! Hair colors of avatars.
 //!
-//! Provides a zero-cost 24-bit color value object for Robin's hair palette,
-//! supporting conversions to/from raw 3-byte arrays and hexadecimal strings.
+//! Owns reading and writing them as three bytes and as text such as "#ff8000".
 
 use thiserror;
 
@@ -45,7 +44,7 @@ impl Rgb {
 
   /// Constructs an [`Rgb`] value from a raw 3-byte array `[R, G, B]`.
   #[must_use]
-  pub(crate) const fn from_raw(raw: [u8; 3]) -> Self {
+  pub const fn from_raw(raw: [u8; 3]) -> Self {
     Self {
       r: raw[0],
       g: raw[1],
@@ -69,6 +68,11 @@ impl Rgb {
     let s = hex.strip_prefix('#').unwrap_or(hex);
     if s.len() != 6 {
       return Err(Error::InvalidHexLength { len: hex.len() });
+    }
+    // Text that isn't ASCII could be cut inside a character, and a sign would
+    // count as part of a number.
+    if !s.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+      return Err(Error::InvalidHexColor);
     }
     let r =
       u8::from_str_radix(&s[0..2], 16).map_err(|_| Error::InvalidHexColor)?;
@@ -114,6 +118,8 @@ mod tests {
       Rgb::from_hex("#1234567"),
       Err(Error::InvalidHexLength { len: 8 })
     );
-    assert_eq!(Rgb::from_hex("nothex"), Err(Error::InvalidHexColor));
+    for hex in ["nothex", "+1+2+3", "\u{e9}1234", "1\u{20ac}23"] {
+      assert_eq!(Rgb::from_hex(hex), Err(Error::InvalidHexColor), "{hex}");
+    }
   }
 }
