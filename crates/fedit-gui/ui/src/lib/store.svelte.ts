@@ -73,6 +73,7 @@ const NO_CATALOG: Catalog = {
   stored: 0,
   forgeLevels: 0,
   forgeNameLen: 0,
+  looks: null,
   classes: [],
   items: [],
   skills: [],

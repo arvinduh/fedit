@@ -78,6 +78,7 @@ pub(crate) fn new() -> Catalog {
     stored: SLOTS,
     forge_levels: 0,
     forge_name_len: 0,
+    looks: None,
     classes: (0..).zip(Class::ALL).map(class).collect(),
     items: (0..).zip(Item::ALL).map(item).collect(),
     skills: (0..).zip(Art::ALL).map(art).collect(),

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use fedit_fates::AvatarCustomization;
 use fedit_fates::Character;
 use fedit_fates::Class;
 use fedit_fates::Difficulty;
@@ -13,6 +14,7 @@ use fedit_fates::Mode;
 use fedit_fates::ParalogueNeed;
 use fedit_fates::ParalogueState;
 use fedit_fates::PlayTime;
+use fedit_fates::Rgb;
 use fedit_fates::Save;
 use fedit_fates::StatKind;
 use fedit_fates::SupportRank;
@@ -29,6 +31,7 @@ use crate::error::Error;
 use crate::fates::catalog;
 use crate::fates::convoy;
 use crate::fates::view;
+use crate::view::Avatar;
 use crate::view::Forge;
 use crate::view::Money;
 use crate::view::World;
@@ -96,6 +99,7 @@ impl State {
       | Change::ForgeStored { .. } => self.change_convoy(change),
       Change::Bond { a, b, to } => self.set_bond(*a, *b, *to),
       Change::Friend { unit, to } => self.set_friend(*unit, *to),
+      Change::Avatar { to } => self.set_avatar(to),
       Change::Money { .. }
       | Change::Time { .. }
       | Change::Difficulty { .. }
@@ -111,6 +115,36 @@ impl State {
       }
       _ => self.change_units(change),
     }
+  }
+
+  /// Changes what the player chose for Corrin.
+  ///
+  /// A stat can't be both the boon and the bane, so choosing the one for the
+  /// other swaps them.
+  fn set_avatar(&mut self, to: &Avatar) -> Result<(), Error> {
+    let was = self.save.avatar()?;
+    let stat = |number: Option<usize>| StatKind::ALL.get(number?).copied();
+    let mut new = AvatarCustomization {
+      name: to.name.clone(),
+      boon: stat(to.asset).or(was.boon),
+      bane: stat(to.flaw).or(was.bane),
+      build: to.build,
+      face: to.face,
+      hair: to.hair,
+      hair_color: Rgb::from_hex(&to.color).unwrap_or(was.hair_color),
+      decoration: to.decoration.unwrap_or(was.decoration),
+      voice: to.voice,
+      birthday_month: to.month,
+      birthday_day: to.day,
+    };
+    if new.boon == new.bane {
+      if new.boon == was.boon {
+        new.boon = was.bane;
+      } else {
+        new.bane = was.boon;
+      }
+    }
+    self.edit(|draft| draft.set_avatar(&new))
   }
 
   /// Changes numbers, classes and skills of units.

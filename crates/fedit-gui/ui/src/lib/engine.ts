@@ -127,11 +127,15 @@ export interface Campaign {
   cleared: Fact[];
 }
 export interface Avatar {
+  /** Number of the unit. */
+  unit: number;
   name: string;
   build: number;
   face: number;
   hair: number;
   color: string;
+  /** From 0 for none, or null if the avatar can't have one. */
+  decoration: number | null;
   voice: number;
   month: number;
   day: number;
@@ -207,6 +211,20 @@ export interface Item {
 export interface Skill { id: number; name: string; slug: string; free: boolean }
 export type Game = "awakening" | "fates" | "echoes";
 /** Names and numbers of the open save's game. */
+/** What the player can choose for their avatar. */
+export interface Looks {
+  /** What the game calls the stats the avatar is good and bad at. */
+  traits: [string, string];
+  builds: number;
+  faces: number;
+  hairs: number;
+  /** With none as the first. */
+  decorations: number;
+  voices: number;
+  /** What to know when the name changes. */
+  onRename: string | null;
+}
+
 export interface Catalog {
   game: Game;
   can: Ability[];
@@ -229,6 +247,7 @@ export interface Catalog {
   forgeLevels: number;
   /** Most letters in the name of a forged weapon. */
   forgeNameLen: number;
+  looks: Looks | null;
   classes: Class[];
   items: Item[];
   skills: Skill[];

@@ -556,9 +556,7 @@ impl State {
     let focus = |number: Option<usize>| view::FOCUS.get(number?).copied();
     avatar.asset = focus(to.asset).unwrap_or(avatar.asset);
     avatar.flaw = focus(to.flaw).unwrap_or(avatar.flaw);
-    let robin =
-      view::army(&self.save).position(|(_, unit)| unit.character().is_robin());
-    let robin: Vec<usize> = robin.into_iter().collect();
+    let robin: Vec<usize> = view::robin(&self.save).into_iter().collect();
     self.each(&robin, |draft, _| draft.set_avatar(&avatar))
   }
 

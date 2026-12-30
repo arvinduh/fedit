@@ -56,7 +56,7 @@ pub(crate) fn world(save: &Save) -> view::World {
     stores: vec![convoy::store(save)],
     forged: Vec::new(),
     campaign: campaign(save),
-    avatar: None,
+    avatar: avatar(save),
     shared: None,
     problems: problems(save).iter().map(view::Problem::new).collect(),
   }
@@ -74,6 +74,31 @@ pub(crate) fn problems(save: &Save) -> Vec<Problem> {
     _ => true,
   });
   problems
+}
+
+/// Describes the player's own Corrin.
+fn avatar(save: &Save) -> Option<view::Avatar> {
+  let of = save.avatar().ok()?;
+  let own = save.avatar_id()?;
+  let unit = army(save).position(|(id, _)| id == own)?;
+  let is_woman = save.unit(own)?.gender() == Some(Gender::Female);
+  let number = |stat: Option<StatKind>| {
+    StatKind::ALL.iter().position(|of| Some(*of) == stat)
+  };
+  Some(view::Avatar {
+    unit,
+    build: of.build,
+    face: of.face,
+    hair: of.hair,
+    color: of.hair_color.to_hex(),
+    decoration: is_woman.then_some(of.decoration),
+    voice: of.voice,
+    month: of.birthday_month,
+    day: of.birthday_day,
+    asset: number(of.boon),
+    flaw: number(of.bane),
+    name: of.name,
+  })
 }
 
 /// Describes one of the player's units.
@@ -124,7 +149,9 @@ pub(crate) fn describe(save: &Save, unit: &Unit) -> view::Unit {
     learned: unit.learned_skills().map(|skill| skill.0).collect(),
     lessons: Vec::new(),
     parents: parents(save, unit),
-    hair: None,
+    hair: unit
+      .avatar()
+      .map(|avatar| avatar.choices().hair_color.to_hex()),
     note: unit.is_einherjar().then_some("Einherjar"),
     locked: false,
   }

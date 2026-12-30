@@ -258,7 +258,7 @@ pub enum Change {
     /// Whether it can be played.
     open: bool,
   },
-  /// Changes what the player chose for Robin.
+  /// Changes what the player chose for their avatar.
   Avatar {
     /// The new choices.
     to: view::Avatar,

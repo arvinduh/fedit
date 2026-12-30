@@ -194,7 +194,7 @@ const OTHER = "#56607a";
 /** Least difference between the strongest and weakest part of a color. */
 const COLORFUL = 40;
 
-/** Robin's hair decides, unless it is white, grey or black. */
+/** The avatar's hair decides, unless it is white, grey or black. */
 export function tintOf(game: Game, character: string, hair: string | null): string {
   const known = TINTS[game][character] ?? OTHER;
   if (!hair) return known;

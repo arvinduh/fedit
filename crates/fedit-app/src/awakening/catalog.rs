@@ -10,6 +10,7 @@ use crate::catalog::Ability;
 use crate::catalog::Catalog;
 use crate::catalog::Class;
 use crate::catalog::Item;
+use crate::catalog::Looks;
 use crate::catalog::Power;
 use crate::catalog::Skill;
 use crate::catalog::Stat;
@@ -128,6 +129,15 @@ pub(crate) fn new() -> Catalog {
     stored: 4095,
     forge_levels: 0,
     forge_name_len: FORGE_NAME_LEN,
+    looks: Some(Looks {
+      traits: ["Asset", "Flaw"],
+      builds: 3,
+      faces: 5,
+      hairs: 5,
+      decorations: 0,
+      voices: 3,
+      on_rename: None,
+    }),
     classes: classes().into_iter().map(class).collect(),
     items: convoy::Item::all().iter().map(item).collect(),
     skills: skills().map(skill).collect(),
