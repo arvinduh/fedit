@@ -10,6 +10,7 @@ use std::ops;
 use fedit_save;
 
 use crate::campaign;
+use crate::character::Character;
 use crate::class;
 use crate::convoy;
 use crate::edit::ConvoyEdit;
@@ -18,10 +19,12 @@ use crate::edit::UnitEdit;
 use crate::error;
 use crate::held;
 use crate::item;
+use crate::paralogue;
 use crate::roster::UnitId;
 use crate::save::Save;
 use crate::skill;
 use crate::stat;
+use crate::support;
 use crate::unit;
 
 /// A copy of a save that can be changed.
@@ -76,6 +79,42 @@ impl Draft<'_> {
     self.save.campaign.set_mode(mode);
   }
 
+  /// Sets the state of a paralogue.
+  ///
+  /// A child's paralogue can be unlocked once the parent who is always the same
+  /// is married. None can be completed this way, because the child joins in it.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`error::Error::NoSuchParalogue`] if this story has none with the
+  /// number.
+  pub fn set_paralogue(
+    &mut self,
+    number: u8,
+    state: paralogue::ParalogueState,
+  ) -> Result<(), error::Error> {
+    self.save.set_paralogue(number, state)
+  }
+
+  /// Sets the support rank between two characters, for both of them.
+  ///
+  /// Each one can only have rank S with one other, and the parents of a child
+  /// in the army have to stay married. Rank A+ is up to
+  /// [`UnitDraft::set_a_plus_partner`].
+  ///
+  /// # Errors
+  ///
+  /// Fails if the two can't have this rank, if one isn't in the save, or if
+  /// fedit doesn't know where the save keeps their support.
+  pub fn set_support(
+    &mut self,
+    a: Character,
+    b: Character,
+    rank: fedit_save::SupportRank,
+  ) -> Result<(), error::Error> {
+    self.save.set_support(a, b, rank)
+  }
+
   /// Returns a unit to change.
   ///
   /// # Errors
@@ -115,6 +154,8 @@ impl Draft<'_> {
       Edit::Gold(gold) => self.set_gold(gold),
       Edit::Difficulty(difficulty) => self.set_difficulty(difficulty),
       Edit::Mode(mode) => self.set_mode(mode),
+      Edit::Paralogue { number, state } => self.set_paralogue(number, state)?,
+      Edit::Support { a, b, rank } => self.set_support(a, b, rank)?,
       Edit::Unit(id, ref edit) => self.unit(id)?.make(edit)?,
       Edit::Convoy(ref edit) => self.convoy().make(edit)?,
     }
@@ -231,6 +272,27 @@ impl UnitDraft<'_> {
   /// experience.
   pub fn set_weapon_exp(&mut self, kind: item::WeaponKind, exp: u8) {
     self.unit_mut().set_weapon_exp(kind, exp);
+  }
+
+  /// Sets the friend it has rank A+ with, or takes that rank away.
+  ///
+  /// They need rank A. The friend isn't changed, and can have rank A+ with
+  /// someone else.
+  ///
+  /// # Errors
+  ///
+  /// Fails if the unit has no supports, if the two aren't friends of the same
+  /// gender, if one of them is Corrin, or if fedit doesn't know where the save
+  /// keeps their support.
+  pub fn set_a_plus_partner(
+    &mut self,
+    friend: Option<Character>,
+  ) -> Result<(), error::Error> {
+    if let Some(friend) = friend {
+      support::check_a_plus(self, friend)?;
+    }
+    self.unit_mut().set_a_plus_partner(friend);
+    Ok(())
   }
 
   /// Sets the number of battles fought.
@@ -437,6 +499,7 @@ impl UnitDraft<'_> {
       UnitEdit::Exp(exp) => self.set_exp(exp),
       UnitEdit::Growth(stat, points) => self.set_growth(stat, points)?,
       UnitEdit::WeaponExp(kind, exp) => self.set_weapon_exp(kind, exp),
+      UnitEdit::APlusPartner(friend) => self.set_a_plus_partner(friend)?,
       UnitEdit::Battles(battles) => self.set_battles(battles),
       UnitEdit::Victories(victories) => self.set_victories(victories),
       UnitEdit::Learn(skill) => self.learn(skill)?,

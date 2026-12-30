@@ -118,6 +118,7 @@ fn fates_save() -> fates::Save {
     character: fedit_fates::Character::Kiragi.id().0,
     ending: fates::Ending::Child {
       father: takumi.character,
+      mother: 0,
     },
     ..Default::default()
   };

@@ -36,6 +36,7 @@ fn sample() -> synthetic::Save {
     ],
     ending: synthetic::Ending::Child {
       father: Character::Laslow.id().0,
+      mother: Character::Selena.id().0,
     },
     ..Default::default()
   };

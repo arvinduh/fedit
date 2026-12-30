@@ -14,7 +14,7 @@ const INDEX_LEN: usize = 0x84;
 #[derive(Clone, Copy)]
 pub enum Ending {
   Standard,
-  Child { father: u16 },
+  Child { father: u16, mother: u16 },
   Avatar { name: &'static str },
 }
 
@@ -37,6 +37,8 @@ pub struct Unit {
   /// Item, name reference, and the byte that holds forge level or uses.
   pub items: Vec<(u16, u8, u8)>,
   pub supports: Vec<u8>,
+  /// Character of the friend with rank A+.
+  pub a_plus: u16,
   pub battles: u16,
   pub victories: u16,
   pub ending: Ending,
@@ -60,6 +62,7 @@ impl Default for Unit {
       learned: vec![],
       items: vec![],
       supports: vec![],
+      a_plus: 0,
       battles: 0,
       victories: 0,
       ending: Ending::Standard,
@@ -97,7 +100,9 @@ impl Unit {
 
     bytes.push(u8::try_from(self.supports.len()).expect("few supports"));
     bytes.extend(&self.supports);
-    bytes.extend([0; 0x46]);
+    let mut extra = [0; 0x46];
+    extra[1..3].copy_from_slice(&self.a_plus.to_le_bytes());
+    bytes.extend(extra);
 
     let mut learned = [0; 0x14];
     for &skill in &self.learned {
@@ -116,9 +121,10 @@ impl Unit {
 
     match self.ending {
       Ending::Standard => bytes.push(0),
-      Ending::Child { father } => {
+      Ending::Child { father, mother } => {
         let mut section = [0; 0x2A];
         section[0x03..0x05].copy_from_slice(&father.to_le_bytes());
+        section[0x11..0x13].copy_from_slice(&mother.to_le_bytes());
         bytes.push(1);
         bytes.extend(section);
       }
@@ -148,6 +154,8 @@ pub struct Save {
   pub difficulty: u8,
   pub route: u8,
   pub gold: u32,
+  /// Chapters on the world map, with their states.
+  pub places: Vec<(u8, u8)>,
   /// Kind of group, then its units.
   pub groups: Vec<(u8, Vec<Unit>)>,
   pub weapon_names: Vec<(u8, &'static str)>,
@@ -169,6 +177,7 @@ impl Default for Save {
       difficulty: 0,
       route: 0,
       gold: 0,
+      places: vec![(3, 2), (4, 1)],
       groups: vec![(3, vec![Unit::default()])],
       weapon_names: vec![],
       convoy: vec![],
@@ -198,7 +207,7 @@ impl Save {
     vec![
       self.campaign(),
       b"80KL\x01\x02\x03".to_vec(),
-      b"TOPS\x04\x05".to_vec(),
+      self.map(),
       b"POHS\x06".to_vec(),
       self.units(),
       self.names(),
@@ -232,6 +241,18 @@ impl Save {
     tail[0xEB] = self.route;
     tail[0xEE..0xF2].copy_from_slice(&self.gold.to_le_bytes());
     bytes.extend(tail);
+    bytes
+  }
+
+  /// Writes the world map block.
+  fn map(&self) -> Vec<u8> {
+    let mut bytes = b"TOPS\x00".to_vec();
+    bytes.extend([0x0C; 0x1B]);
+    bytes.push(u8::try_from(self.places.len()).expect("few places"));
+    for (index, &(chapter, state)) in (0..).zip(&self.places) {
+      bytes.extend([0, index, chapter, state]);
+      bytes.extend([0xFF; 0x1D]);
+    }
     bytes
   }
 

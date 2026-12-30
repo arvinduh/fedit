@@ -89,6 +89,53 @@ pub enum Error {
     /// Number of units that are.
     count: usize,
   },
+  /// A unit has no numbers for supports.
+  ///
+  /// It comes from elsewhere, like the avatars of other players, or it isn't one
+  /// that supports anyone.
+  #[error("{unit} has no supports in this save")]
+  NoSupports {
+    /// Name of the unit.
+    unit: String,
+  },
+  /// Two characters can't support each other.
+  #[error("{a} and {b} can't support each other")]
+  CannotSupport {
+    /// One of the two.
+    a: character::Character,
+    /// The other one.
+    b: character::Character,
+  },
+  /// Friends and siblings have no rank S.
+  #[error("{a} and {b} can't marry")]
+  CannotMarry {
+    /// One of the two.
+    a: character::Character,
+    /// The other one.
+    b: character::Character,
+  },
+  /// Only friends of the same gender have rank A+, and none with Corrin.
+  #[error("{a} and {b} can't reach rank A+")]
+  CannotReachAPlus {
+    /// One of the two.
+    a: character::Character,
+    /// The other one.
+    b: character::Character,
+  },
+  /// Where a save keeps the support between two characters is not known.
+  #[error("fedit doesn't know where a save keeps the support of {a} and {b}")]
+  UnknownSupport {
+    /// One of the two.
+    a: character::Character,
+    /// The other one.
+    b: character::Character,
+  },
+  /// The story of this save has no paralogue with this number.
+  #[error("there is no paralogue {number} in this story")]
+  NoSuchParalogue {
+    /// The paralogue's number.
+    number: u8,
+  },
   /// An edit was for a unit that isn't in the save.
   #[error("there is no unit at {id}")]
   NoSuchUnit {

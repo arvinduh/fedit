@@ -129,7 +129,10 @@ fn fates_save(name: &str) -> SaveOnDisk {
   };
   let child = fates::Unit {
     character: 0xFFF0,
-    ending: fates::Ending::Child { father: 0xFFF1 },
+    ending: fates::Ending::Child {
+      father: 0xFFF1,
+      mother: 0xFFF2,
+    },
     ..Default::default()
   };
   let save = fates::Save {
@@ -140,6 +143,43 @@ fn fates_save(name: &str) -> SaveOnDisk {
     groups: vec![(0, vec![avatar]), (3, vec![child])],
     weapon_names: vec![(5, "Poke")],
     convoy: vec![(sword, 0, 2, 40)],
+    ..Default::default()
+  };
+  SaveOnDisk::new(name, &save.container())
+}
+
+/// Builds a Fates save with Hinata, Subaki, Takumi and Oboro.
+///
+/// Hinata has rank A+ with Subaki, and rank B with Takumi. The first paralogue
+/// is unlocked, and those of Kiragi and Hisame are locked.
+fn fates_supports_save(name: &str) -> SaveOnDisk {
+  use fedit_fates::Character as C;
+  let unit = |character: C, class: fedit_fates::Class, points: &[_]| {
+    let mut supports = vec![0; 19];
+    for &(place, points) in points {
+      supports[place] = points;
+    }
+    fates::Unit {
+      character: character.id().0,
+      class: class.id().0,
+      supports,
+      ..Default::default()
+    }
+  };
+  let samurai = fedit_fates::Class::SamuraiMale;
+  let camp = vec![
+    fates::Unit {
+      a_plus: C::Subaki.id().0,
+      ..unit(C::Hinata, samurai, &[(2, 10), (4, 14)])
+    },
+    unit(C::Subaki, samurai, &[(4, 14)]),
+    unit(C::Takumi, samurai, &[(3, 10)]),
+    unit(C::Oboro, fedit_fates::Class::SamuraiFemale, &[]),
+  ];
+  let save = fates::Save {
+    cleared: vec![(9, 5)],
+    places: vec![(9, 2), (77, 1), (84, 0), (87, 0)],
+    groups: vec![(3, camp)],
     ..Default::default()
   };
   SaveOnDisk::new(name, &save.container())
@@ -254,6 +294,50 @@ fn views_an_echoes_save() {
   let convoy = save.json("convoy");
   assert_eq!(convoy[0]["army"], "Celica", "empty slots are left out");
   assert_eq!(convoy[0]["forge_level"], 3, "stored item");
+}
+
+#[test]
+fn changes_fates_supports() {
+  let save = fates_supports_save("fedit_fates_supports_test");
+  let original = fs::read(&save.file).expect("read the save");
+  assert_eq!(
+    save.json("supports"),
+    serde_json::json!([
+      {"character": "Hinata", "partner": "Subaki", "rank": "A+"},
+      {"character": "Hinata", "partner": "Takumi", "rank": "B"},
+    ]),
+    "each pair once, and the one with rank A+ first"
+  );
+  let subakis = save.view("supports", &["--name", "subaki"]);
+  assert_has(&subakis, &["A     Subaki and Hinata"]);
+  let hinata = save.view("unit", &["--name", "hinata"]);
+  assert_has(&hinata, &["Rank A+ With:", "Subaki"]);
+
+  let set = |name, with, rank| ["--name", name, "--with", with, "--rank", rank];
+  let subaki = set("Subaki", "Hinata", "a+");
+  let printed = save.view("supports", &subaki);
+  assert_has(&printed, &["Gave Subaki rank A+ with Hinata"]);
+  save.view("supports", &set("Hinata", "Subaki", "a"));
+  let hinatas = save.view("supports", &["--name", "Hinata"]);
+  assert_has(&hinatas, &["A     Hinata and Subaki"]);
+  save.refuses("supports", &set("Hinata", "Subaki", "c"), "Add --fix");
+  save.refuses("supports", &set("Takumi", "Hinata", "a+"), "needs rank A");
+  save.refuses("supports", &set("Takumi", "Hinata", "s"), "can't marry");
+  save.refuses("supports", &set("Takumi", "Leo", "c"), "'Leo' not found");
+
+  // The fixes unlock what the marriage opens, up to the last paralogue.
+  let marry = [&set("Oboro", "Hinata", "s")[..], &["--fix"]].concat();
+  let printed = save.view("supports", &marry);
+  assert_has(&printed, &["Fixed paralogue 11", "Oboro and Hinata to S"]);
+  let described = save.view("inspect", &[]);
+  assert_has(&described, &["Paralogues:", "1, 11 unlocked"]);
+  let lock = ["--lock-paralogue", "11"];
+  save.view("edit", &lock);
+  assert_has(&save.view("inspect", &[]), &["1 unlocked"]);
+  let unlock = ["--unlock-paralogue", "8"];
+  save.refuses("edit", &unlock, "Takumi isn't married");
+  save.refuses("edit", &["--unlock-paralogue", "20"], "no paralogue 20");
+  assert_ne!(fs::read(&save.file).expect("read the save"), original);
 }
 
 #[test]
@@ -404,15 +488,16 @@ fn refuses_options_that_a_game_does_not_have() {
     &["--silver", "5"][..],
     &["--gold", "5", "--avatar-name", "Bob"],
     &["--difficulty", "lunatic-plus"],
-    &["--unlock-paralogue", "1"],
   ] {
     save.refuses("edit", options, game);
   }
   save.refuses("unit", &[&index[..], &["--hp", "5"]].concat(), "'--hp'");
   save.refuses("convoy", &["--item", "1", "--uses", "5", "--backup"], game);
-  save.refuses("supports", &[], game);
 
   let save = echoes_save("fedit_option_echoes_test");
+  save.refuses("supports", &[], "'supports'");
+  let unlock = ["--unlock-paralogue", "1"];
+  save.refuses("edit", &unlock, "'--unlock-paralogue'");
   save.refuses("edit", &["--mode", "classic"], "'--mode'");
   let lunatic = ["--difficulty", "lunatic"];
   save.refuses("edit", &lunatic, "'--difficulty lunatic'");

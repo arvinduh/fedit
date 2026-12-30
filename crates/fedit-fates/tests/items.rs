@@ -67,6 +67,7 @@ fn sample() -> synthetic::Save {
   let forrest = synthetic::Unit {
     ending: synthetic::Ending::Child {
       father: Character::Leo.id().0,
+      mother: Character::Sakura.id().0,
     },
     ..unit(Character::Forrest)
   };

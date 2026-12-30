@@ -38,6 +38,7 @@ fn fates_save() -> fedit_compress::Container {
   let child = fates::Unit {
     ending: fates::Ending::Child {
       father: fedit_fates::Character::Leo.id().0,
+      mother: fedit_fates::Character::Sakura.id().0,
     },
     ..unit(fedit_fates::Character::Forrest)
   };
@@ -51,6 +52,47 @@ fn fates_save() -> fedit_compress::Container {
   camp.push(child);
   let save = fates::Save {
     groups: vec![(0, vec![avatar]), (3, camp)],
+    ..Default::default()
+  };
+  save.container()
+}
+
+/// Builds a Fates save where Takumi, Oboro and Azura aren't married, and the
+/// story has reached the children.
+fn fates_couple_save() -> fedit_compress::Container {
+  let unit =
+    |character: fedit_fates::Character, class: fedit_fates::Class, len| {
+      fates::Unit {
+        character: character.id().0,
+        class: class.id().0,
+        supports: vec![0; len],
+        ..Default::default()
+      }
+    };
+  let camp = vec![
+    unit(
+      fedit_fates::Character::Takumi,
+      fedit_fates::Class::ArcherMale,
+      19,
+    ),
+    unit(
+      fedit_fates::Character::Oboro,
+      fedit_fates::Class::SpearFighterFemale,
+      19,
+    ),
+    unit(
+      fedit_fates::Character::Azura,
+      fedit_fates::Class::Songstress,
+      24,
+    ),
+  ];
+  let chapter = |chapter: fedit_fates::Chapter| chapter.id().0;
+  let won = chapter(fedit_fates::Chapter::Birthright7);
+  let kiragis = chapter(fedit_fates::Chapter::Paralogue8);
+  let save = fates::Save {
+    cleared: vec![(won, 9)],
+    places: vec![(won, 2), (kiragis, 0)],
+    groups: vec![(3, camp)],
     ..Default::default()
   };
   save.container()
@@ -324,9 +366,133 @@ macro_rules! works_in {
   };
 }
 
+/// Tests what the crates of games with marriages have.
+///
+/// `$a` can marry `$b` or `$other`, and is always a parent of `$child`.
+macro_rules! couples_in {
+  (
+    $name:ident, $game:ident, $save:ident,
+    $a:ident, $b:ident, $other:ident, $child:ident
+  ) => {
+    mod $name {
+      use $game::Character;
+      use $game::Edit;
+      use $game::Error;
+      use $game::ParalogueNeed;
+      use $game::ParalogueState;
+      use $game::Rule;
+      use $game::Save;
+      use $game::Support;
+      use $game::SupportRank;
+
+      /// Opens the save.
+      fn open() -> Save {
+        Save::from_container(&super::$save()).expect("save opens")
+      }
+
+      #[test]
+      fn marrying() {
+        let (a, b) = (Character::$a, Character::$b);
+        assert_eq!(a.highest_support_with(b), SupportRank::S, "they can");
+        let mut save = open();
+        assert_eq!(save.spouse_of(a), None, "not married yet");
+        let applied = save
+          .edit(|draft| draft.set_support(a, b, SupportRank::S))
+          .expect("allowed");
+        let rules = applied.warnings.iter().map(|problem| problem.rule);
+        let rules: Vec<Rule> = rules.collect();
+        assert_eq!(rules, [Rule::ParalogueOpen], "it can be opened now");
+        assert_eq!(save.support(b, a).expect("known"), SupportRank::S);
+        assert_eq!(save.spouse_of(a), Some(b), "married");
+        assert_eq!(save.spouse_of(b), Some(a), "married");
+        let supports: Vec<Support> = save.supports_of(a);
+        let theirs = supports.iter().find(|support| support.partner == b);
+        let theirs = theirs.expect("it is listed");
+        assert_eq!((theirs.character, theirs.rank), (a, SupportRank::S));
+
+        let again = Character::$other;
+        let refused =
+          save.edit(|draft| draft.set_support(a, again, SupportRank::S));
+        let Err(Error::Rejected(rejected)) = refused else {
+          panic!("nobody marries twice: {refused:?}");
+        };
+        let mut rules = rejected.blocking().map(|problem| problem.rule);
+        assert!(rules.any(|rule| rule == Rule::OneSpouse), "{rejected}");
+      }
+
+      #[test]
+      fn opening_a_paralogue() {
+        let (a, b) = (Character::$a, Character::$b);
+        let child = Character::$child;
+        assert_eq!(child.primary_parent(), Some(a), "always the same");
+        let number: u8 = child.paralogue().expect("they join in one");
+        let mut save = open();
+        assert_eq!(save.paralogue_child(number), Some(child), "in this one");
+        let need = save.paralogue_need(number);
+        assert!(matches!(need, ParalogueNeed::Missing(_)), "{need:?}");
+        let state = save.paralogue(number).expect("it exists");
+        assert_eq!(state, ParalogueState::Locked, "locked until then");
+        let refused = save
+          .edit(|draft| draft.set_paralogue(number, ParalogueState::Unlocked));
+        assert!(matches!(refused, Err(Error::Rejected(_))), "{refused:?}");
+
+        save
+          .edit(|draft| {
+            draft.set_paralogue(number, ParalogueState::Unlocked)?;
+            draft.set_support(a, b, SupportRank::S)
+          })
+          .expect("the rules only look at the result");
+        let need = save.paralogue_need(number);
+        assert_eq!(need, ParalogueNeed::Nothing, "they are married");
+        let mut paralogues = save.paralogues();
+        let is_open = (number, ParalogueState::Unlocked);
+        assert!(paralogues.any(|own| own == is_open), "it is unlocked");
+        drop(paralogues);
+
+        let mut by_values = open();
+        let rank = SupportRank::S;
+        let state = ParalogueState::Unlocked;
+        let edits = [
+          Edit::Support { a, b, rank },
+          Edit::Paralogue { number, state },
+        ];
+        by_values
+          .edit(|draft| draft.make_all(&edits))
+          .expect("allowed");
+        assert!(by_values == save, "values do the same as methods");
+
+        let mut fixed = open();
+        fixed
+          .edit_with_fixes(|draft| draft.set_support(a, b, rank))
+          .expect("allowed");
+        assert!(fixed == save, "the fix unlocks it");
+      }
+    }
+  };
+}
+
 works_in!(awakening, fedit_awakening, awakening_save, Stahl, Donnel);
 works_in!(fates_game, fedit_fates, fates_save, Takumi, Elise);
 works_in!(echoes_game, fedit_echoes, echoes_save, Alm, Mae);
+
+couples_in!(
+  awakening_couples,
+  fedit_awakening,
+  awakening_save,
+  Lissa,
+  Vaike,
+  Stahl,
+  Owain
+);
+couples_in!(
+  fates_couples,
+  fedit_fates,
+  fates_couple_save,
+  Takumi,
+  Oboro,
+  Azura,
+  Kiragi
+);
 
 /// Tests what more than one of the games has, but not all.
 macro_rules! more_works_in {

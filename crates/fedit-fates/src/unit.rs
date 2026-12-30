@@ -61,6 +61,9 @@ const HP_PLUS_5: u8 = 5;
 /// Offset of the equipped skills in the main section.
 const EQUIPPED_SKILLS: usize = 0x59;
 
+/// Offset of the friend with rank A+ in the extra section.
+const A_PLUS: usize = 1;
+
 /// Offset of the number of battles in the record.
 const BATTLES: usize = 0x0A;
 
@@ -149,6 +152,12 @@ impl Child {
   pub const fn father(&self) -> character::CharacterId {
     character::CharacterId(u16::from_le_bytes([self.bytes[3], self.bytes[4]]))
   }
+
+  /// Returns the child's mother.
+  #[must_use]
+  pub const fn mother(&self) -> character::CharacterId {
+    character::CharacterId(u16::from_le_bytes([self.bytes[17], self.bytes[18]]))
+  }
 }
 
 /// What sort of unit a record describes.
@@ -172,7 +181,8 @@ pub struct Unit {
   inventory: [[u8; held::LEN]; INVENTORY_LEN],
   /// Support points, one byte for each possible partner.
   supports: Vec<u8>,
-  /// Bonuses, hair color and data that isn't understood yet.
+  /// The friend with rank A+, bonuses, hair color and data that isn't understood
+  /// yet.
   extra: [u8; 0x46],
   /// One bit for each learned skill.
   learned: [u8; 0x14],
@@ -705,11 +715,44 @@ impl Unit {
 
   /// Returns its support points, one number for each possible partner.
   ///
-  /// The save doesn't say who the partners are. That order is in the game's own
-  /// data.
+  /// The save doesn't say who the partners are. [`crate::Save::supports_of`]
+  /// does. Units from elsewhere, such as other players' avatars, have none.
   #[must_use]
   pub fn support_points(&self) -> &[u8] {
     &self.supports
+  }
+
+  /// Sets the support points in a place that the unit has.
+  pub(crate) fn set_support_points(&mut self, place: usize, points: u8) {
+    self.supports[place] = points;
+  }
+
+  /// Returns the friend it has rank A+ with, if any.
+  ///
+  /// Only the unit itself says so. The friend can have rank A+ with someone
+  /// else.
+  #[must_use]
+  pub fn a_plus_partner(&self) -> Option<character::CharacterId> {
+    let id = u16::from_le_bytes([self.extra[A_PLUS], self.extra[A_PLUS + 1]]);
+    (id != 0).then_some(character::CharacterId(id))
+  }
+
+  /// Sets the friend it has rank A+ with.
+  pub(crate) fn set_a_plus_partner(
+    &mut self,
+    friend: Option<character::Character>,
+  ) {
+    let id = friend.map_or(0, |friend| friend.id().0);
+    [self.extra[A_PLUS], self.extra[A_PLUS + 1]] = id.to_le_bytes();
+  }
+
+  /// Returns the father and mother, if the unit is a child.
+  #[must_use]
+  pub const fn parents(&self) -> Option<[character::CharacterId; 2]> {
+    match &self.origin {
+      Origin::Child(child) => Some([child.father(), child.mother()]),
+      Origin::Standard | Origin::Avatar(_) => None,
+    }
   }
 
   /// Returns how many battles it has fought.

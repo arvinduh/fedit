@@ -72,7 +72,10 @@ fn sample() -> synthetic::Save {
     level: 39,
     exp: 99,
     hp: OWN_HP[2] + 16,
-    ending: synthetic::Ending::Child { father: 3 },
+    ending: synthetic::Ending::Child {
+      father: 3,
+      mother: 4,
+    },
     ..Default::default()
   };
   let sealed = synthetic::Unit {
