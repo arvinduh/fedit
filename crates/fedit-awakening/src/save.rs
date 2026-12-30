@@ -43,6 +43,7 @@ pub use edit::Forging;
 pub use edit::UnitEdit;
 pub use fedit_save::PlayTime;
 pub use preview::Preview;
+pub use social::ParalogueNeed;
 pub use social::ParalogueState;
 pub use social::SupportRank;
 pub use supports::Support;
@@ -314,6 +315,17 @@ impl Save {
   #[must_use]
   pub const fn forges(&self) -> &convoy::ForgeTable {
     &self.forges
+  }
+
+  /// Returns what an item is, or what it was made from if it was forged.
+  #[must_use]
+  pub fn base_of(&self, item: convoy::HeldItem) -> convoy::Item {
+    usize::from(item.id())
+      .checked_sub(self.convoy.regular_count())
+      .and_then(|position| self.forges.get(position))
+      .map_or(item.item(), |weapon| {
+        convoy::Item::from_id(weapon.weapon_id())
+      })
   }
 
   /// Returns the items in storage.

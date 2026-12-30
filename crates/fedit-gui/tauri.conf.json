@@ -11,8 +11,8 @@
   "app": {
     "windows": [
       {
-        "title": "fedit - Fire Emblem Awakening Save Editor",
-        "width": 1200,
+        "title": "fedit",
+        "width": 1280,
         "height": 800,
         "minWidth": 900,
         "minHeight": 600,
@@ -21,7 +21,12 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": {
+        "default-src": "'self'",
+        "img-src": "'self' data: art: http://art.localhost",
+        "style-src": "'self' 'unsafe-inline'",
+        "connect-src": "ipc: http://ipc.localhost"
+      }
     }
   }
 }

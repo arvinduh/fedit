@@ -53,7 +53,7 @@ impl ParalogueState {
 
 /// What a paralogue is waiting for.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum ParalogueNeed {
+pub enum ParalogueNeed {
   /// Nothing: the story has reached it.
   Nothing,
   /// The reason why it can't be open yet.

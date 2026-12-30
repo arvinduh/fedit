@@ -1,348 +1,240 @@
-//! Native desktop GUI for the Fire Emblem: Awakening save editor.
+//! The desktop app's window.
 //!
-//! Provides a high-performance Tauri v2 desktop application coordinating
-//! save slot inspection, combat attribute mutations, and skill repertoire management.
+//! Hands what the screen asks for to [`fedit_app`], which knows how saves work.
+//! What is left here needs a window: folder pickers, serving pictures, and
+//! asking about unsaved changes before the window closes.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![expect(
   clippy::needless_pass_by_value,
-  reason = "tauri command handler signature requires owned state and parameters"
+  reason = "tauri gives commands their arguments by value"
 )]
 
 use std::path;
 use std::sync;
 
-use fedit_awakening::UnitDraft;
-use fedit_awakening::roster;
-use fedit_core::saveset;
+use fedit_app::Catalog;
+use fedit_app::Change;
+use fedit_app::Session;
+use fedit_app::art;
+use fedit_app::art::Art;
+use fedit_app::session;
+use fedit_app::view;
+use tauri::Emitter;
+use tauri::Manager;
+use tauri::http;
 
-#[derive(Default)]
-struct SessionState {
-  saveset: Option<saveset::SaveSet>,
-  active_slot_index: usize,
-  loaded_slots: [Option<fedit_awakening::Save>; 3],
+/// Tells the screen to ask about unsaved changes, because the window is
+/// about to close.
+const LEAVE: &str = "leave";
+
+/// What the window has open.
+struct App {
+  /// The save folder.
+  session: sync::Mutex<Option<Session>>,
+  /// Pictures the person has added.
+  art: sync::Mutex<Art>,
 }
 
-struct AppState(sync::Mutex<SessionState>);
+/// Why nothing happened, worded for the person.
+type Reason = String;
 
-#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+/// What the screen needs once, when it starts.
+#[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ItemDto {
-  name: String,
-  kind: String,
-  uses: u16,
-  max_uses: u16,
-  is_equipped: bool,
-  forge_mt: Option<u8>,
+struct Start {
+  /// Names of everything in the game.
+  catalog: Catalog,
+  /// Pictures the person has added.
+  art: Art,
 }
 
-#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SkillDto {
-  id: u16,
-  name: String,
-  description: String,
+/// Locks a value. A panic elsewhere can't have left it half changed, because
+/// changes go to a copy.
+fn lock<T>(value: &sync::Mutex<T>) -> sync::MutexGuard<'_, T> {
+  value.lock().unwrap_or_else(sync::PoisonError::into_inner)
 }
 
-#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UnitDto {
-  id: usize,
-  slug: String,
-  name: String,
-  title: String,
-  class_name: String,
-  level: u8,
-  exp: u8,
-  cur_hp: u8,
-  max_hp: u8,
-  boots: u8,
-  stats: [u8; 8],
-  caps: [u8; 8],
-  bases: [u8; 8],
-  additions: [i8; 8],
-  growths: [i8; 8],
-  inventory: Vec<ItemDto>,
-  skills: Vec<SkillDto>,
-  repertoire: Vec<SkillDto>,
-}
-
-#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SlotSummaryDto {
-  slot_index: usize,
-  chapter: String,
-  difficulty: String,
-  mode: String,
-  play_time: String,
-  gold: u32,
-  unit_count: usize,
-}
-
-fn map_unit_to_dto(idx: usize, u: &roster::Unit) -> UnitDto {
-  let char_id = u.character();
-  let class_id = u.class();
-  let slug = char_id.slug().to_string();
-
-  let mut inventory = Vec::new();
-  for slot_idx in 0..5 {
-    if let Some(item) = u.item(slot_idx) {
-      let is_eq = u.equipped_slot() == Some(slot_idx);
-      inventory.push(ItemDto {
-        name: item.item().name().to_string(),
-        kind: format!("{:?}", item.item().kind()),
-        uses: item.uses(),
-        max_uses: u16::from(item.item().full_uses().unwrap_or(1)),
-        is_equipped: is_eq,
-        forge_mt: None,
-      });
-    }
-  }
-
-  let mut skills = Vec::new();
-  for sk in u.equipped_skills().into_iter().flatten() {
-    skills.push(SkillDto {
-      id: sk.id(),
-      name: sk.name().to_string(),
-      description: String::new(),
-    });
-  }
-
-  let mut repertoire = Vec::new();
-  for sk in u.learned_skills() {
-    repertoire.push(SkillDto {
-      id: sk.id(),
-      name: sk.name().to_string(),
-      description: String::new(),
-    });
-  }
-
-  UnitDto {
-    id: idx,
-    slug,
-    name: u.name(),
-    title: char_id.name().to_string(),
-    class_name: class_id.name().to_string(),
-    level: u.level(),
-    exp: u.exp(),
-    cur_hp: u.hp.total(),
-    max_hp: u.hp.total(),
-    boots: u.boots(),
-    stats: [
-      u.hp.total(),
-      u.strength.total(),
-      u.magic.total(),
-      u.skill.total(),
-      u.speed.total(),
-      u.luck.total(),
-      u.defense.total(),
-      u.resistance.total(),
-    ],
-    caps: class_id.max_stats(u.gender()),
-    bases: class_id.base_stats(u.gender()),
-    additions: u.additions(),
-    growths: u.growths(),
-    inventory,
-    skills,
-    repertoire,
+impl App {
+  /// Does something to the open folder.
+  fn with<T>(
+    &self,
+    act: impl FnOnce(&mut Session) -> Result<T, fedit_app::Error>,
+  ) -> Result<T, Reason> {
+    let mut session = lock(&self.session);
+    let session = session.as_mut().ok_or("No save is open.")?;
+    act(session).map_err(|error| error.to_string())
   }
 }
 
 #[tauri::command]
-fn open_save_path(
-  state: tauri::State<'_, AppState>,
-  target_path: String,
-) -> Result<Vec<SlotSummaryDto>, String> {
-  let mut session = state.0.lock().map_err(|e| e.to_string())?;
-  let p = path::PathBuf::from(&target_path);
-  let (saveset, _target) =
-    saveset::SaveSet::open_path(p).map_err(|e| e.to_string())?;
-
-  let mut summaries = Vec::new();
-  for (idx, slot_sum) in saveset.slots().iter().enumerate() {
-    if idx < 3
-      && let Ok(slot_data) = saveset.load_slot(&slot_sum.filename)
-    {
-      summaries.push(SlotSummaryDto {
-        slot_index: idx,
-        chapter: saveset::chapter_name(slot_data.preview()),
-        difficulty: format!("{:?}", slot_data.difficulty()),
-        mode: format!("{:?}", slot_data.mode()),
-        play_time: slot_data.play_time().to_string(),
-        gold: slot_data.gold(),
-        unit_count: slot_data.units().count(),
-      });
-      session.loaded_slots[idx] = Some(slot_data);
-    }
+fn start(app: tauri::State<'_, App>) -> Start {
+  Start {
+    catalog: Catalog::new(),
+    art: lock(&app.art).clone(),
   }
+}
 
-  session.saveset = Some(saveset);
-  session.active_slot_index = 0;
-  Ok(summaries)
+/// Opens a folder or a save. Unsaved changes are lost, so the screen asks first.
+#[tauri::command]
+fn open(
+  app: tauri::State<'_, App>,
+  path: path::PathBuf,
+) -> Result<session::View, Reason> {
+  let opened = Session::open(path).map_err(|error| error.to_string())?;
+  let view = opened.view();
+  *lock(&app.session) = Some(opened);
+  Ok(view)
 }
 
 #[tauri::command]
-fn get_roster(
-  state: tauri::State<'_, AppState>,
-  slot_index: usize,
-) -> Result<Vec<UnitDto>, String> {
-  let session = state.0.lock().map_err(|e| e.to_string())?;
-  let slot = session
-    .loaded_slots
-    .get(slot_index)
-    .and_then(|s| s.as_ref())
-    .ok_or_else(|| "Slot not loaded".to_string())?;
-
-  Ok(
-    slot
-      .units()
-      .enumerate()
-      .map(|(idx, (_, u))| map_unit_to_dto(idx, u))
-      .collect(),
-  )
-}
-
-/// Changes a unit, and returns the unit as it is then.
-///
-/// A refused change changes nothing, and its reasons are shown to the person.
-fn edit_unit(
-  state: &AppState,
-  slot_index: usize,
-  unit_index: usize,
-  change: impl FnOnce(&mut UnitDraft<'_>) -> Result<(), fedit_awakening::Error>,
-) -> Result<UnitDto, String> {
-  let mut session = state.0.lock().map_err(|e| e.to_string())?;
-  let slot = session
-    .loaded_slots
-    .get_mut(slot_index)
-    .and_then(|s| s.as_mut())
-    .ok_or_else(|| "Slot not loaded".to_string())?;
-  let missing = || format!("Unit {unit_index} not found");
-  let (unit, _) = slot.units().nth(unit_index).ok_or_else(missing)?;
-  slot
-    .edit(|draft| change(&mut draft.unit(unit)?))
-    .map_err(|e| e.to_string())?;
-  let edited = slot.unit(unit).ok_or_else(missing)?;
-  Ok(map_unit_to_dto(unit_index, edited))
-}
-
-#[tauri::command]
-fn mutate_unit_stat(
-  state: tauri::State<'_, AppState>,
-  slot_index: usize,
-  unit_index: usize,
-  stat_index: usize,
-  value: u8,
-) -> Result<UnitDto, String> {
-  let kind = roster::StatKind::ALL
-    .get(stat_index)
-    .ok_or_else(|| "Stat out of bounds".to_string())?;
-  edit_unit(&state, slot_index, unit_index, |unit| {
-    unit.set_growth(*kind, value)
+fn change(
+  app: tauri::State<'_, App>,
+  change: Change,
+) -> Result<session::View, Reason> {
+  app.with(|session| {
+    session.change(&change)?;
+    Ok(session.view_of_change())
   })
 }
 
 #[tauri::command]
-fn learn_unit_skill(
-  state: tauri::State<'_, AppState>,
-  slot_index: usize,
-  unit_index: usize,
-  skill_id: u16,
-) -> Result<UnitDto, String> {
-  edit_unit(&state, slot_index, unit_index, |unit| {
-    unit.learn(roster::Skill::from_id(skill_id));
-    Ok(())
+fn preview(
+  app: tauri::State<'_, App>,
+  unit: usize,
+  class: u8,
+) -> Result<view::Unit, Reason> {
+  app.with(|session| session.preview(unit, class))
+}
+
+#[tauri::command]
+fn undo(app: tauri::State<'_, App>) -> Result<session::View, Reason> {
+  app.with(|session| {
+    session.undo();
+    Ok(session.view_of_change())
   })
 }
 
 #[tauri::command]
-fn unlearn_unit_skill(
-  state: tauri::State<'_, AppState>,
-  slot_index: usize,
-  unit_index: usize,
-  skill_id: u16,
-) -> Result<UnitDto, String> {
-  edit_unit(&state, slot_index, unit_index, |unit| {
-    unit.forget(roster::Skill::from_id(skill_id));
-    Ok(())
+fn redo(app: tauri::State<'_, App>) -> Result<session::View, Reason> {
+  app.with(|session| {
+    session.redo();
+    Ok(session.view_of_change())
   })
 }
 
 #[tauri::command]
-fn equip_unit_skill(
-  state: tauri::State<'_, AppState>,
-  slot_index: usize,
-  unit_index: usize,
-  slot_pos: usize,
-  skill_id: u16,
-) -> Result<UnitDto, String> {
-  edit_unit(&state, slot_index, unit_index, |unit| {
-    let mut skills = unit.equipped_skills();
-    let slot = skills.get_mut(slot_pos);
-    if let Some(slot) = slot {
-      // Skill 0 is an empty slot.
-      *slot = Some(roster::Skill::from_id(skill_id)).filter(|_| skill_id != 0);
-    }
-    unit.equip_skills(skills.into_iter().flatten())
+fn save(app: tauri::State<'_, App>) -> Result<session::View, Reason> {
+  app.with(|session| {
+    session.save()?;
+    Ok(session.view())
   })
 }
 
+/// Asks for a folder. Returns nothing if the person changed their mind.
 #[tauri::command]
-fn save_slot(
-  state: tauri::State<'_, AppState>,
-  slot_index: usize,
-) -> Result<String, String> {
-  let session = state.0.lock().map_err(|e| e.to_string())?;
-  let saveset = session.saveset.as_ref().ok_or("No saveset open")?;
-  let summary = saveset
-    .slots()
-    .get(slot_index)
-    .ok_or("Slot index out of bounds")?;
-  let slot = session
-    .loaded_slots
-    .get(slot_index)
-    .and_then(|s| s.as_ref())
-    .ok_or("Slot data not loaded")?;
+async fn pick_folder(title: String) -> Option<path::PathBuf> {
+  let dialog = rfd::AsyncFileDialog::new().set_title(title);
+  let folder = dialog.pick_folder().await?;
+  Some(folder.path().to_path_buf())
+}
 
-  let filename = summary.filename.as_str();
-  saveset
-    .save_slot(filename, slot)
-    .map_err(|e| e.to_string())?;
-  Ok("Slot saved successfully".to_string())
+/// Copies the pictures in a folder, and returns all there are now.
+#[tauri::command]
+fn add_art(
+  app: tauri::State<'_, App>,
+  path: path::PathBuf,
+) -> Result<Art, Reason> {
+  let count = Art::add(&path).map_err(|error| error.to_string())?;
+  if count == 0 {
+    return Err(format!(
+      "No pictures found. fedit looks for folders called {} in there.",
+      art::KINDS.join(", ")
+    ));
+  }
+  let mut art = lock(&app.art);
+  *art = Art::find();
+  Ok(art.clone())
+}
+
+/// Closes the window, whatever isn't saved.
+#[tauri::command]
+fn close(window: tauri::Window) -> Result<(), Reason> {
+  window.destroy().map_err(|error| error.to_string())
+}
+
+/// Serves a picture that was found, such as `/portraits/chrom`.
+fn picture(app: &App, path: &str) -> http::Response<Vec<u8>> {
+  let found = path
+    .trim_start_matches('/')
+    .split_once('/')
+    .and_then(|(kind, name)| lock(&app.art).read(kind, name));
+  let (status, (bytes, format)) = found.map_or(
+    (http::StatusCode::NOT_FOUND, (Vec::new(), "text/plain")),
+    |picture| (http::StatusCode::OK, picture),
+  );
+  let mut response = http::Response::new(bytes);
+  *response.status_mut() = status;
+  let headers = response.headers_mut();
+  let format = http::HeaderValue::from_static(format);
+  headers.insert(http::header::CONTENT_TYPE, format);
+  let an_hour = http::HeaderValue::from_static("max-age=3600");
+  headers.insert(http::header::CACHE_CONTROL, an_hour);
+  response
+}
+
+/// Shows the page of a running `npm run dev`, which updates while it is edited.
+fn use_dev_server(app: &tauri::App) {
+  let address = std::net::SocketAddr::from(([127, 0, 0, 1], 5173));
+  let wait = std::time::Duration::from_millis(50);
+  let is_running = std::net::TcpStream::connect_timeout(&address, wait).is_ok();
+  if let Some(window) = app.get_webview_window("main")
+    && let Ok(url) = "http://localhost:5173".parse::<tauri::Url>()
+    && is_running
+  {
+    let _ = window.navigate(url);
+  }
 }
 
 fn main() {
   tauri::Builder::default()
-    .manage(AppState(sync::Mutex::new(SessionState::default())))
+    .manage(App {
+      session: sync::Mutex::new(None),
+      art: sync::Mutex::new(Art::find()),
+    })
     .setup(|app| {
-      #[cfg(debug_assertions)]
-      {
-        use tauri::Manager;
-        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 5173));
-        let timeout = std::time::Duration::from_millis(50);
-        let is_dev =
-          std::net::TcpStream::connect_timeout(&addr, timeout).is_ok();
-        let maybe_win = if is_dev {
-          app.get_webview_window("main")
-        } else {
-          None
-        };
-        if let (Some(win), Ok(url)) =
-          (maybe_win, "http://localhost:5173".parse::<tauri::Url>())
-        {
-          let _ = win.navigate(url);
-        }
+      if cfg!(debug_assertions) {
+        use_dev_server(app);
       }
       Ok(())
     })
+    .register_uri_scheme_protocol("art", |context, request| {
+      let app = context.app_handle().state::<App>();
+      picture(&app, request.uri().path())
+    })
+    .on_window_event(|window, event| {
+      let tauri::WindowEvent::CloseRequested { api, .. } = event else {
+        return;
+      };
+      let app = window.state::<App>();
+      let session = lock(&app.session);
+      if session.as_ref().is_some_and(Session::has_changes) {
+        api.prevent_close();
+        let _ = window.emit(LEAVE, ());
+      }
+    })
     .invoke_handler(tauri::generate_handler![
-      open_save_path,
-      get_roster,
-      mutate_unit_stat,
-      learn_unit_skill,
-      unlearn_unit_skill,
-      equip_unit_skill,
-      save_slot,
+      start,
+      open,
+      change,
+      preview,
+      undo,
+      redo,
+      save,
+      pick_folder,
+      add_art,
+      close,
     ])
     .run(tauri::generate_context!())
-    .expect("error while running fedit tauri application");
+    .expect("start the desktop app");
 }

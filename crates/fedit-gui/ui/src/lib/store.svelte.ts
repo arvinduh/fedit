@@ -1,0 +1,394 @@
+/** What is open, where the person is, and everything they can do. */
+import { tick } from "svelte";
+import {
+  engine,
+  type Art,
+  type Catalog,
+  type Change,
+  type Class,
+  type Item,
+  type Kind,
+  type Skill,
+  type Slot,
+  type Unit,
+  type View,
+  type World,
+} from "./engine";
+import { changes, clamp, highOf, lowOf, MOST, plain, share, type Key } from "./game";
+
+export type Place = "army" | "unit" | "convoy" | "save";
+/** A choice being made: a class, or what goes in an item or skill slot. */
+export type Pick =
+  | { kind: "class" }
+  | { kind: "learn" }
+  | { kind: "convoy" }
+  | { kind: "item" | "skill"; slot: number };
+/** Neighboring cells in one column of the table. */
+export interface Range { key: Key; from: number; units: number[] }
+
+const NOTHING: World = {
+  units: [],
+  fallen: [],
+  bonds: [],
+  convoy: [],
+  forged: [],
+  campaign: {
+    chapter: "",
+    title: "",
+    gold: 0,
+    renown: 0,
+    seconds: 0,
+    difficulty: 0,
+    casual: false,
+    difficultyHeld: null,
+    modeHeld: null,
+    paraloguesHeld: null,
+    paralogues: [],
+  },
+  avatar: null,
+  shared: null,
+  problems: [],
+};
+
+const RECENT = "recent";
+const MOST_RECENT = 5;
+const SAVED_MS = 1500;
+const MESSAGE_MS = 9000;
+
+export const still = () =>
+  matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const byId = <T extends { id: number }>(list: T[]) =>
+  new Map(list.map((entry) => [entry.id, entry]));
+
+function recent(): string[] {
+  try {
+    const list: unknown = JSON.parse(localStorage.getItem(RECENT) ?? "[]");
+    return Array.isArray(list) ? list.filter((path) => typeof path === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+class App {
+  /** Whether the engine has answered, and whether a save is open. */
+  ready = $state(false);
+  open = $state(false);
+  folder = $state("");
+  file = $state("");
+  slots = $state.raw<Slot[]>([]);
+  recent = $state.raw(recent());
+  /** The save as it is in the files, and with the changes. */
+  saved = $state.raw(NOTHING);
+  now = $state.raw(NOTHING);
+  changed = $state(false);
+  canUndo = $state(false);
+  canRedo = $state(false);
+
+  place = $state<Place>("army");
+  /** The unit whose page is open, or was last. */
+  sel = $state(0);
+  /** Which way the last move between units went, for the portrait. */
+  way = $state(0);
+  table = $state(false);
+  pick = $state.raw<Pick | null>(null);
+  /** A class being pointed at but not chosen, and the unit as it would be. */
+  pointed = $state<number | null>(null);
+  trial = $state.raw<Unit | null>(null);
+  /** The item whose details are open, for each unit. */
+  places = $state<Record<number, number>>({});
+  /** The number being typed into, and the digit that started it. */
+  editing = $state("");
+  first = $state("");
+  range = $state.raw<Range | null>(null);
+  find = $state("");
+  justSaved = $state(false);
+  message = $state("");
+  /** What to do once the person has decided about unsaved changes. */
+  asking = $state.raw<(() => void) | null>(null);
+
+  classes = $state.raw(new Map<number, Class>());
+  items = $state.raw(new Map<number, Item>());
+  skills = $state.raw(new Map<number, Skill>());
+  art = $state.raw<Partial<Art>>({});
+
+  unit = $derived(this.now.units[this.sel]);
+  before = $derived(this.saved.units[this.sel]);
+  /** The unit as shown: in the class being pointed at, if any. */
+  shown = $derived(this.trial ?? this.unit);
+  slot = $derived(
+    clamp(
+      this.places[this.sel] ?? this.unit?.equipped ?? 0,
+      0,
+      Math.max(0, (this.unit?.items.length ?? 0) - 1),
+    ),
+  );
+  /** Units that fit the search, by name or class. */
+  found = $derived.by(() => {
+    const text = plain(this.find);
+    const all = this.now.units.map((_, x) => x);
+    return all.filter((x) => {
+      const unit = this.now.units[x];
+      return (
+        plain(unit.name).includes(text) ||
+        plain(this.classOf(unit.class).name).startsWith(text)
+      );
+    });
+  });
+  count = $derived(Math.max(1, changes(this.now, this.saved)));
+  hasArt = $derived(
+    Object.values(this.art).some((kind) => Object.keys(kind).length > 0),
+  );
+
+  #queue: Promise<unknown> = Promise.resolve();
+  #base = "";
+  #stamp = 0;
+  #hush = 0;
+
+  classOf(id: number): Class {
+    const none = { id, name: "Unknown class", slug: "", male: true, female: true };
+    return this.classes.get(id) ?? { ...none, uses: [] };
+  }
+  itemOf(id: number): Item {
+    const none = { id, name: `Item ${id}`, slug: "", kind: "unknown", uses: 0 };
+    const zero = { might: 0, hit: 0, crit: 0, weapon: false, forgeable: false };
+    return this.items.get(id) ?? { ...none, ...zero };
+  }
+  skillOf(id: number): Skill {
+    return this.skills.get(id) ?? { id, name: `Skill ${id}`, slug: "" };
+  }
+  /** Finds a picture that the person has added. */
+  picture(kind: Kind, name: string) {
+    const size = this.art[kind]?.[name];
+    return size && { ...size, src: `${this.#base}${kind}/${name}?${this.#stamp}` };
+  }
+
+  async start() {
+    this.#base = engine.art();
+    const { catalog, art } = await engine.start();
+    this.#learn(catalog);
+    this.art = art;
+    void engine.onDrop((path) => this.leave(() => this.load(path)));
+    void engine.onLeave(() => this.leave(() => void engine.close()));
+    if (this.recent[0]) await this.load(this.recent[0], true);
+    this.ready = true;
+  }
+  #learn(catalog: Catalog) {
+    this.classes = byId(catalog.classes);
+    this.items = byId(catalog.items);
+    this.skills = byId(catalog.skills);
+  }
+
+  /** Opens a folder or a save. */
+  async load(path: string, quietly = false) {
+    this.close();
+    const isOpen = await this.#ask(() => engine.open(path), quietly);
+    if (!isOpen) {
+      this.#remember(this.recent.filter((other) => other !== path));
+      return;
+    }
+    this.sel = 0;
+    this.places = {};
+    this.range = null;
+    this.find = "";
+    // Another slot of the same folder leaves the person where they chose it.
+    if (!this.open || this.place !== "save") this.place = "army";
+    this.open = true;
+    const others = this.recent.filter((other) => other !== this.folder);
+    this.#remember([this.folder, ...others].slice(0, MOST_RECENT));
+  }
+  #remember(list: string[]) {
+    this.recent = list;
+    localStorage.setItem(RECENT, JSON.stringify(list));
+  }
+  async browse() {
+    const path = await engine.pickFolder("Open a folder of saves");
+    if (path) this.leave(() => this.load(path));
+  }
+  async addArt() {
+    const path = await engine.pickFolder("Add a folder of pictures");
+    if (!path) return;
+    try {
+      this.art = await engine.addArt(path);
+      this.#stamp++;
+    } catch (reason) {
+      this.tell(String(reason));
+    }
+  }
+  /** Goes somewhere else, after asking about changes that would be lost. */
+  leave(then: () => void) {
+    this.close();
+    if (this.changed) this.asking = then;
+    else then();
+  }
+
+  /**
+   * Asks the engine for something, one thing at a time and in order. Says why
+   * if it can't be done. Returns whether it was.
+   */
+  #ask(act: () => Promise<View | null>, quietly = false): Promise<boolean> {
+    const done = this.#queue.then(act).then(
+      (view) => {
+        if (view) this.#show(view);
+        return true;
+      },
+      (reason) => {
+        if (!quietly) this.tell(String(reason));
+        return false;
+      },
+    );
+    this.#queue = done;
+    return done;
+  }
+  #show(view: View) {
+    this.now = share(this.now, view.now);
+    // The files hold what is shown now, unless there were changes.
+    if (view.saved) this.saved = share(this.now, view.saved);
+    this.folder = view.folder;
+    this.file = view.file;
+    this.slots = view.slots;
+    this.changed = view.changed;
+    this.canUndo = view.undo;
+    this.canRedo = view.redo;
+    if (this.sel >= this.now.units.length) this.sel = 0;
+  }
+
+  /** Makes a change. A function sees the save as it is once its turn comes. */
+  change(change: Change | ((now: World) => Change | null)): Promise<boolean> {
+    this.justSaved = false;
+    return this.#ask(async () => {
+      const what = typeof change === "function" ? change(this.now) : change;
+      return what && engine.change(what);
+    });
+  }
+  undo = () => this.#ask(engine.undo);
+  redo = () => this.#ask(engine.redo);
+  save = async () => {
+    if (!this.changed) return true;
+    const isSaved = await this.#ask(engine.save);
+    if (isSaved) {
+      this.justSaved = true;
+      setTimeout(() => (this.justSaved = false), SAVED_MS);
+    }
+    return isSaved;
+  };
+  tell(message: string) {
+    this.message = message;
+    clearTimeout(this.#hush);
+    this.#hush = window.setTimeout(() => (this.message = ""), MESSAGE_MS);
+  }
+
+  close() {
+    this.pick = null;
+    this.editing = "";
+    void this.point(null);
+  }
+  choose(pick: Pick) {
+    this.close();
+    this.pick = pick;
+  }
+  type(id: string, first = "") {
+    this.pick = null;
+    void this.point(null);
+    this.first = first;
+    this.editing = id;
+  }
+  /** Shows the unit as it would be in a class, without changing it. */
+  async point(id: number | null) {
+    this.pointed = id;
+    if (id === null || id === this.unit?.class) {
+      this.trial = null;
+      return;
+    }
+    const unit = this.sel;
+    const trial = await engine.preview(unit, id).catch(() => null);
+    if (this.pointed === id && this.sel === unit) this.trial = trial;
+  }
+
+  /** The units a change to this cell reaches: the range, if it is in it. */
+  reach(x: number, key: Key): number[] {
+    const range = this.range;
+    return range?.key === key && range.units.includes(x) ? range.units : [x];
+  }
+  /** Sets a number. Stats may go past the cap; level and exp may not. */
+  set(units: number[], key: Key, to: number) {
+    const free = units.filter((x) => !this.now.units[x].locked);
+    if (typeof key === "number") {
+      return this.change({ do: "stat", units: free, stat: key, to });
+    }
+    return this.change({ do: key, units: free, to });
+  }
+  /** Raises a number to its highest, without lowering any. */
+  async raise(units: number[], key: Key) {
+    const free = units.filter((x) => !this.now.units[x].locked);
+    if (typeof key === "number") {
+      return this.change({ do: "maxStats", units: free, stat: key });
+    }
+    const all = free.map((x) => highOf(this.now.units[x], key));
+    return this.change({ do: key, units: free, to: Math.max(...all) });
+  }
+  bounds(x: number, key: Key): [low: number, high: number] {
+    const unit = this.now.units[x];
+    return [lowOf(unit, key), highOf(unit, key)];
+  }
+  /** Units that fedit can change. */
+  free = $derived(
+    this.now.units.flatMap((unit, x) => (unit.locked ? [] : [x])),
+  );
+  /** Whether a unit carries something that isn't as good as new. */
+  isWorn(unit: Unit): boolean {
+    const isWorn = unit.items.some(({ item, uses }) => uses < this.itemOf(item).uses);
+    return isWorn && !unit.locked;
+  }
+  hasRoom = (unit: Unit) => unit.items.length < MOST.carried && !unit.locked;
+}
+export const app = new App();
+
+/** Moves between places. The sprite you pick walks over to its page. */
+export function go(place: Place, x = app.sel) {
+  if (place === app.place && x === app.sel) return;
+  const step = () => {
+    app.close();
+    app.range = null;
+    app.find = "";
+    const isStep = app.place === "unit" && place === "unit";
+    app.way = isStep ? Math.sign(x - app.sel) : 0;
+    app.sel = x;
+    app.place = place;
+  };
+  const from = walker(x)?.getBoundingClientRect();
+  const isWalk = place !== app.place && !still();
+  step();
+  if (from && isWalk) void tick().then(() => walk(x, from));
+}
+
+/** The sprite that stands for a unit on this screen. */
+const walker = (x: number) =>
+  document.querySelector<HTMLElement>(`[data-walker="${x}"]`);
+
+/**
+ * Takes a sprite from where it was to where it is now. A copy makes the way,
+ * above everything else, because the real one can't leave its place.
+ */
+function walk(x: number, from: DOMRect) {
+  const sprite = walker(x);
+  if (!sprite) return;
+  sprite.scrollIntoView({ block: "nearest" });
+  const to = sprite.getBoundingClientRect();
+  const copy = sprite.cloneNode(true) as HTMLElement;
+  const [left, top] = [`${to.left}px`, `${to.top}px`];
+  Object.assign(copy.style, { position: "fixed", zIndex: 10, margin: 0, left, top });
+  Object.assign(copy.style, { transformOrigin: "0 0", pointerEvents: "none" });
+  document.body.append(copy);
+  sprite.style.visibility = "hidden";
+  const [dx, dy] = [from.left - to.left, from.top - to.top];
+  const start = `translate(${dx}px, ${dy}px) scale(${from.width / to.width})`;
+  const way = copy.animate([{ transform: start }, { transform: "none" }], {
+    duration: 500,
+    easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+  });
+  way.onfinish = () => {
+    copy.remove();
+    sprite.style.visibility = "";
+  };
+}

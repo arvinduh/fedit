@@ -7,6 +7,7 @@ use std::fmt;
 
 use crate::save::convoy::item;
 use crate::save::roster::unit::character;
+use crate::save::roster::unit::character::Character;
 
 /// Highest level that any class reaches.
 pub const MAX_LEVEL: u8 = 30;
@@ -661,6 +662,57 @@ impl Class {
         | Self::Mirage
         | Self::Dummy
     )
+  }
+
+  /// Returns whether a character can have this class through normal play.
+  ///
+  /// Only covers classes tied to certain characters. Morgan can inherit most of
+  /// them, and a unit that isn't unique can stand for anyone, so those always
+  /// pass.
+  #[must_use]
+  pub const fn is_usual_for(self, character: Character) -> bool {
+    if character.is_morgan() || !character.is_unique() {
+      return true;
+    }
+    match self {
+      Self::Lord | Self::GreatLord => {
+        matches!(character, Character::Chrom | Character::Lucina)
+      }
+      Self::Taguel => matches!(character, Character::Panne | Character::Yarne),
+      Self::Manakete => matches!(
+        character,
+        Character::Nowi | Character::Nah | Character::Tiki
+      ),
+      Self::Dancer => matches!(character, Character::Olivia),
+      Self::Conqueror => matches!(character, Character::Walhart),
+      _ => true,
+    }
+  }
+
+  /// Returns the classes a Master Seal leads to from this one, or none if it
+  /// can't be promoted.
+  #[must_use]
+  pub const fn promotions(self) -> &'static [Self] {
+    match self {
+      Self::Lord => &[Self::GreatLord],
+      Self::Tactician => &[Self::Grandmaster],
+      Self::Cavalier => &[Self::Paladin, Self::GreatKnight],
+      Self::Knight => &[Self::General, Self::GreatKnight],
+      Self::Myrmidon => &[Self::Swordmaster, Self::Assassin],
+      Self::Mercenary => &[Self::Hero, Self::BowKnight],
+      Self::Fighter => &[Self::Warrior, Self::Hero],
+      Self::Barbarian => &[Self::Berserker, Self::Warrior],
+      Self::Archer => &[Self::Sniper, Self::BowKnight],
+      Self::Thief => &[Self::Assassin, Self::Trickster],
+      Self::PegasusKnight => &[Self::FalconKnight, Self::DarkFlier],
+      Self::WyvernRider => &[Self::WyvernLord, Self::GriffonRider],
+      Self::Mage => &[Self::Sage, Self::DarkKnight],
+      Self::DarkMage => &[Self::Sorcerer, Self::DarkKnight],
+      Self::Cleric => &[Self::WarCleric, Self::Sage],
+      Self::Priest => &[Self::WarMonk, Self::Sage],
+      Self::Troubadour => &[Self::Valkyrie, Self::WarCleric],
+      _ => &[],
+    }
   }
 
   /// Returns true if this class is proficient in using the specified item kind.

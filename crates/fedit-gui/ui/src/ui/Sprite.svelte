@@ -1,0 +1,54 @@
+<!--
+  A unit on the map, at a whole multiple of its pixels and with both feet on
+  the ground. Pictures belong to a class and a character, or to a class alone.
+-->
+<script lang="ts">
+  import type { Unit } from "../lib/engine";
+  import { app } from "../lib/store.svelte";
+
+  let { unit, as = unit.class, live = false, scale = 1 }: {
+    unit: Unit;
+    as?: number;
+    live?: boolean;
+    scale?: number;
+  } = $props();
+
+  const slug = $derived(app.classOf(as).slug);
+  const picture = $derived(
+    app.picture("sprites", `${slug}_${unit.character}`) ??
+      app.picture("sprites", `${slug}_${unit.female ? "f" : "m"}`),
+  );
+  const letter = $derived((live && scale > 2 ? unit.name : app.classOf(as).name)[0]);
+  // A picture that isn't pixel art is as high as the pixel art would be.
+  const HIGHEST = 40;
+  const size = $derived(
+    picture && Math.min(1, HIGHEST / picture.height) * scale,
+  );
+
+  /** An animation stands still once it is drawn. */
+  function first(canvas: HTMLCanvasElement, src: string) {
+    const draw = (from: string) => {
+      const image = new Image();
+      image.onload = () => {
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        canvas.getContext("2d")?.drawImage(image, 0, 0);
+      };
+      image.src = from;
+    };
+    draw(src);
+    return { update: draw };
+  }
+</script>
+
+<span class="sprite" style:--s={scale} aria-hidden="true">
+  {#if !picture || !size}<b>{letter}</b>
+  {:else if live}<img src={picture.src} width={picture.width * size} height={picture.height * size} alt="" draggable="false" />
+  {:else}<canvas use:first={picture.src} style:width="{picture.width * size}px" style:height="{picture.height * size}px"></canvas>{/if}
+</span>
+
+<style>
+  .sprite { position: relative; display: flex; flex: none; justify-content: center; align-items: flex-end; width: calc(44px * var(--s)); height: calc(40px * var(--s)); padding-bottom: calc(3px * var(--s)); }
+  img, canvas { flex: none; max-width: none; image-rendering: pixelated; }
+  b { display: grid; place-items: center; width: calc(26px * var(--s)); height: calc(26px * var(--s)); border-radius: 50%; font-size: calc(11px * var(--s)); font-weight: 650; letter-spacing: -0.03em; line-height: 1; color: light-dark(oklch(from var(--tint) 0.42 min(max(c, 0.07), 0.14) h), oklch(from var(--tint) 0.9 min(c * 0.4, 0.05) h)); background: light-dark(oklch(from var(--tint) 0.88 min(c * 0.4, 0.05) h), oklch(from var(--tint) 0.42 min(c * 0.6, 0.07) h)); }
+</style>

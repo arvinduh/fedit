@@ -4,13 +4,9 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
-fedit-compress = { workspace = true }
-fedit-awakening = { workspace = true }
-fedit-core = { workspace = true }
+fedit-app = { workspace = true }
 tauri = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
-image = { workspace = true }
 rfd = "0.15"
 
 [build-dependencies]

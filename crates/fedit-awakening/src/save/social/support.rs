@@ -164,6 +164,11 @@ impl Pace {
     }
   }
 
+  /// Returns the highest rank a pair can have.
+  pub(crate) fn highest(self) -> SupportRank {
+    SupportRank::ALL[self.points().len()]
+  }
+
   /// Returns the rank that stored points stand for.
   pub(crate) fn rank(self, points: u8) -> SupportRank {
     let reached = self.points().iter().filter(|&&p| p <= points).count();

@@ -52,5 +52,6 @@ pub use save::roster::StatKind;
 pub use save::roster::Unit;
 pub use save::roster::UnitId;
 pub use save::social;
+pub use save::social::ParalogueNeed;
 pub use save::social::ParalogueState;
 pub use save::social::SupportRank;

@@ -363,35 +363,10 @@ fn class(unit: &Unit, name: &str) -> Option<Problem> {
     let detail = format!("{class} is not a class for playable units");
     return Some(Problem::block(Rule::ClassAllowed, name, detail));
   }
-  (!is_usual(class, unit.character())).then(|| {
+  (!class.is_usual_for(unit.character())).then(|| {
     let detail = format!("doesn't normally have the {class} class");
     Problem::warn(Rule::ClassUsual, name, detail)
   })
-}
-
-/// Returns whether a character can have a class through normal play.
-///
-/// Only covers classes tied to certain characters. Morgan can inherit most of
-/// them, and a unit that isn't unique can stand for anyone, so those always pass.
-fn is_usual(class: Class, character: Character) -> bool {
-  if character.is_morgan() || !character.is_unique() {
-    return true;
-  }
-  match class {
-    Class::Lord | Class::GreatLord => {
-      matches!(character, Character::Chrom | Character::Lucina)
-    }
-    Class::Taguel => {
-      matches!(character, Character::Panne | Character::Yarne)
-    }
-    Class::Manakete => matches!(
-      character,
-      Character::Nowi | Character::Nah | Character::Tiki
-    ),
-    Class::Dancer => character == Character::Olivia,
-    Class::Conqueror => character == Character::Walhart,
-    _ => true,
-  }
 }
 
 /// Checks a unit's level against its class.
@@ -439,13 +414,12 @@ fn stats(unit: &Unit, name: &str) -> Vec<Problem> {
   } else {
     0
   };
-  let character = unit.character();
-  let note = if character.primary_parent().is_some() {
-    ", not counting what their parents add"
-  } else if matches!(character, Character::Unknown(_)) {
+  let note = if unit.modifiers_known() {
+    ""
+  } else if matches!(unit.character(), Character::Unknown(_)) {
     ", not counting their personal bonus"
   } else {
-    ""
+    ", not counting what their parents add"
   };
   unit
     .stats()

@@ -31,7 +31,7 @@ pub enum Error {
 }
 
 /// Owned representation of the game-wide `Global` save file.
-#[derive(Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GlobalSave {
   /// Decompressed payload buffer.
   payload: Vec<u8>,
