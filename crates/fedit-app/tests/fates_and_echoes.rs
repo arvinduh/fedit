@@ -11,6 +11,7 @@ use fedit_app::Change;
 use fedit_app::Error;
 use fedit_app::Session;
 use fedit_app::view;
+use fedit_app::view::Avatar;
 use fedit_compress;
 use fedit_echoes;
 use fedit_fates;
@@ -601,6 +602,92 @@ fn an_echoes_unit_can_be_trained() {
   assert_eq!(alm.stats[..2], [9, 52]);
   assert_eq!((alm.battles, alm.victories), (20, 11));
   assert_eq!((now.campaign.seconds, now.problems.len()), (7_200, 0));
+}
+
+/// How many characters a female Corrin can support.
+const PARTNERS: usize = 67;
+
+/// Opens a Fates save in which Corrin has supports, as in every real one.
+fn open_corrin(name: &str) -> Session {
+  let mut save = fates_save();
+  save.groups[0].1[0].supports = vec![0; PARTNERS];
+  open(name, save.container())
+}
+
+/// Writes a change of what the player chose for their avatar.
+fn choose(avatar: &Avatar) -> String {
+  let to = serde_json::to_string(avatar).expect("plain data");
+  format!(r#"{{"do":"avatar","to":{to}}}"#)
+}
+
+#[test]
+fn corrin_changes_like_robin() {
+  let mut session = open_corrin("fates_avatar");
+  let was = session.now().avatar.expect("Corrin is in the army");
+  assert_eq!((was.unit, was.name.as_str()), (0, "Tester"));
+  assert_eq!(
+    (was.asset, was.flaw),
+    (Some(1), Some(6)),
+    "Strength, Defense"
+  );
+  assert_eq!((was.month, was.day, was.decoration), (6, 25, Some(0)));
+  let looks = session.catalog().looks.expect("Fates has an avatar");
+  let last = Avatar {
+    name: "Kamui".to_string(),
+    build: looks.builds - 1,
+    face: looks.faces - 1,
+    hair: looks.hairs - 1,
+    voice: looks.voices - 1,
+    decoration: Some(looks.decorations - 1),
+    color: "#c02040".to_string(),
+    ..was
+  };
+  make(&mut session, &choose(&last));
+  let now = session.now();
+  assert_eq!(now.avatar.as_ref(), Some(&last), "the last of everything");
+  assert_eq!(
+    (now.units[0].name.as_str(), now.problems.len()),
+    ("Kamui", 0)
+  );
+  assert_eq!(now.units[0].hair.as_deref(), Some("#c02040"));
+  let beyond = |change: &dyn Fn(&mut Avatar)| {
+    let mut avatar = was.clone();
+    change(&mut avatar);
+    choose(&avatar)
+  };
+  for beyond in [
+    beyond(&|avatar| avatar.build = looks.builds),
+    beyond(&|avatar| avatar.face = looks.faces),
+    beyond(&|avatar| avatar.hair = looks.hairs),
+    beyond(&|avatar| avatar.voice = looks.voices),
+    beyond(&|avatar| avatar.decoration = Some(looks.decorations)),
+  ] {
+    let change = change(&mut session, &beyond);
+    assert!(change.is_err(), "there is no such choice: {beyond}");
+  }
+}
+
+#[test]
+fn a_boon_that_was_the_bane_swaps_them() {
+  let mut session = open_corrin("fates_traits");
+  let was = session.now().avatar.expect("Corrin is in the army");
+  let traits = |session: &Session| {
+    let avatar = session.now().avatar.expect("Corrin is in the army");
+    (avatar.asset, avatar.flaw)
+  };
+  let boon = Avatar {
+    asset: was.flaw,
+    ..was.clone()
+  };
+  make(&mut session, &choose(&boon));
+  assert_eq!(traits(&session), (was.flaw, was.asset));
+  session.undo();
+  let bane = Avatar {
+    flaw: was.asset,
+    ..was
+  };
+  make(&mut session, &choose(&bane));
+  assert_eq!(traits(&session), (was.flaw, was.asset));
 }
 
 #[test]

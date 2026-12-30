@@ -71,7 +71,7 @@ pub(crate) fn world(save: &Save, shared: Option<&GlobalSave>) -> World {
     stores: vec![store(save)],
     forged: forged(save),
     campaign: campaign(save),
-    avatar: save.avatar().ok().map(avatar_of),
+    avatar: avatar(save),
     shared: shared.map(shared_of),
     problems: problems(save).iter().map(Problem::new).collect(),
   }
@@ -245,20 +245,28 @@ fn paralogue(save: &Save, number: u8, title: &'static str) -> Paralogue {
 }
 
 /// Describes Robin.
-fn avatar_of(avatar: avatar::AvatarCustomization) -> Avatar {
+fn avatar(save: &Save) -> Option<Avatar> {
+  let avatar = save.avatar().ok()?;
   let number = |stat| FOCUS.iter().position(|focus| *focus == stat);
-  Avatar {
+  Some(Avatar {
+    unit: robin(save)?,
     build: avatar.build,
     face: avatar.face,
     hair: avatar.hair,
     color: avatar.hair_color.to_hex(),
+    decoration: None,
     voice: avatar.voice,
     month: avatar.birthday_month,
     day: avatar.birthday_day,
     asset: number(avatar.asset),
     flaw: number(avatar.flaw),
     name: avatar.name,
-  }
+  })
+}
+
+/// Returns the number of the unit that is Robin.
+pub(crate) fn robin(save: &Save) -> Option<usize> {
+  army(save).position(|(_, unit)| unit.character().is_robin())
 }
 
 /// Describes the file that all slots share.

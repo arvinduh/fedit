@@ -15,6 +15,7 @@ use fedit_fates::weapon_name;
 use crate::catalog;
 use crate::catalog::Ability;
 use crate::catalog::Catalog;
+use crate::catalog::Looks;
 use crate::catalog::Stat;
 
 /// Titles of the paralogues, from 1. Which of them there are depends on the
@@ -131,6 +132,15 @@ pub(crate) fn new() -> Catalog {
     stored: convoy::MAX_QUANTITY.into(),
     forge_levels: item::MAX_FORGE_LEVEL,
     forge_name_len: weapon_name::MAX_NAME_LEN,
+    looks: Some(Looks {
+      traits: ["Boon", "Bane"],
+      builds: 2,
+      faces: 7,
+      hairs: 12,
+      decorations: 6,
+      voices: 3,
+      on_rename: Some("The castle and its army keep their names."),
+    }),
     classes: Class::ALL.iter().map(class).collect(),
     items: Item::ALL.iter().map(item).collect(),
     skills: Skill::ALL.iter().map(skill).collect(),

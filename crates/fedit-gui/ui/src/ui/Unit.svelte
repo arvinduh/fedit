@@ -22,7 +22,7 @@
   const isTrial = $derived(app.trial !== null);
   const off = $derived(now.locked);
   const portrait = $derived(app.picture("portraits", unit.character));
-  const isRobin = $derived(unit.character.startsWith("robin"));
+  const avatar = $derived(app.now.avatar?.unit === x ? app.now.avatar : null);
   const className = $derived(app.classOf(unit.class).name);
   const isPicking = $derived(app.pick?.kind === "class");
   /** What hits and moves, then what keeps the unit alive. */
@@ -95,7 +95,7 @@
       {#key x}
         <div class="rest">
           <Gear /><Skills /><Bonds />
-          {#if isRobin && app.now.avatar}<Looks avatar={app.now.avatar} />{/if}
+          {#if avatar && app.catalog.looks}<Looks {avatar} looks={app.catalog.looks} />{/if}
           <section>
             <div class="head"><h2>On the field</h2></div>
             <div class="stats small" data-group>

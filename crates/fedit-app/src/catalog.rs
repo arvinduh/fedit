@@ -41,6 +41,8 @@ pub struct Catalog {
   pub forge_levels: u8,
   /// Most letters in the name of a forged weapon.
   pub forge_name_len: usize,
+  /// What the player can choose for their avatar, for a game that has one.
+  pub looks: Option<Looks>,
   /// Classes. Nobody can change to one that neither men nor women can have.
   pub classes: Vec<Class>,
   /// Items, weapons included.
@@ -75,6 +77,26 @@ pub enum Ability {
   Battles,
   /// Play time.
   Time,
+}
+
+/// What a player can choose for their avatar.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Looks {
+  /// What the game calls the stats that the avatar is good and bad at.
+  pub traits: [&'static str; 2],
+  /// How many builds there are.
+  pub builds: u8,
+  /// How many faces there are.
+  pub faces: u8,
+  /// How many hair styles there are.
+  pub hairs: u8,
+  /// How many hair decorations there are, with none as the first.
+  pub decorations: u8,
+  /// How many voices there are.
+  pub voices: u8,
+  /// What a player should know who gives the avatar another name.
+  pub on_rename: Option<&'static str>,
 }
 
 /// A stat.

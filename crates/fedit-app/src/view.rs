@@ -24,7 +24,7 @@ pub struct World {
   pub forged: Vec<Forged>,
   /// The playthrough itself.
   pub campaign: Campaign,
-  /// What the player chose for Robin.
+  /// What the player chose for their avatar.
   pub avatar: Option<Avatar>,
   /// What every slot shares, if the folder has the file for it.
   pub shared: Option<Shared>,
@@ -342,10 +342,13 @@ pub struct Paralogue {
   pub held: Option<String>,
 }
 
-/// What the player chose for Robin.
-#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+/// What the player chose for their avatar.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Avatar {
+  /// Number of the unit. A change can't set it.
+  #[serde(default)]
+  pub unit: usize,
   /// Name.
   pub name: String,
   /// Build, from 0.
@@ -356,15 +359,17 @@ pub struct Avatar {
   pub hair: u8,
   /// Hair color, such as "#ffffff".
   pub color: String,
+  /// Hair decoration, from 0 for none, if the avatar can have one.
+  pub decoration: Option<u8>,
   /// Voice, from 0.
   pub voice: u8,
   /// Month of birth, from 1.
   pub month: u8,
   /// Day of birth, from 1.
   pub day: u8,
-  /// Stat Robin is good at, by number.
+  /// Stat the avatar is good at, by number.
   pub asset: Option<usize>,
-  /// Stat Robin is bad at, by number.
+  /// Stat the avatar is bad at, by number.
   pub flaw: Option<usize>,
 }
 
