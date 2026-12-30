@@ -4,6 +4,7 @@ use fedit_awakening::convoy;
 use fedit_awakening::roster;
 use fedit_core::assets;
 
+use crate::awakening::change::MOST_POINTS;
 use crate::awakening::change::POCKETS;
 use crate::catalog::Ability;
 use crate::catalog::Catalog;
@@ -35,6 +36,9 @@ pub(crate) const PARALOGUES: [&str; 17] = [
   "Daughter to Dragons",
   "The Threat of Silence",
 ];
+
+/// Most letters in the name of a weapon, outside Japan.
+const FORGE_NAME_LEN: usize = 18;
 
 /// Weapon experience at which each rank from E to A begins.
 pub(crate) const RANKS: [u8; 5] = [0, 15, 35, 60, 90];
@@ -113,6 +117,7 @@ pub(crate) fn new() -> Catalog {
     ],
     stats: Stat::list(&STATS),
     totals: true,
+    stat_limit: MOST_POINTS,
     ranked: RANKED.map(assets::item_kind_slug).to_vec(),
     ranks: vec!["E", "D", "C", "B", "A"],
     armies: Vec::new(),
@@ -122,6 +127,7 @@ pub(crate) fn new() -> Catalog {
     equipped: 5,
     stored: 4095,
     forge_levels: 0,
+    forge_name_len: FORGE_NAME_LEN,
     classes: classes().into_iter().map(class).collect(),
     items: convoy::Item::all().iter().map(item).collect(),
     skills: skills().map(skill).collect(),

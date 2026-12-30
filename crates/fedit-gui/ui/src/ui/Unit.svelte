@@ -33,6 +33,7 @@
   };
   const { game, stats, totals } = $derived(app.catalog);
   const canStats = $derived(app.can("stats"));
+  const isRaised = $derived(now.stats.some((points, i) => points > was.stats[i]));
   const canBattles = $derived(app.can("battles"));
   const statue = (points: number) => (points ? `+${points} from statues` : "");
   const LONG = 8;
@@ -84,10 +85,10 @@
     <div class="scroll" bind:this={paper} inert={app.pick !== null && !isPicking}>
       <section>
         {#if off}<p class="quiet locked">{now.name} is on the battle map, where fedit can’t change units yet.</p>{/if}
-        <div class="head"><h2>{totals ? "Stats" : "Points gained"}</h2>{#if !totals}<span class="quiet hint">A save holds only these, not the totals the game shows.</span>{/if}{#if canMax(now) && !isTrial}<button class="quiet end" onclick={() => app.change({ do: "maxStats", units: [x], stat: null })}>Max all</button>{/if}</div>
+        <div class="head"><h2>{totals ? "Stats" : "Points gained"}</h2>{#if !totals}<span class="quiet hint">{isRaised ? "fedit can’t tell if this is more than the class allows." : "A save holds only these, not the totals the game shows."}</span>{/if}{#if canMax(now) && !isTrial}<button class="quiet end" onclick={() => app.change({ do: "maxStats", units: [x], stat: null })}>Max all</button>{/if}</div>
         <div class="stats" data-group>
           {#each ORDERS[game] as stat (stat)}
-            {#key x}<Field id="{x}:{stat}" label={stats[stat].name} value={unit.stats[stat]} was={(isTrial ? now : was).stats[stat]} cap={unit.caps[stat]} min={unit.lows[stat]} max={99} spare plus={!totals} unit={statue(unit.statues[stat])} jump={isTrial} off={off || !canStats} onset={set(stat)} />{/key}
+            {#key x}<Field id="{x}:{stat}" label={stats[stat].name} value={unit.stats[stat]} was={(isTrial ? now : was).stats[stat]} cap={unit.caps[stat]} min={unit.lows[stat]} max={app.catalog.statLimit} spare plus={!totals} unit={statue(unit.statues[stat])} jump={isTrial} off={off || !canStats} onset={set(stat)} />{/key}
           {/each}
         </div>
       </section>

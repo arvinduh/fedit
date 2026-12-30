@@ -60,29 +60,80 @@ pub(crate) fn set_count(
   convoy.set_quantity(entry, to)
 }
 
-/// Forges one weapon of an entry.
-pub(crate) fn forge(
+/// Sets how many uses each item of an entry has left, up to those of a new one.
+pub(crate) fn set_uses(
   draft: &mut Draft<'_>,
   key: &str,
-  level: u8,
+  to: u8,
 ) -> Result<(), Refused> {
   let mut convoy = draft.convoy();
   let Some(entry) = place_of(&convoy, key) else {
     return Ok(());
   };
+  let full = convoy[entry].held().full_uses().unwrap_or(to);
+  convoy.set_uses(entry, to.clamp(1, full.max(1)))?;
+  // The game keeps items that are the same together, as far as they fit.
   let stack = convoy[entry];
-  let plain = stack.item().known().filter(|_| stack.name_id().is_none());
-  let Some(item) = plain else {
-    // Another weapon with this name can't be made, so they stay together.
-    return convoy.forge(entry, level);
+  let mut others = convoy.iter().enumerate();
+  let other = others.find_map(|(place, other)| {
+    let is_same = place != entry && other.held() == stack.held();
+    let all = other.quantity().checked_add(stack.quantity())?;
+    (is_same && all <= convoy::MAX_QUANTITY).then_some((place, all))
+  });
+  let Some((place, all)) = other else {
+    return Ok(());
   };
+  convoy.set_quantity(place, all)?;
+  convoy.set_quantity(entry, 0)
+}
+
+/// Forges one weapon of an entry, and names it.
+///
+/// Those that already share a name stay together.
+pub(crate) fn forge(
+  draft: &mut Draft<'_>,
+  key: &str,
+  level: u8,
+  name: Option<&str>,
+) -> Result<(), Refused> {
+  let Some(entry) = place_of(&draft.convoy(), key) else {
+    return Ok(());
+  };
+  let stack = draft.convoy()[entry];
+  let old = name_of(draft, stack.held());
+  let mut convoy = draft.convoy();
+  let rest = stack.quantity().saturating_sub(1);
+  let plain = stack.item().known().filter(|_| old.is_none());
+  let Some(item) = plain else {
+    convoy.forge(entry, level)?;
+    if old.as_deref() == name {
+      return Ok(());
+    }
+    return convoy.set_weapon_name(entry, name);
+  };
+  if name.is_some() {
+    // The others leave first, or they would get the name too.
+    convoy.set_quantity(entry, 1)?;
+    convoy.forge(entry, level)?;
+    convoy.set_weapon_name(entry, name)?;
+    if rest > 0 {
+      let others = convoy.add(stack.held())?;
+      let all = convoy[others].quantity().saturating_add(rest - 1);
+      convoy.set_quantity(others, all)?;
+    }
+    return Ok(());
+  }
   let forged = HeldItem::forged(item, level)?;
-  let is_alone = stack.quantity() == 1;
-  if is_alone && convoy.iter().all(|other| other.held() != forged) {
+  if rest == 0 && convoy.iter().all(|other| other.held() != forged) {
     return convoy.forge(entry, level);
   }
-  convoy.set_quantity(entry, stack.quantity().saturating_sub(1))?;
+  convoy.set_quantity(entry, rest)?;
   convoy.add(forged).map(drop)
+}
+
+/// Returns the name that a weapon was given.
+pub(crate) fn name_of(save: &Save, held: HeldItem) -> Option<String> {
+  save.weapon_name(held.name_id()?)
 }
 
 /// Returns the place of the entry that a key is for.

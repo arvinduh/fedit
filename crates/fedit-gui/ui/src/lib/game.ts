@@ -1,5 +1,5 @@
 /** Names and formulas of the games. Their rules are the engine's. */
-import type { Bond, Forge, Item, Store, Unit, World } from "./engine";
+import type { Bond, Carried, Forge, Item, Store, Unit, World } from "./engine";
 
 /** A number on a unit: level, experience, or a stat by index. */
 export type Key = "level" | "exp" | number;
@@ -42,7 +42,6 @@ export const MOST = {
   battles: 9999,
   forged: 150,
   name: 12,
-  weaponName: 18,
 };
 
 export const clamp = (value: number, low: number, high: number) =>
@@ -80,6 +79,8 @@ export const steps = (forge: Forge | null | undefined, part: Part) =>
   Math.max(0, Math.floor((forge?.[part] ?? 0) / STEP[part]));
 export const allSteps = (forge: Forge | null) =>
   steps(forge, "might") + steps(forge, "hit") + steps(forge, "crit");
+/** Whether an item is a weapon or a staff, which only some classes can use. */
+export const isArm = ({ weapon, kind }: Item) => weapon || kind === "staff";
 export const partOf = (item: Item, forge: Forge | null, part: Part) =>
   (item.power?.[part] ?? 0) + (forge?.[part] ?? 0);
 
@@ -129,6 +130,20 @@ const differ = (a: readonly unknown[], b: readonly unknown[]) =>
   ).length;
 const values = (of: object | null) => Object.values(of ?? {});
 
+/**
+ * Finds what each item was in the file. Items can move, so what is still the
+ * same comes first, then what is still of the same kind.
+ */
+export function origins(now: Carried[], was: Carried[]) {
+  const left: (Carried | null)[] = [...was];
+  const take = (is: (old: Carried) => boolean) => {
+    const at = left.findIndex((old) => old && is(old));
+    return at < 0 ? undefined : left.splice(at, 1, null)[0]!;
+  };
+  const same = now.map((held) => take((old) => equal(old, held)));
+  return now.map((held, i) => same[i] ?? take((old) => old.item === held.item));
+}
+
 /** Counts what a person changed on one unit, not what followed from it. */
 export function changesOf(now: Unit, was: Unit): number {
   if (now === was) return 0;
@@ -136,7 +151,15 @@ export function changesOf(now: Unit, was: Unit): number {
     unit.stats.map((value, i) => value - unit.lows[i]);
   const weapon = (unit: Unit) =>
     unit.equipped === null ? null : unit.items[unit.equipped]?.item;
-  const hasNewItems = !equal(now.items, was.items);
+  const old = origins(now.items, was.items);
+  const newItems =
+    now.items.filter((held, i) => !equal(held, old[i])).length +
+    Math.max(0, was.items.length - now.items.length);
+  // A weapon that came or went takes what is equipped with it.
+  const has = (unit: Unit, item?: number | null) =>
+    item === null || unit.items.some((held) => held.item === item);
+  const hasSwitched =
+    weapon(now) !== weapon(was) && has(was, weapon(now)) && has(now, weapon(was));
   const hasNewClass = now.class !== was.class;
   // At the highest level of the new class there is no EXP to keep.
   const hasLostExp = hasNewClass && now.exp === now.maxExp;
@@ -148,8 +171,8 @@ export function changesOf(now: Unit, was: Unit): number {
     (hasNewClass || now.level === was.level ? 0 : 1) +
     differ(gained(now), gained(was)) +
     differ(now.ranks, was.ranks) +
-    differ(now.items, was.items) +
-    (hasNewItems || hasNewClass || weapon(now) === weapon(was) ? 0 : 1) +
+    newItems +
+    (hasNewClass || !hasSwitched ? 0 : 1) +
     differ(now.skills, was.skills) +
     (equal(now.learned, was.learned) ? 0 : 1)
   );

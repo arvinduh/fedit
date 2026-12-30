@@ -5,7 +5,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import type { Carried, Forge, Unit } from "../lib/engine";
-  import { allSteps, fight, KINDS, MOST, MOST_STEPS, partOf, PARTS, PLAIN, STEP, steps, type Part } from "../lib/game";
+  import { allSteps, fight, isArm, KINDS, MOST, MOST_STEPS, partOf, PARTS, PLAIN, STEP, steps, type Part } from "../lib/game";
   import { app } from "../lib/store.svelte";
   import Count from "./Count.svelte";
   import Field from "./Field.svelte";
@@ -39,17 +39,21 @@
   const rank = $derived(unit?.ranks[app.catalog.ranked.indexOf(item.kind)]);
   const result = $derived(unit && hasParts && isUsable ? fight(unit, item, forge, rank) : null);
   const title = $derived(forge?.name || item.name);
-  const canName = $derived(isForgeable && app.can("forgeNames"));
+  /** Where forging has levels, only a weapon that has one can get a name. */
+  const canName = $derived(
+    isForgeable && app.can("forgeNames") && (!levels || !!forge?.level),
+  );
   const HIGHEST: Record<Part, number> = { might: 99, hit: 150, crit: 100 };
   const RESULTS = [["attack", "Attack"], ["hit", "Hit rate"], ["crit", "Crit rate"], ["avoid", "Avoid"]] as const;
   const note = $derived(
     [
       forge?.name ? item.name : (KINDS[item.kind] ?? KINDS.unknown)[0],
-      equipped ? "Equipped" : item.weapon && !isUsable ? "This class can’t use it" : "",
+      equipped ? "Equipped" : isArm(item) && !isUsable ? "This class can’t use it" : "",
       isWeapon && !item.forgeable && app.can("forge") ? "Can’t be forged" : "",
     ].filter(Boolean).join("\u2002·\u2002"),
   );
-  const change = (to: Partial<Forge>) => onforge({ ...PLAIN, ...forge, ...to });
+  const change = (to: Partial<Forge>) =>
+    onforge({ ...PLAIN, ...forge, ...to, ...(to.level === 0 && { name: "" }) });
 
   // The weapon catches the light when it gets better.
   let shine = $state(0);
@@ -81,7 +85,7 @@
     {#key shine}<span class={["art", { shine }]}><Icon item={held.item} size={48} /></span>{/key}
     <div class="who">
       {#if canName}
-        <input class={{ made: forge }} bind:this={name} maxlength={MOST.weaponName} size={Math.max(6, title.length)} aria-label="Name of this {item.name}" spellcheck="false" autocomplete="off" onchange={rename} onblur={reset} onkeydown={key} />
+        <input class={{ made: forge }} bind:this={name} maxlength={app.catalog.forgeNameLen} size={Math.max(6, title.length)} aria-label="Name of this {item.name}" spellcheck="false" autocomplete="off" onchange={rename} onblur={reset} onkeydown={key} />
       {:else}<strong class={{ made: forge }}>{app.nameOf(held)}</strong>{/if}
       <span class="quiet">{note}</span>
     </div>

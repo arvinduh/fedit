@@ -19,6 +19,8 @@ pub struct Catalog {
   /// Whether the stats are what the game shows. If not, they are only the points
   /// a unit gained, because its saves hold nothing else.
   pub totals: bool,
+  /// The most that a stat can be set to.
+  pub stat_limit: u8,
   /// Kinds of weapon that have a rank, in the order of a unit's ranks.
   pub ranked: Vec<&'static str>,
   /// The ranks, lowest first.
@@ -37,6 +39,8 @@ pub struct Catalog {
   pub stored: u16,
   /// How often a weapon can be forged, where that is all there is to it.
   pub forge_levels: u8,
+  /// Most letters in the name of a forged weapon.
+  pub forge_name_len: usize,
   /// Classes. Nobody can change to one that neither men nor women can have.
   pub classes: Vec<Class>,
   /// Items, weapons included.

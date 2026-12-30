@@ -62,6 +62,7 @@ const NO_CATALOG: Catalog = {
   can: [],
   stats: [],
   totals: true,
+  statLimit: 0,
   ranked: [],
   ranks: [],
   armies: [],
@@ -71,6 +72,7 @@ const NO_CATALOG: Catalog = {
   equipped: 0,
   stored: 0,
   forgeLevels: 0,
+  forgeNameLen: 0,
   classes: [],
   items: [],
   skills: [],
@@ -385,7 +387,7 @@ class App {
   /** The lowest a number can be, and the highest it should be. */
   bounds(x: number, key: Key): [low: number, high: number] {
     const unit = this.now.units[x];
-    return [lowOf(unit, key), capOf(unit, key) ?? 99];
+    return [lowOf(unit, key), capOf(unit, key) ?? this.catalog.statLimit];
   }
   /** Units that fedit can change. */
   free = $derived(

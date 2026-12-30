@@ -10,14 +10,16 @@ use fedit_fates::Gender;
 use fedit_fates::Group;
 use fedit_fates::HeldItem;
 use fedit_fates::Mode;
+use fedit_fates::Problem;
 use fedit_fates::Route;
+use fedit_fates::Rule;
 use fedit_fates::Save;
+use fedit_fates::StatKind;
 use fedit_fates::Unit;
 use fedit_fates::UnitId;
 use fedit_fates::campaign;
+use fedit_fates::stat::Stats;
 use fedit_fates::unit::Origin;
-use fedit_fates::unit::Stats;
-use fedit_fates::unit::WeaponExp;
 
 use crate::fates::catalog;
 use crate::fates::convoy;
@@ -31,9 +33,7 @@ const SAFE_LEVEL: u8 = 20;
 pub(crate) fn world(save: &Save) -> view::World {
   let away = |group| save.group(group).iter().map(Unit::name).collect();
   view::World {
-    units: army(save)
-      .map(|(_, unit)| describe(save, unit))
-      .collect(),
+    units: army(save).map(|(_, unit)| describe(save, unit)).collect(),
     away: view::Away::list([
       view::Away {
         why: "Fallen",
@@ -54,8 +54,22 @@ pub(crate) fn world(save: &Save) -> view::World {
     campaign: campaign(save),
     avatar: None,
     shared: None,
-    problems: save.problems().iter().map(view::Problem::new).collect(),
+    problems: problems(save).iter().map(view::Problem::new).collect(),
   }
+}
+
+/// Lists what is wrong with a save, without what fedit can't check.
+///
+/// That is whether points are above the cap and whether a rank is high enough
+/// for a weapon. A screen says so where they change.
+pub(crate) fn problems(save: &Save) -> Vec<Problem> {
+  let mut problems = save.problems();
+  problems.retain(|problem| match problem.rule {
+    Rule::StatCap => false,
+    Rule::EquippedItem => problem.is_blocking() || problem.existing,
+    _ => true,
+  });
+  problems
 }
 
 /// Describes one of the player's units.
@@ -65,12 +79,14 @@ pub(crate) fn describe(save: &Save, unit: &Unit) -> view::Unit {
   let class = unit.class().known();
   let level_limit = unit.level_limit();
   let stats = list(unit.gained_stats());
-  let ranks = weapons(unit.weapon_exp());
-  let ranks = ranks.map(|exp| rank_of(exp, &catalog::RANKS));
+  let exp = unit.weapon_exp();
+  let ranks = catalog::RANKED.iter();
+  let ranks = ranks.map(|(_, kind)| rank_of(exp.get(*kind), &catalog::RANKS));
   let carried: Vec<HeldItem> = unit.inventory().into_iter().flatten().collect();
   let equipped = unit.equipped_skills().into_iter().flatten();
   let classes = Class::ALL.iter().filter(|class| {
-    gender.is_some_and(|gender| catalog::is_for(**class, gender))
+    unit.is_usual_class(**class)
+      && gender.is_some_and(|gender| catalog::is_for(**class, gender))
   });
   view::Unit {
     character: character.known().map_or_else(String::new, slug_of),
@@ -96,7 +112,7 @@ pub(crate) fn describe(save: &Save, unit: &Unit) -> view::Unit {
     movement: None,
     battles: unit.battles(),
     victories: unit.victories(),
-    ranks: ranks.to_vec(),
+    ranks: ranks.collect(),
     equipped: carried.iter().position(HeldItem::is_equipped),
     items: carried.into_iter().map(|held| item(save, held)).collect(),
     skills: equipped.map(|skill| skill.0).collect(),
@@ -127,7 +143,7 @@ pub(crate) fn state_of(
   held: HeldItem,
 ) -> (u16, Option<view::Forge>) {
   let number = held.forge_or_uses();
-  let name = held.name_id().and_then(|id| save.weapon_name(id));
+  let name = convoy::name_of(save, held);
   let level = if held.forge_limit().is_some() {
     number
   } else {
@@ -215,35 +231,7 @@ fn slug_of(character: Character) -> String {
 
 /// Lists the points of each stat, in the catalog's order.
 fn list(stats: Stats) -> [i16; 8] {
-  let Stats {
-    hp,
-    strength,
-    magic,
-    skill,
-    speed,
-    luck,
-    defense,
-    resistance,
-  } = stats;
-  [
-    hp, strength, magic, skill, speed, luck, defense, resistance,
-  ]
-  .map(i16::from)
-}
-
-/// Lists the experience with each kind of weapon, in the catalog's order.
-const fn weapons(exp: WeaponExp) -> [u8; 8] {
-  let WeaponExp {
-    sword,
-    lance,
-    axe,
-    shuriken,
-    bow,
-    tome,
-    staff,
-    stone,
-  } = exp;
-  [sword, lance, axe, shuriken, bow, tome, staff, stone]
+  StatKind::ALL.map(|stat| stats.get(stat).into())
 }
 
 /// Names the father that is recorded with a child.

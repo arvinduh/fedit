@@ -192,6 +192,7 @@ export interface Item {
   uses: number;
   /** What it does in battle, if the engine knows. */
   power: { might: number; hit: number; crit: number } | null;
+  /** Whether it can be equipped, which in Fates staves can't. */
   weapon: boolean;
   forgeable: boolean;
   /** Whether it can be given out. */
@@ -206,6 +207,8 @@ export interface Catalog {
   stats: Stat[];
   /** Whether the stats are totals. If not, they are only the points gained. */
   totals: boolean;
+  /** The most that a stat can be set to. */
+  statLimit: number;
   /** Kinds of weapon that have a rank, and the ranks, lowest first. */
   ranked: string[];
   ranks: string[];
@@ -218,6 +221,8 @@ export interface Catalog {
   stored: number;
   /** How often a weapon can be forged, where that is all there is to it. */
   forgeLevels: number;
+  /** Most letters in the name of a forged weapon. */
+  forgeNameLen: number;
   classes: Class[];
   items: Item[];
   skills: Skill[];

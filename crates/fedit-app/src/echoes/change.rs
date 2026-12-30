@@ -3,11 +3,14 @@
 use fedit_echoes::Difficulty;
 use fedit_echoes::Draft;
 use fedit_echoes::Error as Refused;
+use fedit_echoes::PlayTime;
 use fedit_echoes::Save;
+use fedit_echoes::StatKind;
 use fedit_echoes::Unit;
 use fedit_echoes::UnitDraft;
 use fedit_echoes::UnitId;
 use fedit_echoes::army::Army;
+use fedit_echoes::stat;
 
 use crate::change::Change;
 use crate::echoes::convoy;
@@ -15,6 +18,9 @@ use crate::echoes::view;
 use crate::error::Error;
 use crate::view::Money;
 use crate::view::World;
+
+/// Most battles that a unit can be given.
+const MOST_BATTLES: u16 = 9999;
 
 /// An open save.
 #[derive(Clone, Debug)]
@@ -45,12 +51,11 @@ impl State {
   /// Makes a change. If it fails, some of it may have been made.
   pub(crate) fn make(&mut self, change: &Change) -> Result<(), Error> {
     match change {
-      Change::Level { units, to } => {
-        self.each(units, |mut unit| unit.set_level(*to))
-      }
-      Change::Exp { units, to } => {
-        self.each(units, |mut unit| unit.set_exp(*to))
-      }
+      Change::Stat { .. }
+      | Change::Level { .. }
+      | Change::Exp { .. }
+      | Change::Battles { .. }
+      | Change::Victories { .. } => self.change_units(change),
       Change::Stock { store, item } => {
         let (army, item) = (army(*store)?, convoy::item(*item)?);
         self.edit(|draft| draft.convoy(army).add(item).map(drop))
@@ -71,6 +76,13 @@ impl State {
         }
         self.edit(|draft| draft.set_joint_marks(marks))
       }
+      Change::Time { to } => {
+        let time = PlayTime::from_secs(*to).min(PlayTime::MAX);
+        self.edit(|draft| {
+          draft.set_play_time(time);
+          Ok(())
+        })
+      }
       Change::Difficulty { to } => {
         let difficulty = Difficulty::ALL.get(*to).copied();
         let difficulty = difficulty.ok_or(Error::Missing("difficulty"))?;
@@ -80,12 +92,41 @@ impl State {
         })
       }
       Change::Fix { problem } => {
-        let problems = self.save.problems();
+        let problems = view::problems(&self.save);
         let problem = problems.get(*problem);
         let fix = problem.and_then(|problem| problem.fixes.first());
         let fix = fix.ok_or(Error::Missing("fix"))?;
         self.edit(|draft| draft.make(&fix.edit))
       }
+      _ => Err(Error::NotYet),
+    }
+  }
+
+  /// Changes numbers of units.
+  fn change_units(&mut self, change: &Change) -> Result<(), Error> {
+    match change {
+      Change::Stat { units, stat, to } => {
+        let stat = StatKind::ALL.get(*stat).copied();
+        let stat = stat.ok_or(Error::Missing("stat"))?;
+        let points = (*to).min(stat::MAX_GROWTH);
+        self.each(units, |mut unit| unit.set_growth(stat, points))
+      }
+      Change::Level { units, to } => self.each(units, |mut unit| {
+        unit.set_level(*to);
+        Ok(())
+      }),
+      Change::Exp { units, to } => self.each(units, |mut unit| {
+        unit.set_exp(*to);
+        Ok(())
+      }),
+      Change::Battles { unit, to } => self.each(&[*unit], |mut unit| {
+        unit.set_battles((*to).min(MOST_BATTLES));
+        Ok(())
+      }),
+      Change::Victories { unit, to } => self.each(&[*unit], |mut unit| {
+        unit.set_victories((*to).min(MOST_BATTLES));
+        Ok(())
+      }),
       _ => Err(Error::NotYet),
     }
   }
@@ -109,14 +150,14 @@ impl State {
   fn each(
     &mut self,
     units: &[usize],
-    change: impl Fn(UnitDraft<'_>),
+    change: impl Fn(UnitDraft<'_>) -> Result<(), Refused>,
   ) -> Result<(), Error> {
     let ids: Result<Vec<UnitId>, Error> =
       units.iter().map(|unit| Ok(self.unit(*unit)?.0)).collect();
     let ids = ids?;
     self.edit(|draft| {
       for id in ids {
-        change(draft.unit(id)?);
+        change(draft.unit(id)?)?;
       }
       Ok(())
     })

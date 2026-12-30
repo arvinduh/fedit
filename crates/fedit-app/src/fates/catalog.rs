@@ -8,7 +8,9 @@ use fedit_fates::Skill;
 use fedit_fates::convoy;
 use fedit_fates::item;
 use fedit_fates::item::WeaponKind;
+use fedit_fates::stat;
 use fedit_fates::unit;
+use fedit_fates::weapon_name;
 
 use crate::catalog;
 use crate::catalog::Ability;
@@ -33,6 +35,18 @@ pub(crate) const RANKS: [u8; 6] = [1, 21, 51, 96, 161, 251];
 /// The rank that both kinds of stone share.
 const STONE: &str = "stone";
 
+/// Kinds of weapon that have a rank. One kind of stone stands for both.
+pub(crate) const RANKED: [(&str, WeaponKind); 8] = [
+  ("sword", WeaponKind::Sword),
+  ("lance", WeaponKind::Lance),
+  ("axe", WeaponKind::Axe),
+  ("shuriken", WeaponKind::Shuriken),
+  ("bow", WeaponKind::Bow),
+  ("tome", WeaponKind::Tome),
+  ("staff", WeaponKind::Staff),
+  (STONE, WeaponKind::Dragonstone),
+];
+
 /// Collects the names and numbers.
 pub(crate) fn new() -> Catalog {
   let class = |class: &Class| catalog::Class {
@@ -50,7 +64,9 @@ pub(crate) fn new() -> Catalog {
     kind: kind_of(*item),
     uses: item.full_uses().unwrap_or(0),
     power: None,
-    weapon: item.weapon_kind().is_some(),
+    weapon: item
+      .weapon_kind()
+      .is_some_and(|kind| kind != WeaponKind::Staff),
     forgeable: item.forge_limit().is_some_and(|limit| limit > 0),
     free: item.restriction().is_none(),
   };
@@ -58,16 +74,27 @@ pub(crate) fn new() -> Catalog {
     id: skill.id().0,
     name: skill.name(),
     slug: assets::slugify(skill.name()),
-    free: true,
+    free: skill.can_be_taught(),
   };
   Catalog {
     game: "fates",
-    can: vec![Ability::Class, Ability::Items, Ability::Forge],
+    can: vec![
+      Ability::Stats,
+      Ability::Ranks,
+      Ability::Class,
+      Ability::Items,
+      Ability::Equip,
+      Ability::Uses,
+      Ability::Forge,
+      Ability::ForgeNames,
+      Ability::Lessons,
+      Ability::Battles,
+      Ability::Time,
+    ],
     stats: Stat::list(&STATS),
     totals: false,
-    ranked: vec![
-      "sword", "lance", "axe", "shuriken", "bow", "tome", "staff", STONE,
-    ],
+    stat_limit: stat::MAX_GROWTH,
+    ranked: RANKED.iter().map(|(name, _)| *name).collect(),
     ranks: vec!["E", "D", "C", "B", "A", "S"],
     armies: Vec::new(),
     difficulties: vec!["Normal", "Hard", "Lunatic"],
@@ -76,6 +103,7 @@ pub(crate) fn new() -> Catalog {
     equipped: unit::EQUIPPED_SKILLS_LEN,
     stored: convoy::MAX_QUANTITY.into(),
     forge_levels: item::MAX_FORGE_LEVEL,
+    forge_name_len: weapon_name::MAX_NAME_LEN,
     classes: Class::ALL.iter().map(class).collect(),
     items: Item::ALL.iter().map(item).collect(),
     skills: Skill::ALL.iter().map(skill).collect(),
@@ -91,20 +119,11 @@ pub(crate) fn is_for(class: Class, gender: Gender) -> bool {
 
 /// Lists the kinds of weapon that a class can use, and the rank for stones.
 fn uses(class: Class) -> Vec<&'static str> {
-  const KINDS: [WeaponKind; 9] = [
-    WeaponKind::Sword,
-    WeaponKind::Lance,
-    WeaponKind::Axe,
-    WeaponKind::Shuriken,
-    WeaponKind::Bow,
-    WeaponKind::Tome,
-    WeaponKind::Staff,
-    WeaponKind::Dragonstone,
-    WeaponKind::Beaststone,
-  ];
   let stones = [WeaponKind::Dragonstone, WeaponKind::Beaststone];
   let has_stone = stones.into_iter().any(|kind| class.can_use(kind));
-  let kinds = KINDS.into_iter().filter(|kind| class.can_use(*kind));
+  let kinds = WeaponKind::ALL
+    .into_iter()
+    .filter(|kind| class.can_use(*kind));
   kinds
     .map(weapon_slug)
     .chain(has_stone.then_some(STONE))

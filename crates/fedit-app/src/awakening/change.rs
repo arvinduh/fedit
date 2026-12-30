@@ -35,6 +35,9 @@ use crate::view::World;
 /// Most uses that a screen offers for one item.
 const MOST_USES: u16 = 99;
 
+/// The most that a stat can be set to.
+pub(crate) const MOST_POINTS: u8 = 99;
+
 /// Items that a unit can carry.
 pub(crate) const POCKETS: usize = 5;
 
@@ -123,7 +126,9 @@ impl State {
         let kind = stat_kind(*stat)?;
         self.each(units, |draft, id| {
           let low = draft.unit(id)?.stat(kind).base();
-          draft.unit(id)?.set_stat(kind, (*to).clamp(low, 99))
+          draft
+            .unit(id)?
+            .set_stat(kind, (*to).clamp(low, MOST_POINTS))
         })
       }
       Change::MaxStats { units, stat } => {

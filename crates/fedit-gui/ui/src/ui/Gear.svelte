@@ -1,7 +1,7 @@
 <!-- What a unit carries: the five slots, and a bench for the one you are on. -->
 <script lang="ts">
   import Plus from "@lucide/svelte/icons/plus";
-  import { KINDS } from "../lib/game";
+  import { isArm, KINDS, origins } from "../lib/game";
   import { app } from "../lib/store.svelte";
   import Bench from "./Bench.svelte";
   import Icon from "./Icon.svelte";
@@ -18,9 +18,21 @@
   const canRanks = $derived(app.can("ranks") && !unit.locked);
   const canItems = $derived(app.can("items"));
   const canUse = (item: number) => uses.includes(app.itemOf(item).kind);
+  const old = $derived(origins(unit.items, app.before.items));
   const isNew = (at: number) =>
-    JSON.stringify(unit.items[at]) !== JSON.stringify(app.before.items[at]);
+    JSON.stringify(unit.items[at]) !== JSON.stringify(old[at]);
   const isEquipped = $derived(unit.equipped === place);
+  /** In Fates only the class says who can equip what. The rest is up to you. */
+  const isUntested = $derived(
+    isEquipped && !app.itemOf(held.item).power &&
+      app.before.items[app.before.equipped ?? -1]?.item !== held.item,
+  );
+  async function equip() {
+    const [who, to] = [x, isEquipped ? null : place];
+    await app.change({ do: "equip", unit: who, place: to });
+    // It may have moved to the front.
+    if (to !== null) app.places[who] = app.now.units[who].equipped ?? to;
+  }
 </script>
 
 <section>
@@ -39,7 +51,7 @@
       {#if held}<span class="thumb"></span>{/if}
       {#each unit.items as held, at (at)}
         {@const { item } = held}
-        <button class={["slot", { on: at === place, dim: app.itemOf(item).weapon && !canUse(item), fresh: isNew(at) }]} aria-current={at === place} onclick={() => (app.places[x] = at)}>
+        <button class={["slot", { on: at === place, dim: isArm(app.itemOf(item)) && !canUse(item), fresh: isNew(at) }]} aria-current={at === place} onclick={() => (app.places[x] = at)}>
           <Icon {item} size={32} /><span class="name">{app.nameOf(held)}</span>
           {#if unit.equipped === at}<i title="Equipped">E</i>{/if}
         </button>
@@ -49,15 +61,16 @@
     {#if held}
       <div class={["detail", { first: place === 0 }]}>
         {#key `${place}:${held.item}`}
-          <Bench id="{x}i{place}" {held} was={app.before.items[place]} {unit} equipped={isEquipped} off={unit.locked} onforge={(forge) => app.change({ do: "forge", unit: x, place, forge })} onuses={(to) => app.change({ do: "uses", unit: x, place, to })}>
+          <Bench id="{x}i{place}" {held} was={old[place]} {unit} equipped={isEquipped} off={unit.locked} onforge={(forge) => app.change({ do: "forge", unit: x, place, forge })} onuses={(to) => app.change({ do: "uses", unit: x, place, to })}>
             {#snippet actions()}
-              {#if app.can("equip") && canUse(held.item) && app.itemOf(held.item).weapon}<button class="chip" onclick={() => app.change({ do: "equip", unit: x, place: isEquipped ? null : place })}>{isEquipped ? "Unequip" : "Equip"}</button>{/if}
+              {#if app.can("equip") && canUse(held.item) && app.itemOf(held.item).weapon}<button class="chip" onclick={equip}>{isEquipped ? "Unequip" : "Equip"}</button>{/if}
               {#if canItems}
                 <button class="chip" onclick={() => app.choose({ kind: "item", slot: place })}>Swap</button>
                 <button class="chip" onclick={() => app.change({ do: "drop", unit: x, place })}>Remove</button>
               {/if}
             {/snippet}
           </Bench>
+          {#if isUntested}<p class="quiet untested">fedit can’t tell if {unit.name}’s rank is high enough for it.</p>{/if}
         {/key}
       </div>
     {:else if !canItems}<p class="quiet">Holds nothing.</p>{/if}
@@ -74,6 +87,7 @@
   .gear { display: grid; grid-template-columns: minmax(190px, 5fr) 9fr; min-height: 220px; }
   .none, .one { min-height: 0; }
   .one .slots { display: none; } .one .detail { grid-column: 1 / -1; border-radius: 14px; }
+  .untested { margin-top: 14px; }
   .hint { margin-left: 12px; }
   .slots { --h: 44px; position: relative; padding: 0; }
   .slot { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; height: var(--h); padding: 0 12px 0 8px; border-radius: 10px 0 0 10px; color: var(--ink-2); transition: color 0.14s; }

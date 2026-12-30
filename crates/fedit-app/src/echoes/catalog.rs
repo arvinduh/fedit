@@ -8,8 +8,10 @@ use fedit_echoes::Art;
 use fedit_echoes::Class;
 use fedit_echoes::Difficulty;
 use fedit_echoes::Item;
+use fedit_echoes::stat;
 
 use crate::catalog;
+use crate::catalog::Ability;
 use crate::catalog::Catalog;
 use crate::catalog::Stat;
 use crate::catalog::UNKNOWN;
@@ -62,9 +64,10 @@ pub(crate) fn new() -> Catalog {
   };
   Catalog {
     game: "echoes",
-    can: Vec::new(),
+    can: vec![Ability::Stats, Ability::Battles, Ability::Time],
     stats: Stat::list(&STATS),
     totals: false,
+    stat_limit: stat::MAX_GROWTH,
     ranked: Vec::new(),
     ranks: Vec::new(),
     armies: vec!["Alm’s army", "Celica’s army"],
@@ -74,6 +77,7 @@ pub(crate) fn new() -> Catalog {
     equipped: 0,
     stored: SLOTS,
     forge_levels: 0,
+    forge_name_len: 0,
     classes: (0..).zip(Class::ALL).map(class).collect(),
     items: (0..).zip(Item::ALL).map(item).collect(),
     skills: (0..).zip(Art::ALL).map(art).collect(),

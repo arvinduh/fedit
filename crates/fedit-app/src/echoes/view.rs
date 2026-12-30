@@ -10,7 +10,10 @@ use fedit_echoes::Class;
 use fedit_echoes::HeldItem;
 use fedit_echoes::Item;
 use fedit_echoes::Marks;
+use fedit_echoes::Problem;
+use fedit_echoes::Rule;
 use fedit_echoes::Save;
+use fedit_echoes::StatKind;
 use fedit_echoes::Unit;
 use fedit_echoes::UnitId;
 use fedit_echoes::army::Army;
@@ -35,8 +38,16 @@ pub(crate) fn world(save: &Save) -> view::World {
     campaign: campaign(save),
     avatar: None,
     shared: None,
-    problems: save.problems().iter().map(view::Problem::new).collect(),
+    problems: problems(save).iter().map(view::Problem::new).collect(),
   }
+}
+
+/// Lists what is wrong with a save, without whether points are above the cap,
+/// which fedit can't check. A screen says so where they change.
+pub(crate) fn problems(save: &Save) -> Vec<Problem> {
+  let mut problems = save.problems();
+  problems.retain(|problem| problem.rule != Rule::StatCap);
+  problems
 }
 
 /// Describes one of the player's units.
@@ -206,18 +217,6 @@ const fn is_woman(character: Character) -> bool {
 
 /// Lists the points of each stat, in the catalog's order.
 fn list(unit: &Unit) -> [i16; 8] {
-  let unit::Stats {
-    hp,
-    attack,
-    skill,
-    speed,
-    luck,
-    defense,
-    resistance,
-    movement,
-  } = unit.gained_stats();
-  [
-    hp, attack, skill, speed, luck, defense, resistance, movement,
-  ]
-  .map(i16::from)
+  let gained = unit.gained_stats();
+  StatKind::ALL.map(|stat| gained.get(stat).into())
 }

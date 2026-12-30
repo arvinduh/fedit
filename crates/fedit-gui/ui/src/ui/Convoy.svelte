@@ -24,10 +24,14 @@
   /** Whether forging has made something else of all that was in a row. */
   const isRemade = (row: Stored) =>
     [...now.values()].some(({ key, item }) => item === row.item && !was.has(key));
+  /** Whether it can come back once there is none left. */
+  const canReturn = ({ item, uses, forge }: Stored) =>
+    hasList ||
+    (!forge?.name && uses === app.itemOf(item).uses && (!forge || forgeLevels > 0));
   // A row keeps its place when there is nothing left in it, until the save.
   const rows = $derived(
     [...new Map([...was, ...now]).values()]
-      .filter((row) => now.has(row.key) || !isRemade(row))
+      .filter((row) => now.has(row.key) || (canReturn(row) && !isRemade(row)))
       .map((row): Row => ({
         ...row,
         count: now.get(row.key)?.count ?? 0,
@@ -163,9 +167,10 @@
                 {@const name = app.nameOf(row)}
                 <div class={["row", { gone: !row.count, on: bench?.key === row.key }]}>
                   <Icon item={row.item} size={32} /><span class="name">{name}</span>
-                  {#if item.forgeable && row.count && app.can("forge")}<button class="quiet do" aria-expanded={forgeLevels ? bench?.key === row.key : undefined} onclick={(e) => (forgeLevels ? hang(row, e.currentTarget) : make(row))}>Forge</button>{/if}
+                  {#if item.forgeable && row.count && app.can("forge")}<button class="quiet do" aria-expanded={forgeLevels ? bench?.key === row.key : undefined} onclick={(e) => (forgeLevels ? hang(row, e.currentTarget) : make(row))}>Forge</button>
+                  {:else if !hasList && row.uses < item.uses && app.can("uses")}<button class="quiet do" onclick={() => app.change({ do: "storeUses", store: app.store, key: row.key, to: item.uses })}>Refill</button>{/if}
                   <span class="quiet num times">{about(row)}</span>
-                  <Field id="cv{row.key}" label={name} bare value={row.count} was={row.was} max={item.free ? most : row.count} onset={(to) => app.change({ do: "store", store: app.store, key: row.key, to })} />
+                  <Field id="cv{row.key}" label={name} bare value={row.count} was={row.was} max={item.free && !row.forge?.name ? most : row.count} onset={(to) => app.change({ do: "store", store: app.store, key: row.key, to })} />
                 </div>
               {/each}
             </div>
@@ -175,7 +180,7 @@
       {#if bench && held}
         <div class="detail hang" style:left="{bench.left}px" style:top="{bench.top}px" style:width="{WIDTH}px">
           <Bench id="hang" {held} was={was.get(bench.key) ?? { ...held, forge: null }} onforge={forgeOne} onuses={(to) => app.change({ do: "storeUses", store: app.store, key: held.key, to })} />
-          {#if held.count > 1}<p class="quiet">Forges one of the {held.count}.</p>{/if}
+          {#if held.count > 1 && !held.forge?.name}<p class="quiet">Forges one of the {held.count}.</p>{/if}
         </div>
       {/if}
     </div>

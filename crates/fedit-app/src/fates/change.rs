@@ -9,23 +9,31 @@ use fedit_fates::Error as Refused;
 use fedit_fates::HeldItem;
 use fedit_fates::Item;
 use fedit_fates::Mode;
+use fedit_fates::PlayTime;
 use fedit_fates::Save;
+use fedit_fates::StatKind;
 use fedit_fates::Unit;
 use fedit_fates::UnitDraft;
 use fedit_fates::UnitId;
 use fedit_fates::class::ClassId;
 use fedit_fates::class::Kind;
 use fedit_fates::skill::SkillId;
+use fedit_fates::stat;
 
 use crate::change::Change;
 use crate::error::Error;
+use crate::fates::catalog;
 use crate::fates::convoy;
 use crate::fates::view;
+use crate::view::Forge;
 use crate::view::Money;
 use crate::view::World;
 
 /// Most experience below the highest level.
 const MOST_EXP: u8 = 99;
+
+/// Most battles that a unit can be given.
+const MOST_BATTLES: u16 = 9999;
 
 /// What a unit was before its class changed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,6 +44,8 @@ struct Was {
   level: u8,
   /// The experience.
   exp: u8,
+  /// The item in the first slot, if it was equipped.
+  equipped: Option<HeldItem>,
 }
 
 /// An open save, and what is needed to take changes back.
@@ -70,34 +80,41 @@ impl State {
   /// Makes a change. If it fails, some of it may have been made.
   pub(crate) fn make(&mut self, change: &Change) -> Result<(), Error> {
     match change {
-      Change::Level { .. }
-      | Change::Exp { .. }
-      | Change::Class { .. }
-      | Change::Skills { .. } => self.change_units(change),
-      Change::Give { .. } | Change::Drop { .. } | Change::Forge { .. } => {
-        self.change_items(change)
-      }
+      Change::Give { .. }
+      | Change::Drop { .. }
+      | Change::Equip { .. }
+      | Change::Uses { .. }
+      | Change::Refill { .. }
+      | Change::Forge { .. } => self.change_items(change),
       Change::Stock { .. }
       | Change::Store { .. }
+      | Change::StoreUses { .. }
       | Change::ForgeStored { .. } => self.change_convoy(change),
       Change::Money { .. }
+      | Change::Time { .. }
       | Change::Difficulty { .. }
       | Change::Mode { .. } => self.change_campaign(change),
       Change::Fix { problem } => {
-        let problems = self.save.problems();
+        let problems = view::problems(&self.save);
         let problem = problems.get(*problem);
         let fix = problem.and_then(|problem| problem.fixes.first());
         let fix = fix.ok_or(Error::Missing("fix"))?;
         self.was.clear();
         self.edit(|draft| draft.make(&fix.edit))
       }
-      _ => Err(Error::NotYet),
+      _ => self.change_units(change),
     }
   }
 
   /// Changes numbers, classes and skills of units.
   fn change_units(&mut self, change: &Change) -> Result<(), Error> {
     match change {
+      Change::Stat { units, stat, to } => {
+        let stat = StatKind::ALL.get(*stat).copied();
+        let stat = stat.ok_or(Error::Missing("stat"))?;
+        let points = (*to).min(stat::MAX_GROWTH);
+        self.each(units, |mut unit| unit.set_growth(stat, points))
+      }
       Change::Level { units, to } => {
         self.was.retain(|unit, _| !units.contains(unit));
         self.each(units, |mut unit| {
@@ -110,8 +127,39 @@ impl State {
         Ok(())
       }),
       Change::Class { unit, to } => self.set_class(*unit, *to),
+      Change::Rank { unit, kind, to } => {
+        let kind = catalog::RANKED.get(*kind).map(|(_, kind)| *kind);
+        let kind = kind.ok_or(Error::Missing("weapon rank"))?;
+        let exp = catalog::RANKS.get(*to).copied();
+        let exp = exp.ok_or(Error::Missing("weapon rank"))?;
+        self.each(&[*unit], |mut unit| {
+          unit.set_weapon_exp(kind, exp);
+          Ok(())
+        })
+      }
+      Change::Battles { unit, to } => self.each(&[*unit], |mut unit| {
+        unit.set_battles((*to).min(MOST_BATTLES));
+        Ok(())
+      }),
+      Change::Victories { unit, to } => self.each(&[*unit], |mut unit| {
+        unit.set_victories((*to).min(MOST_BATTLES));
+        Ok(())
+      }),
+      Change::Learn { unit, skills } => self.each(&[*unit], |mut unit| {
+        let mut skills = skills.iter().copied().map(SkillId);
+        skills.try_for_each(|skill| unit.learn(skill))
+      }),
+      Change::Forget { unit, skill } => self.each(&[*unit], |mut unit| {
+        unit.forget(SkillId(*skill));
+        Ok(())
+      }),
       Change::Skills { unit, skills } => self.each(&[*unit], |mut unit| {
-        unit.equip_skills(skills.iter().copied().map(SkillId))
+        let skills = skills.iter().copied().map(SkillId);
+        let learned: Vec<SkillId> = unit.learned_skills().collect();
+        for skill in skills.clone().filter(|skill| !learned.contains(skill)) {
+          unit.learn(skill)?;
+        }
+        unit.equip_skills(skills)
       }),
       _ => Err(Error::NotYet),
     }
@@ -129,6 +177,7 @@ impl State {
       class: unit.class(),
       level: unit.level(),
       exp: unit.exp(),
+      equipped: unit.item(0).filter(HeldItem::is_equipped),
     });
     self.each(&[number], |mut unit| {
       let kind = unit.class().known().map(Class::kind);
@@ -139,12 +188,16 @@ impl State {
       }
       set_level(&mut unit, was.level);
       unit.set_exp(was.exp.min(most_exp(&unit)));
-      let mut equipped = unit.inventory().into_iter().flatten();
-      let equipped = equipped.find(HeldItem::is_equipped);
-      if equipped.is_some_and(|held| !can_use(class, held)) {
-        unit.unequip();
+      let items = unit.inventory().into_iter().flatten();
+      let equipped: Vec<_> = items.filter(HeldItem::is_equipped).collect();
+      let is_back = was.equipped.is_some_and(|held| can_use(class, held));
+      if equipped.iter().any(|held| !can_use(class, *held)) {
+        unit.equip(None)
+      } else if equipped.is_empty() && is_back {
+        unit.equip(Some(0))
+      } else {
+        Ok(())
       }
-      Ok(())
     })?;
     if class.id() == was.class {
       self.was.remove(&number);
@@ -156,6 +209,13 @@ impl State {
 
   /// Changes what a unit carries.
   fn change_items(&mut self, change: &Change) -> Result<(), Error> {
+    if let Change::Give { unit, .. }
+    | Change::Drop { unit, .. }
+    | Change::Equip { unit, .. }
+    | Change::Forge { unit, .. } = change
+    {
+      self.was.remove(unit);
+    }
     match change {
       Change::Give { unit, place, item } => {
         let item = convoy::item(*item)?;
@@ -167,8 +227,36 @@ impl State {
       Change::Drop { unit, place } => {
         self.each(&[*unit], |mut unit| unit.take(*place).map(drop))
       }
+      Change::Equip { unit, place } => {
+        self.each(&[*unit], |mut unit| unit.equip(*place))
+      }
+      Change::Uses { unit, place, to } => self.each(&[*unit], |mut unit| {
+        let full = unit.item(*place).and_then(|held| held.full_uses());
+        let to = u8::try_from(*to).unwrap_or(u8::MAX);
+        unit.set_uses(*place, to.clamp(1, full.unwrap_or(to).max(1)))
+      }),
+      Change::Refill { units } => self.each(units, |mut unit| {
+        for (slot, held) in unit.inventory().into_iter().enumerate() {
+          let full = held.and_then(|held| Some((held, held.full_uses()?)));
+          if let Some((held, full)) = full
+            && held.forge_or_uses() < full
+          {
+            unit.set_uses(slot, full)?;
+          }
+        }
+        Ok(())
+      }),
       Change::Forge { unit, place, forge } => {
-        self.each(&[*unit], |mut unit| unit.forge(*place, forge.level))
+        let held = self.unit(*unit)?.1.item(*place);
+        let old = held.and_then(|held| convoy::name_of(&self.save, held));
+        let name = custom_name(forge);
+        self.each(&[*unit], |mut unit| {
+          unit.forge(*place, forge.level)?;
+          if old.as_deref() == name {
+            return Ok(());
+          }
+          unit.set_weapon_name(*place, name)
+        })
       }
       _ => Err(Error::NotYet),
     }
@@ -185,8 +273,13 @@ impl State {
         let to = u8::try_from(*to).unwrap_or(u8::MAX);
         self.edit(|draft| convoy::set_count(draft, key, to))
       }
+      Change::StoreUses { key, to, .. } => {
+        let to = u8::try_from(*to).unwrap_or(u8::MAX);
+        self.edit(|draft| convoy::set_uses(draft, key, to))
+      }
       Change::ForgeStored { key, forge, .. } => {
-        self.edit(|draft| convoy::forge(draft, key, forge.level))
+        let name = custom_name(forge);
+        self.edit(|draft| convoy::forge(draft, key, forge.level, name))
       }
       _ => Err(Error::NotYet),
     }
@@ -199,6 +292,10 @@ impl State {
         money: Money::Gold,
         to,
       } => self.set(|draft| draft.set_gold(*to)),
+      Change::Time { to } => {
+        let time = PlayTime::from_secs(*to).min(PlayTime::MAX);
+        self.set(|draft| draft.set_play_time(time))
+      }
       Change::Difficulty { to } => {
         let difficulty = Difficulty::ALL.get(*to).copied();
         let difficulty = difficulty.ok_or(Error::Missing("difficulty"))?;
@@ -269,6 +366,12 @@ fn most_exp(unit: &Unit) -> u8 {
   } else {
     MOST_EXP
   }
+}
+
+/// Returns the name for a weapon. Only one that is forged can have a name.
+fn custom_name(forge: &Forge) -> Option<&str> {
+  let name = forge.name.trim();
+  (forge.level > 0 && !name.is_empty()).then_some(name)
 }
 
 /// Returns whether units of a class can use an item.

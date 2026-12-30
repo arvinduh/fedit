@@ -15,7 +15,8 @@ use crate::view;
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Change {
-  /// Sets a stat. Nothing goes below what the class and character add.
+  /// Sets a stat, or the points gained in it. A total doesn't go below what the
+  /// class and character add.
   Stat {
     /// The units.
     units: Vec<usize>,
@@ -48,8 +49,8 @@ pub enum Change {
   /// Changes the class.
   ///
   /// The level goes down to the new class's highest if needed, and a weapon the
-  /// class can use is equipped in place of one it can't. Going back to the old
-  /// class brings both back.
+  /// class can't use isn't equipped anymore. In Awakening another one takes its
+  /// place. Going back to the old class brings both back.
   Class {
     /// The unit.
     unit: usize,
@@ -116,7 +117,7 @@ pub enum Change {
     /// The item.
     place: usize,
   },
-  /// Equips an item, or nothing.
+  /// Equips an item, or nothing. In Fates it moves to the first place.
   Equip {
     /// The unit.
     unit: usize,

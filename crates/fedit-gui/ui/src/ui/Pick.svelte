@@ -6,7 +6,7 @@
   import Check from "@lucide/svelte/icons/check";
   import { onMount, tick, untrack } from "svelte";
   import type { Item } from "../lib/engine";
-  import { counted, KINDS, plain } from "../lib/game";
+  import { counted, isArm, KINDS, plain } from "../lib/game";
   import { app, type Pick } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
   import Sprite from "./Sprite.svelte";
@@ -118,9 +118,9 @@
     const { name, uses } = app.classOf(unit.class);
     const canUse = (item: Item) => uses.includes(item.kind);
     return [
-      group(`${name} can use`, (item) => item.weapon && canUse(item)),
-      group("Other items", (item) => !item.weapon),
-      group(`${name} can’t use`, (item) => item.weapon && !canUse(item)),
+      group(`${name} can use`, (item) => isArm(item) && canUse(item)),
+      group("Other items", (item) => !isArm(item)),
+      group(`${name} can’t use`, (item) => isArm(item) && !canUse(item)),
     ];
   }
 
@@ -303,7 +303,6 @@
   .top { display: flex; align-items: center; gap: 14px; padding: 18px 28px 0 40px; }
   input { flex: 0 1 240px; margin-left: auto; height: 32px; padding: 0 12px; border-radius: 9px; background: var(--well); transition: box-shadow 0.14s; }
   input:focus { box-shadow: 0 0 0 1.5px var(--mark); }
-  h2 { white-space: nowrap; }
   .effect { padding: 6px 40px 0; }
   .list { position: relative; flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 4px 32px 32px; }
   h3 { display: flex; justify-content: space-between; padding: 16px 8px 8px; font-weight: 400; }

@@ -123,6 +123,7 @@ fn fates_save() -> fates::Save {
   };
   let leo = fates::Unit {
     character: fedit_fates::Character::Leo.id().0,
+    class: fedit_fates::Class::DarkKnightMale.id().0,
     ..Default::default()
   };
   fates::Save {
@@ -208,10 +209,108 @@ fn a_fates_unit_can_change_class_and_back() {
   let back = format!(r#"{{"do":"class","unit":1,"to":{archer}}}"#);
   make(&mut session, &back);
   let now = unit(&session, 1);
-  assert_eq!((now.class, now.level, now.exp), (archer.into(), 12, 40));
-  session.undo();
-  session.undo();
-  assert_eq!(format!("{:?}", unit(&session, 1)), before);
+  assert_eq!(now.equipped, Some(0), "the bow is back in hand");
+  assert_eq!(format!("{now:?}"), before);
+  assert!(!session.has_changes());
+}
+
+#[test]
+fn a_fates_unit_can_be_trained() {
+  let mut session = open("fates_training", fates_save().container());
+  for json in [
+    r#"{"do":"stat","units":[0,1],"stat":1,"to":12}"#,
+    r#"{"do":"stat","units":[1],"stat":7,"to":200}"#,
+    r#"{"do":"rank","unit":1,"kind":4,"to":5}"#,
+    r#"{"do":"battles","unit":1,"to":20}"#,
+    r#"{"do":"victories","unit":1,"to":11}"#,
+    r#"{"do":"skills","unit":1,"skills":[2,30]}"#,
+    r#"{"do":"learn","unit":1,"skills":[40,41]}"#,
+    r#"{"do":"forget","unit":1,"skill":2}"#,
+    r#"{"do":"time","to":7200}"#,
+  ] {
+    make(&mut session, json);
+  }
+  session.save().expect("save");
+  let now = Session::open(session.folder()).expect("open again").now();
+  let takumi = &now.units[1];
+  assert_eq!((now.units[0].stats[1], takumi.stats[1]), (12, 12));
+  assert_eq!(takumi.stats[7], 80, "the most there can be");
+  assert_eq!(takumi.ranks[4], 5);
+  assert_eq!((takumi.battles, takumi.victories), (20, 11));
+  assert_eq!(takumi.skills, [30], "a forgotten skill is taken off");
+  assert_eq!(takumi.learned, [1, 30, 40, 41]);
+  assert_eq!(now.campaign.seconds, 7_200);
+  let problems: Vec<&str> =
+    now.problems.iter().map(|of| of.detail.as_str()).collect();
+  assert_eq!(problems, Vec::<&str>::new());
+}
+
+#[test]
+fn a_skill_only_enemies_have_cannot_be_taught() {
+  let mut session = open("fates_skills", fates_save().container());
+  let skills = session.catalog().skills;
+  let refused = skills.iter().find(|skill| !skill.free).expect("one");
+  let learn = format!(r#"{{"do":"learn","unit":1,"skills":[{}]}}"#, refused.id);
+  assert!(change(&mut session, &learn).is_err(), "{}", refused.name);
+  assert!(!session.has_changes());
+}
+
+#[test]
+fn a_fates_weapon_can_be_equipped_and_named() {
+  let mut session = open("fates_weapons", fates_save().container());
+  let bow = item(&session, "Bronze Bow");
+  make(&mut session, r#"{"do":"equip","unit":1,"place":1}"#);
+  let now = unit(&session, 1);
+  assert_eq!((now.items[0].item, now.equipped), (bow, Some(0)));
+  let forge = |level: u8, name: &str| {
+    format!(
+      r#"{{"do":"forge","unit":1,"place":0,
+        "forge":{{"level":{level},"name":"{name}"}}}}"#
+    )
+  };
+  let made = |session: &Session| {
+    let forge = unit(session, 1).items.swap_remove(0).forge;
+    forge.map(|forge| (forge.level, forge.name))
+  };
+  make(&mut session, &forge(3, "Wind"));
+  assert_eq!(made(&session), Some((3, "Wind".to_string())));
+  make(&mut session, &forge(0, "Wind"));
+  assert_eq!(made(&session), None, "a plain weapon has no name");
+  let long = forge(1, "A name that is too long");
+  assert!(change(&mut session, &long).is_err());
+  make(&mut session, r#"{"do":"equip","unit":1,"place":null}"#);
+  assert_eq!(unit(&session, 1).equipped, None);
+}
+
+#[test]
+fn fates_items_can_be_refilled() {
+  let mut session = open("fates_uses", fates_save().container());
+  let vulnerary = item(&session, "Vulnerary");
+  let give =
+    format!(r#"{{"do":"give","unit":1,"place":0,"item":{vulnerary}}}"#);
+  make(&mut session, &give);
+  let uses = |session: &Session| unit(session, 1).items[0].uses;
+  let full = uses(&session);
+  make(&mut session, r#"{"do":"uses","unit":1,"place":0,"to":1}"#);
+  assert_eq!(uses(&session), 1);
+  make(&mut session, r#"{"do":"uses","unit":1,"place":0,"to":99}"#);
+  assert_eq!(uses(&session), full, "never more than a new one");
+  make(&mut session, r#"{"do":"uses","unit":1,"place":0,"to":0}"#);
+  make(&mut session, r#"{"do":"refill","units":[0,1,2]}"#);
+  assert_eq!(uses(&session), full);
+}
+
+#[test]
+fn used_fates_items_join_the_new_ones_when_refilled() {
+  let vulnerary = fedit_fates::Item::Vulnerary.id().0;
+  let mut save = fates_save();
+  save.convoy = vec![(vulnerary, 0, 1, 2), (vulnerary, 0, 3, 5)];
+  let mut session = open("fates_refill", save.container());
+  let key = first_key(&session, 0);
+  let refill =
+    format!(r#"{{"do":"storeUses","store":0,"key":"{key}","to":3}}"#);
+  make(&mut session, &refill);
+  assert_eq!(stored(&session, 0), [(vulnerary, 0, 7)]);
 }
 
 #[test]
@@ -224,12 +323,14 @@ fn a_fates_unit_can_get_and_lose_items() {
   };
   let bow = ids(&session)[1];
   let give = |place: &str| {
-    format!(
-      r#"{{"do":"give","unit":1,"place":{place},"item":{vulnerary}}}"#
-    )
+    format!(r#"{{"do":"give","unit":1,"place":{place},"item":{vulnerary}}}"#)
   };
   make(&mut session, &give("0"));
-  assert_eq!(ids(&session), [vulnerary, bow], "the other one stays second");
+  assert_eq!(
+    ids(&session),
+    [vulnerary, bow],
+    "the other one stays second"
+  );
   make(&mut session, &give("null"));
   make(&mut session, r#"{"do":"drop","unit":1,"place":0}"#);
   assert_eq!(ids(&session), [bow, vulnerary]);
@@ -256,15 +357,69 @@ fn one_weapon_of_a_fates_stack_can_be_forged() {
   make(&mut session, &forge(&key, 2));
   make(&mut session, &forge(&key, 2));
   assert_eq!(stored(&session, 0), [(bow, 0, 1), (bow, 2, 2)]);
-  let count = |to: u16| {
-    format!(r#"{{"do":"store","store":0,"key":"{key}","to":{to}}}"#)
-  };
+  let count =
+    |to: u16| format!(r#"{{"do":"store","store":0,"key":"{key}","to":{to}}}"#);
   make(&mut session, &count(0));
   assert_eq!(stored(&session, 0), [(bow, 2, 2)]);
   make(&mut session, &count(4));
   let mut now = stored(&session, 0);
   now.sort_unstable();
-  assert_eq!(now, [(bow, 0, 4), (bow, 2, 2)], "used up ones can come back");
+  assert_eq!(
+    now,
+    [(bow, 0, 4), (bow, 2, 2)],
+    "used up ones can come back"
+  );
+}
+
+#[test]
+fn one_weapon_of_a_fates_stack_can_be_named() {
+  let mut session = open("fates_named", fates_save().container());
+  let bow = item(&session, "Bronze Bow");
+  let key = first_key(&session, 0);
+  let name = |key: &str, level: u8, name: &str| {
+    format!(
+      r#"{{"do":"forgeStored","store":0,"key":"{key}",
+        "forge":{{"level":{level},"name":"{name}"}}}}"#
+    )
+  };
+  make(&mut session, &name(&key, 2, "Wind"));
+  let mut now = stored(&session, 0);
+  now.sort_unstable();
+  assert_eq!(now, [(bow, 0, 2), (bow, 2, 1)]);
+  let named = |session: &Session| {
+    let store = session.now().stores.swap_remove(0);
+    let mut items = store.items.into_iter();
+    items.find_map(|of| Some((of.key, of.forge?.name)))
+  };
+  let (wind, called) = named(&session).expect("a named bow");
+  assert_eq!(called, "Wind");
+  make(&mut session, &name(&wind, 4, "Gale"));
+  assert_eq!(named(&session).map(|of| of.1), Some("Gale".to_string()));
+  let (gale, _) = named(&session).expect("a named bow");
+  make(&mut session, &name(&gale, 0, ""));
+  assert_eq!(named(&session), None);
+  let count: u16 = stored(&session, 0).iter().map(|of| of.2).sum();
+  assert_eq!(count, 3, "none is lost");
+}
+
+#[test]
+fn an_echoes_unit_can_be_trained() {
+  let mut session = open("echoes_training", echoes_save().container());
+  for json in [
+    r#"{"do":"stat","units":[0],"stat":0,"to":9}"#,
+    r#"{"do":"stat","units":[0,1],"stat":1,"to":99}"#,
+    r#"{"do":"battles","unit":0,"to":20}"#,
+    r#"{"do":"victories","unit":0,"to":11}"#,
+    r#"{"do":"time","to":7200}"#,
+  ] {
+    make(&mut session, json);
+  }
+  session.save().expect("save");
+  let now = Session::open(session.folder()).expect("open again").now();
+  let alm = &now.units[0];
+  assert_eq!(alm.stats[..2], [9, 52]);
+  assert_eq!((alm.battles, alm.victories), (20, 11));
+  assert_eq!((now.campaign.seconds, now.problems.len()), (7_200, 0));
 }
 
 #[test]
@@ -280,7 +435,7 @@ fn an_echoes_save_shows_both_armies() {
   assert_eq!(now.campaign.mode, None, "a save doesn't say");
   let sword = item(&session, "Iron Sword");
   assert_eq!(stored(&session, 0), [(sword, 0, 2), (sword, 2, 1)]);
-  assert!(stored(&session, 1).is_empty());
+  assert_eq!(stored(&session, 1), []);
 }
 
 #[test]
@@ -288,9 +443,8 @@ fn each_echoes_convoy_changes_by_itself() {
   let mut session = open("echoes_convoy", echoes_save().container());
   let sword = item(&session, "Iron Sword");
   let key = first_key(&session, 0);
-  let count = |to: u16| {
-    format!(r#"{{"do":"store","store":0,"key":"{key}","to":{to}}}"#)
-  };
+  let count =
+    |to: u16| format!(r#"{{"do":"store","store":0,"key":"{key}","to":{to}}}"#);
   make(&mut session, &count(0));
   assert_eq!(stored(&session, 0), [(sword, 2, 1)]);
   make(&mut session, &count(4));

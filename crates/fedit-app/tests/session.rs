@@ -123,7 +123,10 @@ fn undoing_and_redoing_go_through_every_change() {
 fn a_refused_change_changes_nothing() {
   let mut session = open("Chapter0");
   let before = format!("{:?}", session.now());
-  let refused = change(&mut session, r#"{"do":"money","money":"gold","to":1000000}"#);
+  let refused = change(
+    &mut session,
+    r#"{"do":"money","money":"gold","to":1000000}"#,
+  );
   assert!(refused.is_err());
   let chrom = number(&session, "Chrom");
   let json = format!(r#"{{"do":"skills","unit":{chrom},"skills":[17,17]}}"#);
@@ -176,7 +179,9 @@ fn only_weapons_get_equipped() {
 fn a_class_can_be_looked_at_first() {
   let session = open("Chapter0");
   let chrom = number(&session, "Chrom");
-  let archer = session.preview(chrom, class(&session, "Archer")).expect("preview");
+  let archer = session
+    .preview(chrom, class(&session, "Archer"))
+    .expect("preview");
   assert_eq!(archer.class, class(&session, "Archer"));
   assert_ne!(unit(&session, chrom).class, archer.class);
 }
