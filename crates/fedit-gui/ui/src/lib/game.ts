@@ -1,11 +1,15 @@
 /** Names and formulas of the games. Their rules are the engine's. */
-import type { Bond, Carried, Forge, Item, Store, Unit, World } from "./engine";
+import type {
+  Bond, Carried, Forge, Item, Paralogue, Store, Unit, World,
+} from "./engine";
 
 /** A number on a unit: level, experience, or a stat by index. */
 export type Key = "level" | "exp" | number;
 
+/** Ranks of a support. S is a marriage, and some friends reach A+ instead. */
 export const SUPPORTS = ["C", "B", "A", "S"];
-/** Marriage. */
+export const FRIENDS = ["C", "B", "A", "A+"];
+export const A = 3;
 export const S = 4;
 
 /** Kinds of item, in the order of a list: what one is called, and what many are. */
@@ -114,13 +118,43 @@ export function fight(
   };
 }
 
-/** The supports of one unit, seen from their side. */
+/** The supports of one unit, seen from their side. Rank A+ is a step after A. */
 export const bondsOf = (world: World, unit: number) =>
   world.bonds
     .filter((bond) => bond.a === unit || bond.b === unit)
-    .map((bond) => ({ ...bond, other: bond.a === unit ? bond.b : bond.a }));
-const between = (bonds: Bond[]) =>
-  new Map(bonds.map((bond) => [`${bond.a}-${bond.b}`, bond.rank]));
+    .map((bond) => {
+      const { a, b, rank, top, limit, plus, child, held } = bond;
+      const isMine = plus?.[a === unit ? 0 : 1];
+      return {
+        other: a === unit ? b : a,
+        isFriend: plus !== null,
+        names: plus ? FRIENDS : SUPPORTS,
+        step: isMine ? A + 1 : rank,
+        steps: plus ? A + 1 : top,
+        limit: plus ? A + 1 : limit,
+        isMarried: rank === S,
+        child,
+        held,
+      };
+    });
+export type Side = ReturnType<typeof bondsOf>[number];
+/** Finds the supports that differ, without a marriage that a new one ended. */
+function changedBonds(now: Bond[], was: Bond[]) {
+  const old = new Map(was.map((bond) => [`${bond.a}-${bond.b}`, bond]));
+  const before = ({ a, b }: Bond) => old.get(`${a}-${b}`);
+  const wed = now.filter((bond) => bond.rank === S && before(bond)?.rank !== S);
+  const isLeft = ({ a, b }: Bond) =>
+    wed.some((pair) => [a, b].some((unit) => unit === pair.a || unit === pair.b));
+  return now.filter((bond) => {
+    const [is, had] = [bond, before(bond)];
+    const hasEnded = had?.rank === S && is.rank === A && isLeft(bond);
+    return !hasEnded && !equal([is.rank, is.plus], [had?.rank, had?.plus]);
+  });
+}
+/** Finds the paralogues that someone opened or closed. The others follow from a
+    marriage: what they wait for has changed. */
+const changedParalogues = (now: Paralogue[], was: Paralogue[]) =>
+  now.filter(({ open, held }, i) => open !== was[i].open && !(open ? was[i].held : held));
 
 const equal = (a: unknown, b: unknown) =>
   a === b || JSON.stringify(a) === JSON.stringify(b);
@@ -201,11 +235,11 @@ export function changes(now: World, was: World): number {
   const campaign = ({ campaign: c }: World) => [
     c.seconds, c.difficulty, c.mode,
     ...c.purses.map((purse) => purse.amount),
-    ...c.paralogues.map((paralogue) => paralogue.open),
   ];
   return (
     now.units.reduce((n, unit, i) => n + changesOf(unit, was.units[i]), 0) +
-    inMaps(between(now.bonds), between(was.bonds)) +
+    changedBonds(now.bonds, was.bonds).length +
+    changedParalogues(now.campaign.paralogues, was.campaign.paralogues).length +
     now.stores.reduce(
       (n, store, i) => n + inMaps(inStore(store), inStore(was.stores[i])),
       0,

@@ -237,6 +237,9 @@ pub struct Bond {
   pub top: u8,
   /// Highest rank they can have now.
   pub limit: u8,
+  /// For friends who can have rank A+ in Fates, whether `a` has it with `b`, and
+  /// `b` with `a`. Each unit has it with one friend at most.
+  pub plus: Option<[bool; 2]>,
   /// Name of their child, if the child has joined.
   pub child: Option<String>,
   /// Why the rank can't change.
@@ -391,7 +394,7 @@ impl Problem {
     let fix = problem.fixes.first();
     Self {
       subject: error::without_place(&problem.subject).to_string(),
-      detail: problem.detail.clone(),
+      detail: error::typeset(&problem.detail),
       fix: fix.map(|fix| error::capitalize(&fix.description)),
     }
   }

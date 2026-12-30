@@ -121,7 +121,7 @@
       </section>
     {/if}
     <section>
-      <div class="head"><h2>The game’s pictures</h2><span class="quiet path">{app.pictures ? `${app.pictures} added` : ""}</span><button class="end" onclick={() => app.addArt()}>Add a folder</button></div>
+      <div class="head"><h2>The game’s pictures</h2><span class="quiet path">{#if app.pictures}&lrm;{app.pictures} added{/if}</span><button class="end" onclick={() => app.addArt()}>Add a folder</button></div>
       {#if !app.pictures}<p class="quiet">fedit doesn’t come with any. It uses the sprites, portraits and icons in a folder you add.</p>{/if}
     </section>
   </div></div>

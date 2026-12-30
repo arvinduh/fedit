@@ -156,7 +156,9 @@ pub enum Change {
   },
   /// Sets the support rank of two units.
   ///
-  /// A new marriage lowers the support with an earlier spouse to A.
+  /// A new marriage lowers the support with an earlier spouse to A. Paralogues
+  /// that wait for a marriage open and close with it, as in the game, unless there
+  /// is a battle. Below rank A, neither keeps rank A+ with the other.
   Bond {
     /// One unit.
     a: usize,
@@ -164,6 +166,14 @@ pub enum Change {
     b: usize,
     /// The rank, from 0 for none to 4 for S.
     to: usize,
+  },
+  /// Gives a unit rank A+ with a friend, and rank A if they don't have that yet,
+  /// or takes rank A+ away. The friend's own rank A+ stays as it is.
+  Friend {
+    /// The unit.
+    unit: usize,
+    /// The friend, or nobody.
+    to: Option<usize>,
   },
   /// Adds a new item to a store.
   Stock {

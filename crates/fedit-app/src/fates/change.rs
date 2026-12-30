@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use fedit_fates::Character;
 use fedit_fates::Class;
 use fedit_fates::Difficulty;
 use fedit_fates::Draft;
@@ -9,9 +10,12 @@ use fedit_fates::Error as Refused;
 use fedit_fates::HeldItem;
 use fedit_fates::Item;
 use fedit_fates::Mode;
+use fedit_fates::ParalogueNeed;
+use fedit_fates::ParalogueState;
 use fedit_fates::PlayTime;
 use fedit_fates::Save;
 use fedit_fates::StatKind;
+use fedit_fates::SupportRank;
 use fedit_fates::Unit;
 use fedit_fates::UnitDraft;
 use fedit_fates::UnitId;
@@ -90,10 +94,13 @@ impl State {
       | Change::Store { .. }
       | Change::StoreUses { .. }
       | Change::ForgeStored { .. } => self.change_convoy(change),
+      Change::Bond { a, b, to } => self.set_bond(*a, *b, *to),
+      Change::Friend { unit, to } => self.set_friend(*unit, *to),
       Change::Money { .. }
       | Change::Time { .. }
       | Change::Difficulty { .. }
-      | Change::Mode { .. } => self.change_campaign(change),
+      | Change::Mode { .. }
+      | Change::Paralogue { .. } => self.change_campaign(change),
       Change::Fix { problem } => {
         let problems = view::problems(&self.save);
         let problem = problems.get(*problem);
@@ -207,6 +214,56 @@ impl State {
     Ok(())
   }
 
+  /// Sets a support rank, and ends an earlier marriage for a new one.
+  fn set_bond(&mut self, a: usize, b: usize, to: usize) -> Result<(), Error> {
+    let rank = SupportRank::ALL.get(to).copied();
+    let rank = rank.ok_or(Error::Missing("support rank"))?;
+    let pair = [self.character(a)?, self.character(b)?];
+    let mut ended = Vec::new();
+    let mut parted = Vec::new();
+    for (number, one, other) in [(a, pair[0], pair[1]), (b, pair[1], pair[0])] {
+      if rank == SupportRank::S {
+        let spouses = self.save.spouses_of(one).into_iter();
+        let earlier = spouses.filter(|spouse| *spouse != other);
+        ended.extend(earlier.map(|spouse| (one, spouse)));
+      }
+      let (id, unit) = self.unit(number)?;
+      if rank < SupportRank::A && unit.a_plus_partner() == Some(other.id()) {
+        parted.push(id);
+      }
+    }
+    let before = Waiting::new(&self.save);
+    self.edit(|draft| {
+      for (one, spouse) in ended {
+        draft.set_support(one, spouse, SupportRank::A)?;
+      }
+      for id in parted {
+        draft.unit(id)?.set_a_plus_partner(None)?;
+      }
+      draft.set_support(pair[0], pair[1], rank)?;
+      before.follow(draft)
+    })
+  }
+
+  /// Gives a unit rank A+ with a friend, or takes it away.
+  fn set_friend(
+    &mut self,
+    number: usize,
+    friend: Option<usize>,
+  ) -> Result<(), Error> {
+    let id = self.unit(number)?.0;
+    let own = self.character(number)?;
+    let friend = friend.map(|friend| self.character(friend)).transpose()?;
+    self.edit(|draft| {
+      if let Some(friend) = friend
+        && draft.support(own, friend)? < SupportRank::A
+      {
+        draft.set_support(own, friend, SupportRank::A)?;
+      }
+      draft.unit(id)?.set_a_plus_partner(friend)
+    })
+  }
+
   /// Changes what a unit carries.
   fn change_items(&mut self, change: &Change) -> Result<(), Error> {
     if let Change::Give { unit, .. }
@@ -306,6 +363,14 @@ impl State {
         let mode = mode.ok_or(Error::Missing("mode"))?;
         self.set(|draft| draft.set_mode(mode))
       }
+      Change::Paralogue { number, open } => {
+        let state = if *open {
+          ParalogueState::Unlocked
+        } else {
+          ParalogueState::Locked
+        };
+        self.edit(|draft| draft.set_paralogue(*number, state))
+      }
       _ => Err(Error::NotYet),
     }
   }
@@ -314,6 +379,12 @@ impl State {
   fn unit(&self, number: usize) -> Result<(UnitId, &Unit), Error> {
     let mut units = view::army(&self.save);
     units.nth(number).ok_or(Error::Missing("unit"))
+  }
+
+  /// Returns which character one of the player's units is.
+  fn character(&self, number: usize) -> Result<Character, Error> {
+    let character = self.unit(number)?.1.character().known();
+    character.ok_or(Error::Missing("character"))
   }
 
   /// Makes changes to the save as one step.
@@ -348,6 +419,36 @@ impl State {
       }
       Ok(())
     })
+  }
+}
+
+/// The paralogues that the story doesn't allow yet, by number.
+struct Waiting(Vec<u8>);
+
+impl Waiting {
+  /// Looks them up.
+  fn new(save: &Save) -> Self {
+    let waits = |number: &u8| {
+      matches!(save.paralogue_need(*number), ParalogueNeed::Missing(_))
+    };
+    let numbers = save.paralogues().map(|(number, _)| number);
+    Self(numbers.filter(waits).collect())
+  }
+
+  /// Opens those that a marriage made possible, and closes those that wait for
+  /// one again.
+  fn follow(&self, draft: &mut Draft<'_>) -> Result<(), Refused> {
+    let now = Self::new(draft);
+    for (number, state) in draft.paralogues().collect::<Vec<_>>() {
+      let change = (self.0.contains(&number), now.0.contains(&number), state);
+      let state = match change {
+        (true, false, ParalogueState::Locked) => ParalogueState::Unlocked,
+        (false, true, ParalogueState::Unlocked) => ParalogueState::Locked,
+        _ => continue,
+      };
+      draft.set_paralogue(number, state)?;
+    }
+    Ok(())
   }
 }
 

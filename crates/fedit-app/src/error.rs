@@ -64,7 +64,12 @@ fn explain<R, E>(
 /// Words a problem, without the place that tells units with one name apart.
 fn describe<R, E>(problem: &problem::Problem<R, E>) -> String {
   let subject = without_place(&problem.subject);
-  capitalize(&format!("{subject}: {}", problem.detail))
+  capitalize(&format!("{subject}: {}", typeset(&problem.detail)))
+}
+
+/// Gives a text from a game's crate the apostrophes that the screens have.
+pub(crate) fn typeset(text: &str) -> String {
+  text.replace('\'', "’")
 }
 
 /// Removes the place in the save from the name of a unit, such as

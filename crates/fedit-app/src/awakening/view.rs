@@ -19,6 +19,7 @@ use fedit_awakening::convoy;
 use fedit_awakening::roster;
 
 use crate::awakening::catalog;
+use crate::error::typeset;
 use crate::view::Avatar;
 use crate::view::Away;
 use crate::view::Bond;
@@ -228,7 +229,7 @@ fn paralogue(save: &Save, number: u8, title: &'static str) -> Paralogue {
   let open = matches!(state, Ok(ParalogueState::Unlocked));
   let done = matches!(state, Ok(ParalogueState::Completed));
   let held = match save.paralogue_need(number) {
-    ParalogueNeed::Missing(reason) if !open && !done => Some(reason),
+    ParalogueNeed::Missing(reason) if !open && !done => Some(typeset(&reason)),
     _ => None,
   };
   Paralogue {
@@ -482,6 +483,7 @@ fn bond(
     rank: rank as u8,
     top: top as u8,
     limit: limit as u8,
+    plus: None,
     child,
     held,
   })

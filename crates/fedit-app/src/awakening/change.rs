@@ -8,6 +8,7 @@ use fedit_awakening::Forging;
 use fedit_awakening::GlobalSave;
 use fedit_awakening::Group;
 use fedit_awakening::Mode;
+use fedit_awakening::ParalogueNeed;
 use fedit_awakening::ParalogueState;
 use fedit_awakening::PlayTime;
 use fedit_awakening::Save;
@@ -348,11 +349,13 @@ impl State {
         ended.extend(earlier.map(|spouse| (one, spouse)));
       }
     }
+    let before = Waiting::new(&self.save);
     self.edit(|draft| {
       for (one, spouse) in ended {
         draft.set_support(one, spouse, SupportRank::A)?;
       }
-      draft.set_support(a, b, rank)
+      draft.set_support(a, b, rank)?;
+      before.follow(draft)
     })
   }
 
@@ -573,6 +576,39 @@ impl State {
       global.set_jp_voice_enabled(to.japanese)?;
     }
     self.shared = shared;
+    Ok(())
+  }
+}
+
+/// The paralogues that the story doesn't allow yet, by number.
+struct Waiting(Vec<u8>);
+
+impl Waiting {
+  /// Looks them up.
+  fn new(save: &Save) -> Self {
+    let waits = |number: &u8| {
+      matches!(save.paralogue_need(*number), ParalogueNeed::Missing(_))
+    };
+    let numbers = save.paralogues().map(|(number, _)| number);
+    Self(numbers.filter(waits).collect())
+  }
+
+  /// Opens those that a marriage made possible, and closes those that wait for
+  /// one again. During a battle they stay as they are.
+  fn follow(&self, draft: &mut Draft<'_>) -> Result<(), save::Error> {
+    if draft.is_bookmark() {
+      return Ok(());
+    }
+    let now = Self::new(draft);
+    for (number, state) in draft.paralogues().collect::<Vec<_>>() {
+      let change = (self.0.contains(&number), now.0.contains(&number), state);
+      let state = match change {
+        (true, false, ParalogueState::Locked) => ParalogueState::Unlocked,
+        (false, true, ParalogueState::Unlocked) => ParalogueState::Locked,
+        _ => continue,
+      };
+      draft.set_paralogue(number, state)?;
+    }
     Ok(())
   }
 }

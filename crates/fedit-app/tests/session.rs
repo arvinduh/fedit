@@ -302,6 +302,12 @@ fn a_new_marriage_ends_the_old_one() {
     same.expect("the pair").rank
   };
   assert_eq!((rank(first), rank(second)), (3, 4));
+  let problems = session.now().problems.len();
+  assert_eq!(
+    problems,
+    session.saved().problems.len(),
+    "paralogues follow"
+  );
 }
 
 #[test]
