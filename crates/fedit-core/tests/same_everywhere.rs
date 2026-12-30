@@ -116,6 +116,22 @@ fn echoes_save() -> fedit_compress::Container {
   save.container()
 }
 
+/// Builds an Echoes save in act 4, where Mae and Boey have no support yet.
+fn echoes_friends_save() -> fedit_compress::Container {
+  let unit = |character: fedit_echoes::Character| echoes::Unit {
+    character: character.id().0,
+    ..Default::default()
+  };
+  let camp = [fedit_echoes::Character::Mae, fedit_echoes::Character::Boey];
+  let save = echoes::Save {
+    act: 4,
+    groups: vec![(3, camp.map(unit).to_vec())],
+    supports: vec![(0x53F9_AC18_F8BC_E896, [0, 0, 0, 20])],
+    ..Default::default()
+  };
+  save.container()
+}
+
 /// Tests what every game's crate has.
 ///
 /// `$present` is a character with one unit in the save, and `$missing` one with
@@ -366,6 +382,70 @@ macro_rules! works_in {
   };
 }
 
+/// Tests what every game's crate has for supports.
+///
+/// `$a` and `$b` can reach rank A but have no rank yet, and `$a` has no support
+/// with `$stranger`.
+macro_rules! supports_in {
+  (
+    $name:ident, $game:ident, $save:ident,
+    $a:ident, $b:ident, $stranger:ident
+  ) => {
+    mod $name {
+      use $game::Character;
+      use $game::Edit;
+      use $game::Save;
+      use $game::Support;
+      use $game::SupportRank;
+
+      #[test]
+      fn changing_a_support() {
+        let (a, b) = (Character::$a, Character::$b);
+        assert!(a.highest_support_with(b) >= SupportRank::A, "they can");
+        let opened = Save::from_container(&super::$save());
+        let opened = opened.expect("save opens");
+        let mut save = opened.clone();
+        let before = save.support(a, b).expect("known");
+        assert_eq!(before, SupportRank::None, "nothing yet");
+        let is_listed = |save: &Save| {
+          let supports: Vec<Support> = save.supports_of(b);
+          let own = |s: &Support| (s.character, s.partner) == (b, a);
+          supports.iter().any(|s| own(s) && s.rank == SupportRank::A)
+        };
+        assert!(!is_listed(&save), "so it isn't listed");
+        let rank = SupportRank::A;
+        save
+          .edit(|draft| draft.set_support(a, b, rank))
+          .expect("allowed");
+        assert_eq!(save.support(b, a).expect("known"), rank, "both ways");
+        assert!(is_listed(&save), "it is listed now");
+
+        let mut by_value = opened.clone();
+        let edit = Edit::Support { a: b, b: a, rank };
+        by_value.edit(|draft| draft.make(&edit)).expect("allowed");
+        assert!(by_value == save, "a value does the same as the method");
+        let none = SupportRank::None;
+        save
+          .edit(|draft| draft.set_support(a, b, none))
+          .expect("allowed");
+        assert!(save == opened, "it can be taken back");
+      }
+
+      #[test]
+      fn strangers_have_no_support() {
+        let (a, stranger) = (Character::$a, Character::$stranger);
+        let none = SupportRank::None;
+        assert_eq!(a.highest_support_with(stranger), none, "they can't");
+        let mut save =
+          Save::from_container(&super::$save()).expect("save opens");
+        let rank = SupportRank::C;
+        let refused = save.edit(|draft| draft.set_support(a, stranger, rank));
+        assert!(refused.is_err(), "there is no place for it");
+      }
+    }
+  };
+}
+
 /// Tests what the crates of games with marriages have.
 ///
 /// `$a` can marry `$b` or `$other`, and is always a parent of `$child`.
@@ -474,6 +554,31 @@ macro_rules! couples_in {
 works_in!(awakening, fedit_awakening, awakening_save, Stahl, Donnel);
 works_in!(fates_game, fedit_fates, fates_save, Takumi, Elise);
 works_in!(echoes_game, fedit_echoes, echoes_save, Alm, Mae);
+
+supports_in!(
+  awakening_supports,
+  fedit_awakening,
+  awakening_save,
+  Lissa,
+  Vaike,
+  Owain
+);
+supports_in!(
+  fates_supports,
+  fedit_fates,
+  fates_couple_save,
+  Takumi,
+  Oboro,
+  Kiragi
+);
+supports_in!(
+  echoes_supports,
+  fedit_echoes,
+  echoes_friends_save,
+  Mae,
+  Boey,
+  Alm
+);
 
 couples_in!(
   awakening_couples,

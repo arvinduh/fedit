@@ -12,7 +12,7 @@ named::named! {
   /// A character.
   ///
   /// Every ID was found in a real save, so characters no public save holds are
-  /// missing.
+  /// missing. Fernand's is only part of the ID of his supports.
   Character {
     Alm = 0x05C2_8237_25C2_E7CD, "Alm", "PID_アルム";
     Lukas = 0x050E_95E3_FD94_EF07, "Lukas", "PID_ルカ";
@@ -59,6 +59,7 @@ named::named! {
     CorrinMale = 0xBDFA_0376_E36D_2DDE, "Corrin", "PID_幻影カムイ男";
     CorrinFemale = 0xBDFA_0246_E36D_2C9C, "Corrin", "PID_幻影カムイ女";
     Roy = 0xA350_7184_04B5_0186, "Roy", "PID_幻影ロイ";
+    Fernand = 0xADEB_9F26_CBC1_FA18, "Fernand", "PID_フェルナン";
     Rudolf = 0xC236_9FDF_B659_E183, "Rudolf", "PID_ルドルフＨ";
     Creation = 0x195A_B2FE_1935_BC82, "The Creation", "PID_ギムレー";
   }

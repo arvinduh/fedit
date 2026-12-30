@@ -8,6 +8,8 @@
 //! The limits come from public saves of acts 2 to 6 and from public guides.
 //! Nothing has been compared with the game itself.
 
+mod social;
+
 use std::collections;
 
 use fedit_save::PlayTime;
@@ -48,6 +50,12 @@ pub enum Rule {
   StatCap,
   /// A unit hasn't won more battles than it fought.
   Victories,
+  /// The support points go with the support rank.
+  SupportPoints,
+  /// The story has reached the act that a support rank needs.
+  SupportReached,
+  /// A support only gets a higher rank once both characters have joined.
+  SupportJoined,
   /// Items that belong to the story are neither given out nor taken away.
   StoryItem,
   /// Edits don't give out items that aren't part of the base game.
@@ -94,6 +102,7 @@ pub(crate) fn find(save: &Save) -> Vec<Problem> {
     problems.extend(stat_caps(save, unit, id, &name));
     problems.extend(victories(unit, &name));
   }
+  problems.extend(social::find(save));
   problems.extend(item_counts(save));
   problems
 }

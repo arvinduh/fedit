@@ -9,11 +9,13 @@
 //! values, so that a program can show them before making them.
 
 use fedit_save;
+use fedit_save::SupportRank;
 use fedit_save::edit;
 use fedit_save::problem;
 
 use crate::army;
 use crate::campaign;
+use crate::character::Character;
 use crate::check;
 use crate::check::Rule;
 use crate::draft;
@@ -35,6 +37,15 @@ pub enum Edit {
   /// Sets the money that both armies share, up to 999 gold and 9,999 silver
   /// marks. Refused before the armies have joined.
   JointMarks(campaign::Marks),
+  /// Sets the support rank between two characters, up to A.
+  Support {
+    /// One character.
+    a: Character,
+    /// The other one.
+    b: Character,
+    /// The new rank.
+    rank: SupportRank,
+  },
   /// Changes one unit.
   Unit(UnitId, UnitEdit),
   /// Changes one army's convoy.

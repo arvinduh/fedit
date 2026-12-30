@@ -140,6 +140,9 @@ pub struct Save {
   /// Kind of group, then its units.
   pub groups: Vec<(u8, Vec<Unit>)>,
   pub convoys: [Vec<Option<Item>>; 2],
+  /// ID of a pair, then its rank, points, earlier points and the points for the
+  /// next rank.
+  pub supports: Vec<(u64, [u8; 4])>,
 }
 
 impl Default for Save {
@@ -161,6 +164,7 @@ impl Default for Save {
       greeting: "",
       groups: vec![(3, vec![Unit::default()])],
       convoys: [vec![], vec![]],
+      supports: vec![],
     }
   }
 }
@@ -174,7 +178,7 @@ impl Save {
       self.units(),
       self.convoy_items(),
       b"IFER\x32\x06".to_vec(),
-      b"ILER\x1A\x07\x08\x09".to_vec(),
+      self.support_ranks(),
     ]
   }
 
@@ -261,6 +265,19 @@ impl Save {
       let count = u16::try_from(convoy.len()).expect("few items");
       bytes.extend(count.to_le_bytes());
       bytes.extend(convoy.iter().copied().flat_map(slot));
+    }
+    bytes
+  }
+
+  /// Writes the support block.
+  fn support_ranks(&self) -> Vec<u8> {
+    let mut bytes = b"ILER".to_vec();
+    let count = u32::try_from(self.supports.len()).expect("few pairs");
+    bytes.extend(count.to_le_bytes());
+    for (pair, status) in &self.supports {
+      bytes.extend(pair.to_le_bytes());
+      bytes.extend([0xAC, 0x24, 0x1B, 0]);
+      bytes.extend(status);
     }
     bytes
   }
