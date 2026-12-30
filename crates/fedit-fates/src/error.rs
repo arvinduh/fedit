@@ -98,6 +98,15 @@ pub enum Error {
     /// Name of the unit.
     unit: String,
   },
+  /// No unit is clearly the player's own avatar.
+  #[error("the player's avatar is not in this save")]
+  AvatarNotFound,
+  /// The avatar's name was empty, too long or contained a null character.
+  #[error("avatar name must be 1 to {max} characters long")]
+  InvalidName {
+    /// Longest name there is room for, in UTF-16 units.
+    max: usize,
+  },
   /// Two characters can't support each other.
   #[error("{a} and {b} can't support each other")]
   CannotSupport {

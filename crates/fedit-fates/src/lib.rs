@@ -10,7 +10,9 @@
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+pub mod avatar;
 pub mod campaign;
+mod castle;
 pub mod chapter;
 pub mod character;
 pub mod check;
@@ -33,6 +35,7 @@ pub mod unit;
 pub mod weapon_name;
 mod world_map;
 
+pub use avatar::AvatarCustomization;
 pub use campaign::Difficulty;
 pub use campaign::Mode;
 pub use campaign::Route;
@@ -54,6 +57,7 @@ pub use edit::Edit;
 pub use edit::UnitEdit;
 pub use error::Error;
 pub use fedit_save::PlayTime;
+pub use fedit_save::Rgb;
 pub use fedit_save::SupportRank;
 pub use held::HeldItem;
 pub use item::Item;

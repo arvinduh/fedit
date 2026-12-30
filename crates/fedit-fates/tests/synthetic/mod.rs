@@ -42,6 +42,10 @@ pub struct Unit {
   pub battles: u16,
   pub victories: u16,
   pub ending: Ending,
+  /// Boon and bane of the father and of the mother, for those who are avatars.
+  pub parent_traits: [[u8; 2]; 2],
+  /// The section of an avatar, instead of the usual one with its name.
+  pub avatar: Option<[u8; 0x2C]>,
 }
 
 impl Default for Unit {
@@ -66,6 +70,8 @@ impl Default for Unit {
       battles: 0,
       victories: 0,
       ending: Ending::Standard,
+      parent_traits: [[0; 2]; 2],
+      avatar: None,
     }
   }
 }
@@ -124,15 +130,15 @@ impl Unit {
       Ending::Child { father, mother } => {
         let mut section = [0; 0x2A];
         section[0x03..0x05].copy_from_slice(&father.to_le_bytes());
+        section[0x05..0x07].copy_from_slice(&self.parent_traits[0]);
         section[0x11..0x13].copy_from_slice(&mother.to_le_bytes());
+        section[0x13..0x15].copy_from_slice(&self.parent_traits[1]);
         bytes.push(1);
         bytes.extend(section);
       }
       Ending::Avatar { name } => {
-        let mut section = [0; 0x2C];
-        write_text(&mut section[..0x18], name);
         bytes.push(4);
-        bytes.extend(section);
+        bytes.extend(self.avatar.unwrap_or_else(|| avatar(name)));
       }
     }
     bytes
@@ -161,6 +167,8 @@ pub struct Save {
   pub weapon_names: Vec<(u8, &'static str)>,
   /// Item, name reference, forge level or uses, then quantity.
   pub convoy: Vec<(u16, u8, u8, u8)>,
+  /// The castle block.
+  pub castle: Vec<u8>,
 }
 
 impl Default for Save {
@@ -181,6 +189,7 @@ impl Default for Save {
       groups: vec![(3, vec![Unit::default()])],
       weapon_names: vec![],
       convoy: vec![],
+      castle: b"43AC\x07\x08\x09\x0A".to_vec(),
     }
   }
 }
@@ -212,7 +221,7 @@ impl Save {
       self.units(),
       self.names(),
       self.convoy_items(),
-      b"43AC\x07\x08\x09\x0A".to_vec(),
+      self.castle.clone(),
     ]
   }
 
@@ -312,6 +321,16 @@ pub fn container(
     preview,
     payload,
   }
+}
+
+/// Writes the section of an avatar who is good at Strength and bad at Defense,
+/// and was born on 25 June.
+pub fn avatar(name: &str) -> [u8; 0x2C] {
+  let mut section = [0; 0x2C];
+  write_text(&mut section[..0x18], name);
+  section[0x1A..0x1C].copy_from_slice(&[2, 7]);
+  section[0x29..0x2B].copy_from_slice(&[6, 25]);
+  section
 }
 
 /// Writes UTF-16LE text at the front of a zeroed field.

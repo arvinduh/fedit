@@ -9,10 +9,8 @@ use crate::save::roster::unit::character;
 use crate::save::utils::text;
 use crate::save::{Error as SaveError, Save, roster};
 
-pub(crate) mod rgb;
-
-pub use rgb::Error as RgbError;
-pub use rgb::Rgb;
+pub use fedit_save::Rgb;
+pub use fedit_save::rgb::Error as RgbError;
 
 /// Errors that can occur during avatar customization operations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]

@@ -2,9 +2,11 @@
 //!
 //! Owns the text and flags only the header has, and keeping the rest of it the
 //! same as the campaign block. That block repeats the play time, chapter, mode,
-//! difficulty and route, and is the copy this crate reads.
+//! difficulty and route, and is the copy this crate reads. The avatar's name is
+//! repeated in the unit's record.
 
 use std::array;
+use std::ops;
 
 use fedit_save;
 use fedit_save::text;
@@ -32,6 +34,9 @@ const ROUTE: usize = 0x0B;
 /// Offset of the difficulty.
 const DIFFICULTY: usize = 0x0C;
 
+/// Place of the avatar's name, without the null that always follows it.
+const AVATAR_NAME: ops::Range<usize> = 0x0F..0x27;
+
 /// The file select header of a save.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Preview {
@@ -52,7 +57,7 @@ impl Preview {
   /// Returns the player's name.
   #[must_use]
   pub fn avatar_name(&self) -> String {
-    text::read_utf16le(&self.bytes[0x0F..0x27])
+    text::read_utf16le(&self.bytes[AVATAR_NAME])
   }
 
   /// Returns the short chapter label, such as "Chapter 7".
@@ -82,6 +87,11 @@ impl Preview {
   pub(crate) fn set_play_time(&mut self, time: fedit_save::PlayTime) {
     let stored = &mut self.bytes[FRAMES..FRAMES + 4];
     stored.copy_from_slice(&time.frames().to_le_bytes());
+  }
+
+  /// Sets the avatar's name.
+  pub(crate) fn set_avatar_name(&mut self, name: &str) {
+    text::write_utf16le(&mut self.bytes[AVATAR_NAME], name);
   }
 
   /// Sets the mode.

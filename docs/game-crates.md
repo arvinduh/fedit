@@ -25,7 +25,8 @@ three. Add to it when a crate gains something that another one already has.
   `UnitId`, `Group`, `Unit`, `Applied`, `Rejected`, `Problem`, `Fix`, `Rule`,
   `Error`, `Character`, `Class`, `Item`, `HeldItem`, `Difficulty`, `StatKind`,
   `PlayTime`, `Mode`, `Support` and `SupportRank`, and also `Skill`, `WeaponKind`,
-  `ParalogueState` and `ParalogueNeed` where the game has them.
+  `ParalogueState`, `ParalogueNeed` and `AvatarCustomization` where the game has
+  them.
 - **Reading mirrors writing:** `save.gold()` goes with `draft.set_gold(..)`, and
   `unit.level()` with `unit.set_level(..)`. A draft can also be read like what it
   changes, and shows the changes so far.
@@ -61,6 +62,22 @@ three. Add to it when a crate gains something that another one already has.
 - **Never worse than opened:** Problems from before are warnings, and stop nothing.
 - **Two copies stay the same:** The file select header repeats some of the
   campaign. The campaign's copy is the one that is read, and an edit sets both.
+
+## The Avatar
+
+Awakening and Fates have one. Echoes doesn't.
+
+- **All choices at once:** `save.avatar()` returns an `AvatarCustomization`, and
+  `draft.set_avatar(&choices)` writes what differs from it wherever the save has
+  it. That includes the header, the children and, in Fates, My Castle.
+- **Good and bad stats:** They are the `asset` and `flaw` in Awakening, and the
+  `boon` and `bane` in Fates. Changing them gives the warning `Rule::StatCap` in
+  Fates.
+- **What the game doesn't have:** A build, face, hair style, voice or birthday that
+  can't be chosen is an error from the setter in Awakening. In Fates it is
+  `Rule::AvatarChoice` or `Rule::Birthday`, with a fix.
+- **Whose avatar:** Those of other players can be in a save too. `save.avatar()`
+  is the player's own.
 
 ## Classes
 

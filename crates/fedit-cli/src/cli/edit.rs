@@ -113,7 +113,7 @@ pub struct EditArgs {
   /// New amount of silver marks that both armies share, up to 9,999 (Echoes).
   #[arg(long)]
   pub silver: Option<u32>,
-  /// New avatar name to set (Awakening).
+  /// New avatar name to set, up to 12 characters (Awakening and Fates).
   #[arg(long)]
   pub avatar_name: Option<String>,
   /// New difficulty setting to set.
@@ -146,7 +146,7 @@ impl EditArgs {
   pub fn run(self) -> Result<(), error::Error> {
     match open::open(&self.file)? {
       fedit_core::SaveFile::Fates(save) => {
-        let edits = self.fates_edits()?;
+        let edits = self.fates_edits(&save)?;
         self.write.write(&self.file, *save, &edits)
       }
       fedit_core::SaveFile::Echoes(save) => {
@@ -206,16 +206,20 @@ impl EditArgs {
   }
 
   /// Lists the edits to a Fates save.
-  fn fates_edits(&self) -> Result<Vec<fedit_fates::Edit>, error::Error> {
+  fn fates_edits(
+    &self,
+    save: &fedit_fates::Save,
+  ) -> Result<Vec<fedit_fates::Edit>, error::Error> {
     let game = fedit_save::Game::Fates;
-    let not_there = [
-      ("--silver", self.silver.is_some()),
-      ("--avatar-name", self.avatar_name.is_some()),
-    ];
-    options::refuse(game, &not_there)?;
+    options::refuse(game, &[("--silver", self.silver.is_some())])?;
     let mut edits = Vec::new();
     if let Some(gold) = self.gold {
       edits.push(fedit_fates::Edit::Gold(gold));
+    }
+    if let Some(ref name) = self.avatar_name {
+      let mut avatar = save.avatar().map_err(fedit_core::Error::from)?;
+      avatar.name.clone_from(name);
+      edits.push(fedit_fates::Edit::Avatar(avatar));
     }
     if let Some(arg) = self.difficulty {
       let difficulty =

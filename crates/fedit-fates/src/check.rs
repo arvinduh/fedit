@@ -8,6 +8,7 @@
 //! The limits come from public saves of all three stories and from public
 //! guides. Nothing has been compared with the game itself.
 
+mod avatar;
 mod social;
 
 use std::collections;
@@ -59,6 +60,12 @@ pub enum Rule {
   PhoenixOnNormal,
   /// Only Classic mode keeps fallen units.
   FallenInClassic,
+  /// The game offers what is chosen for the avatar's looks and voice.
+  AvatarChoice,
+  /// The avatar's birthday is a day of the year.
+  Birthday,
+  /// The avatar has a boon and a bane, for two different stats.
+  BoonAndBane,
   /// The class suits the unit's gender and is one that players can have.
   ClassAllowed,
   /// The class is one the character normally has.
@@ -139,8 +146,10 @@ pub(crate) fn find(save: &Save) -> Vec<Problem> {
   let mut problems = Vec::new();
   problems.extend(campaign(save));
   for (id, unit) in save.units() {
-    // Units can share a name, so the place has to be part of it.
-    let name = format!("{} ({id})", unit.name());
+    // Units can share a name, so the place has to be part of it. The name is the
+    // one it was opened with, or a renamed avatar's old problems would be new.
+    let named = save.opened().unit(id).unwrap_or(unit);
+    let name = format!("{} ({id})", named.name());
     problems.extend(class(save, unit, id, &name));
     problems.extend(level(unit, id, &name));
     problems.extend(exp(unit, id, &name));
@@ -154,6 +163,7 @@ pub(crate) fn find(save: &Save) -> Vec<Problem> {
     problems.extend(item_states(save, unit, id, &name));
     problems.extend(items_away(unit, id, &name));
   }
+  problems.extend(avatar::find(save));
   problems.extend(social::find(save));
   problems.extend(stacks(save));
   problems.extend(convoy_total(save));
