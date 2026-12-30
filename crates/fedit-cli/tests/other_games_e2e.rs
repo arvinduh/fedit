@@ -37,8 +37,9 @@ impl SaveOnDisk {
     Self { dir, file }
   }
 
-  /// Runs a command on the save, and returns what it printed if it worked.
-  fn run(&self, command: &str, options: &[&str]) -> Result<String, String> {
+  /// Runs a command on the save, and returns whether it worked and what it
+  /// printed as output and as errors.
+  fn output(&self, command: &str, options: &[&str]) -> (bool, String, String) {
     let output = common::fedit(&self.dir)
       .arg(command)
       .arg(&self.file)
@@ -47,11 +48,21 @@ impl SaveOnDisk {
       .expect("run fedit");
     let text =
       |bytes: Vec<u8>| String::from_utf8(bytes).expect("output is text");
-    if output.status.success() {
-      Ok(text(output.stdout))
-    } else {
-      Err(text(output.stderr))
-    }
+    let is_success = output.status.success();
+    (is_success, text(output.stdout), text(output.stderr))
+  }
+
+  /// Runs a command on the save, and returns what it printed if it worked.
+  fn run(&self, command: &str, options: &[&str]) -> Result<String, String> {
+    let (is_success, output, errors) = self.output(command, options);
+    if is_success { Ok(output) } else { Err(errors) }
+  }
+
+  /// Runs a command that has to work, and returns its warnings.
+  fn warnings(&self, command: &str, options: &[&str]) -> String {
+    let (is_success, _, warnings) = self.output(command, options);
+    assert!(is_success, "{command} {options:?}: {warnings}");
+    warnings
   }
 
   /// Runs a command that has to work.
@@ -68,6 +79,11 @@ impl SaveOnDisk {
   /// Checks that a command is refused for a reason, and leaves nothing behind.
   fn refuses(&self, command: &str, options: &[&str], reason: &str) {
     let original = fs::read(&self.file).expect("read the save");
+    let files = || {
+      let files = fs::read_dir(&self.dir).expect("list the directory");
+      files.count()
+    };
+    let before = files();
     let refused = self.run(command, options).expect_err("edit is refused");
     assert!(refused.contains(reason), "{command} {options:?}: {refused}");
     assert_eq!(
@@ -75,8 +91,7 @@ impl SaveOnDisk {
       original,
       "{command} {options:?}: the save is unchanged"
     );
-    let files = fs::read_dir(&self.dir).expect("list the directory");
-    assert_eq!(files.count(), 1, "no backup of a save that wasn't edited");
+    assert_eq!(files(), before, "no backup of a save that wasn't edited");
   }
 }
 
@@ -390,7 +405,6 @@ fn refuses_options_that_a_game_does_not_have() {
     &["--gold", "5", "--avatar-name", "Bob"],
     &["--difficulty", "lunatic-plus"],
     &["--unlock-paralogue", "1"],
-    &["--play-time", "90"],
   ] {
     save.refuses("edit", options, game);
   }
@@ -412,10 +426,144 @@ fn refuses_options_that_a_game_does_not_have() {
   );
   let class = ["--class", "Mercenary"];
   save.refuses("unit", &[&index[..], &class].concat(), "'--class'");
+  let learn = [&index[..], &["--learn", "Astra"]].concat();
+  save.refuses("unit", &learn, "'--learn'");
+  let unequip = [&index[..], &["--unequip"]].concat();
+  save.refuses("unit", &unequip, "'--unequip'");
+  save.refuses("convoy", &["--entry", "0", "--uses", "1"], "'--entry'");
   let several = ["--add", "Soup", "--army", "alm", "--count", "2"];
   save.refuses("convoy", &several, "'--count'");
   let forged = ["--add", "Iron Sword +2", "--army", "alm"];
   save.refuses("convoy", &forged, "'Iron Sword +2'");
+}
+
+#[test]
+fn changes_records_in_both_games() {
+  let fates = fates_save("fedit_records_fates_test");
+  let echoes = echoes_save("fedit_records_echoes_test");
+  for save in [&fates, &echoes] {
+    save.view("edit", &["--play-time", "12:34:56"]);
+    assert_has(&save.view("inspect", &[]), &["12:34:56"]);
+    let too_long = ["--play-time", "1000:00:00"];
+    save.refuses("edit", &too_long, "Add --fix");
+    save.refuses("edit", &["--play-time", "soon"], "use hh:mm:ss");
+
+    let index = ["--index", "0"];
+    let gained = ["--gained", "speed=12", "--gained", "HP=20"];
+    let record = ["--battles", "300", "--victories", "200"];
+    let options = [&index[..], &gained, &record].concat();
+    let warnings = save.warnings("unit", &options);
+    assert_has(&warnings, &["HP, Speed may now be above the cap"]);
+    let unit = &save.json("roster")[0];
+    assert_eq!(unit["gained_stats"]["speed"], 12, "points in speed");
+    assert_eq!(unit["gained_stats"]["hp"], 20, "points in HP");
+    assert_eq!(
+      (&unit["battles"], &unit["victories"]),
+      (&300.into(), &200.into())
+    );
+    let unknown = [&index[..], &["--gained", "charm=1"]].concat();
+    save.refuses("unit", &unknown, "no 'charm'. Use one of: HP, ");
+    let bad = [&index[..], &["--gained", "speed"]].concat();
+    save.refuses("unit", &bad, "NAME=NUMBER");
+    let too_high = [&index[..], &["--gained", "luck=99"]].concat();
+    save.refuses("unit", &too_high, "Add --fix");
+  }
+}
+
+#[test]
+fn trains_a_fates_unit() {
+  let save = fates_save("fedit_train_fates_test");
+  let index = ["--index", "0"];
+  let options = ["--weapon-exp", "sword=251", "--weapon-exp", "Tome=21"];
+  save.view("unit", &[&index[..], &options].concat());
+  let options = ["--learn", "Astra, sol", "--forget", "hp +5"];
+  let equip = ["--equip-skills", "Sol"];
+  save.view("unit", &[&index[..], &options, &equip].concat());
+  let unit = &save.json("roster")[0];
+  assert_eq!(unit["weapon_exp"]["sword"], 251, "rank S");
+  assert_eq!(unit["weapon_exp"]["tome"], 21, "rank D");
+  let learned = serde_json::json!(["Astra", "Sol"]);
+  assert_eq!(unit["learned_skills"], learned, "learned");
+  assert_eq!(
+    unit["equipped_skills"],
+    serde_json::json!(["Sol"]),
+    "equipped"
+  );
+  for (options, reason) in [
+    (
+      ["--weapon-exp", "stick=5"],
+      "no 'stick'. Use one of: Sword, ",
+    ),
+    (["--weapon-exp", "sword=0"], "Add --fix"),
+    (["--learn", "Dragonskin"], "not a skill for playable units"),
+    (["--learn", "Haiku"], "belongs to one character"),
+    (["--learn", "Juggling"], "no skill called 'Juggling'"),
+  ] {
+    save.refuses("unit", &[&index[..], &options].concat(), reason);
+  }
+}
+
+#[test]
+fn equips_and_names_items_in_a_fates_save() {
+  let save = fates_save("fedit_equip_fates_test");
+  let unit = |options: &[&str]| {
+    save.view("unit", &[&["--index", "0"][..], options].concat())
+  };
+  let items = || save.json("roster")[0]["items"].clone();
+  unit(&["--give", "Silver Sword", "--give", "Vulnerary"]);
+  let warnings = save.warnings("unit", &["--index", "0", "--equip", "1"]);
+  assert_has(&warnings, &["rank is high enough"]);
+  assert_eq!(items()[0]["name"], "Silver Sword", "it moves to the front");
+  assert_eq!(items()[0]["equipped"], true, "and is in hand");
+  assert_eq!(items()[1]["equipped"], false, "instead of the other one");
+  unit(&["--slot", "0", "--forge", "2", "--weapon-name", "Fang"]);
+  assert_eq!(items()[0]["custom_name"], "Fang", "its name");
+  unit(&["--slot", "2", "--uses", "1", "--unequip"]);
+  assert_eq!(items()[2]["forge_or_uses"], 1, "uses");
+  assert_eq!(items()[0]["equipped"], false, "nothing is in hand");
+  unit(&["--slot", "0", "--weapon-name", ""]);
+  let nothing = serde_json::Value::Null;
+  assert_eq!(items()[0]["custom_name"], nothing, "no name");
+
+  let named = ["--entry", "0", "--forge", "7", "--weapon-name", "Mine"];
+  let printed = save.view("convoy", &named);
+  assert_has(&printed, &["Updated convoy entry 0"]);
+  assert_eq!(save.json("convoy")[0]["custom_name"], "Mine", "all of them");
+  assert_eq!(save.json("convoy")[0]["forge_or_uses"], 7, "forged");
+
+  let index = ["--index", "0"];
+  for (options, reason) in [
+    (&["--slot", "0"][..], "--forge"),
+    (&["--forge", "1"], "--slot"),
+    (&["--slot", "0", "--uses", "1"], "doesn't count its uses"),
+    (&["--slot", "2", "--uses", "4"], "Add --fix"),
+    (
+      &["--slot", "2", "--weapon-name", "Juice"],
+      "given that name",
+    ),
+    (&["--equip", "2"], "Add --fix"),
+    (&["--equip", "4"], "nothing in slot 4"),
+    (&["--equip", "0", "--take", "1"], "cannot be used with"),
+    (&["--equip", "0", "--unequip"], "cannot be used with"),
+  ] {
+    let options = [&index[..], options].concat();
+    let refused = save.run("unit", &options).expect_err("it is refused");
+    assert!(refused.contains(reason), "{options:?}: {refused}");
+  }
+  for (options, reason) in [
+    (&["--entry", "0"][..], "Use --uses, --forge or"),
+    (&["--entry", "9", "--forge", "1"], "no entry 9"),
+    (&["--entry", "0", "--uses", "1"], "doesn't count its uses"),
+    (
+      &["--entry", "0", "--item", "1", "--uses", "1"],
+      "cannot be used",
+    ),
+    (&["--entry", "0", "--add", "Heal"], "cannot be used with"),
+    (&["--forge", "1"], "--entry"),
+  ] {
+    let refused = save.run("convoy", options).expect_err("it is refused");
+    assert!(refused.contains(reason), "{options:?}: {refused}");
+  }
 }
 
 #[test]

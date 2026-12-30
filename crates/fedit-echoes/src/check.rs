@@ -10,6 +10,7 @@
 
 use std::collections;
 
+use fedit_save::PlayTime;
 use fedit_save::problem;
 
 use crate::campaign::Marks;
@@ -19,6 +20,8 @@ use crate::item::Item;
 use crate::item::Restriction;
 use crate::roster::UnitId;
 use crate::save::Save;
+use crate::stat;
+use crate::stat::StatKind;
 use crate::unit;
 
 /// Highest experience a unit can have before it gains a level.
@@ -29,14 +32,22 @@ const MAX_EXP: u8 = 99;
 pub enum Rule {
   /// The save reads back exactly as it was written.
   ReadsBack,
-  /// The file select header has the campaign's difficulty.
+  /// The file select header says the same as the campaign.
   HeaderMatches,
+  /// The play time is one the game can show.
+  PlayTimeLimit,
   /// The shared purse holds no more than the game allows.
   MarksLimit,
   /// The level is one the unit can reach.
   LevelLimit,
   /// The experience is below that of the next level.
   ExpLimit,
+  /// The points gained in a stat are no more than anyone could use.
+  StatLimit,
+  /// Stats are within the class's caps, which fedit can't check.
+  StatCap,
+  /// A unit hasn't won more battles than it fought.
+  Victories,
   /// Items that belong to the story are neither given out nor taken away.
   StoryItem,
   /// Edits don't give out items that aren't part of the base game.
@@ -61,11 +72,17 @@ pub type Rejected = problem::Rejected<Rule, Edit>;
 /// Telling new problems from those it was opened with is up to the caller.
 pub(crate) fn find(save: &Save) -> Vec<Problem> {
   let mut problems = Vec::new();
-  if !save.preview().matches(save.difficulty()) {
-    let detail = "the difficulty differs from the campaign's";
+  for (value, edit) in save.preview().differences(save) {
+    let detail = format!("the {value} differs from the campaign's");
     let problem = Problem::block(Rule::HeaderMatches, "header", detail);
-    let edit = Edit::Difficulty(save.difficulty());
     problems.push(problem.with_fix("use the campaign's", edit));
+  }
+  let (time, max) = (save.play_time(), PlayTime::MAX);
+  if time > max {
+    let detail = format!("{time} is more than the limit of {max}");
+    let problem = Problem::block(Rule::PlayTimeLimit, "play time", detail);
+    problems
+      .push(problem.with_fix(format!("set it to {max}"), Edit::PlayTime(max)));
   }
   problems.extend(marks(save.joint_marks()));
   for (id, unit) in save.units() {
@@ -73,6 +90,9 @@ pub(crate) fn find(save: &Save) -> Vec<Problem> {
     let name = format!("{} ({id})", unit.name());
     problems.extend(level(unit, id, &name));
     problems.extend(exp(unit, id, &name));
+    problems.extend(growth(unit, id, &name));
+    problems.extend(stat_caps(save, unit, id, &name));
+    problems.extend(victories(unit, &name));
   }
   problems.extend(item_counts(save));
   problems
@@ -117,6 +137,51 @@ fn exp(unit: &unit::Unit, id: UnitId, name: &str) -> Option<Problem> {
   let edit = Edit::Unit(id, UnitEdit::Exp(MAX_EXP));
   let problem = Problem::block(Rule::ExpLimit, name, detail);
   Some(problem.with_fix(format!("set the EXP to {MAX_EXP}"), edit))
+}
+
+/// Checks how many points a unit gained in each stat.
+fn growth(unit: &unit::Unit, id: UnitId, name: &str) -> Vec<Problem> {
+  let (gained, max) = (unit.gained_stats(), stat::MAX_GROWTH);
+  let too_high = StatKind::ALL.into_iter().filter_map(|stat| {
+    let points = gained.get(stat);
+    (i16::from(points) > i16::from(max)).then(|| {
+      let detail =
+        format!("{points} points in {stat} are more than the limit of {max}");
+      let edit = Edit::Unit(id, UnitEdit::Growth(stat, max));
+      let problem = Problem::block(Rule::StatLimit, name, detail);
+      problem.with_fix(format!("make it {max}"), edit)
+    })
+  });
+  too_high.collect()
+}
+
+/// Warns if an edit raised stats, whose caps can't be checked.
+fn stat_caps(
+  save: &Save,
+  unit: &unit::Unit,
+  id: UnitId,
+  name: &str,
+) -> Option<Problem> {
+  let before = save.opened().unit(id)?.gained_stats();
+  let now = unit.gained_stats();
+  let raised = StatKind::ALL.into_iter();
+  let raised = raised.filter(|&stat| now.get(stat) > before.get(stat));
+  let raised: Vec<String> = raised.map(|stat| stat.to_string()).collect();
+  (!raised.is_empty()).then(|| {
+    let raised = raised.join(", ");
+    let detail =
+      format!("{raised} may now be above the cap, which fedit can't check");
+    Problem::warn(Rule::StatCap, name, detail)
+  })
+}
+
+/// Warns if a unit won more battles than it fought.
+fn victories(unit: &unit::Unit, name: &str) -> Option<Problem> {
+  let (battles, victories) = (unit.battles(), unit.victories());
+  (victories > battles).then(|| {
+    let detail = format!("won {victories} battles, but only fought {battles}");
+    Problem::warn(Rule::Victories, name, detail)
+  })
 }
 
 /// Checks that edits only add or remove items they can.

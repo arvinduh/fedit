@@ -47,6 +47,13 @@ impl Text {
     }
   }
 
+  /// Creates text to store, or returns `None` if it contains a null.
+  #[must_use]
+  pub fn new(text: &str) -> Option<Self> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    (!units.contains(&0)).then_some(Self { units })
+  }
+
   /// Writes the text and the null that ends it.
   pub fn write(&self, bytes: &mut Vec<u8>) {
     bytes.extend(self.units.iter().flat_map(|unit| unit.to_le_bytes()));
@@ -79,6 +86,16 @@ mod tests {
     assert_eq!(cursor.u8(), Ok(7), "next byte follows the null");
     let mut endless = cursor::Cursor::new(b"A\0b\0");
     assert!(Text::parse(&mut endless).is_err(), "no null");
+  }
+
+  #[test]
+  fn text_can_be_created() {
+    let text = Text::new("A\u{e9}").expect("it has no null");
+    assert_eq!(text.to_string(), "A\u{e9}", "same text");
+    let mut written = Vec::new();
+    text.write(&mut written);
+    assert_eq!(written, [b'A', 0, 0xE9, 0, 0, 0], "as it is stored");
+    assert_eq!(Text::new("A\0b"), None, "a null would end it early");
   }
 
   #[test]

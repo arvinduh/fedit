@@ -17,6 +17,7 @@ use crate::held;
 use crate::item;
 use crate::roster;
 use crate::skill;
+use crate::stat;
 
 /// Highest level of any unit.
 pub const MAX_LEVEL: u8 = 99;
@@ -42,6 +43,15 @@ const PROMOTED_AT: usize = 0x0B;
 /// Offset of the class in the main section.
 const CLASS: usize = 0x0F;
 
+/// Offset of the points gained in each stat in the main section.
+const GAINED: usize = 0x1F;
+
+/// Offset of the points from statues in the main section.
+const FROM_STATUES: usize = 0x27;
+
+/// Offset of the experience with each kind of weapon in the main section.
+const WEAPON_EXP: usize = 0x3F;
+
 /// Offset of the current HP in the main section.
 const CURRENT_HP: usize = 0x47;
 
@@ -51,29 +61,25 @@ const HP_PLUS_5: u8 = 5;
 /// Offset of the equipped skills in the main section.
 const EQUIPPED_SKILLS: usize = 0x59;
 
+/// Offset of the number of battles in the record.
+const BATTLES: usize = 0x0A;
+
+/// Offset of the number of battles won in the record.
+const VICTORIES: usize = 0x0C;
+
+/// Least experience a unit has with a kind of weapon, which is rank E.
+pub const MIN_WEAPON_EXP: u8 = 1;
+
+/// Most experience a unit can have with a kind of weapon, which is rank S.
+pub const MAX_WEAPON_EXP: u8 = 251;
+
+/// Number of skills that the save can store as learned, counting skill 0.
+///
+/// The ones after them belong to one character each, who always has them.
+pub(crate) const LEARNED_LEN: u16 = 0x14 * 8;
+
 /// Value of the map position of a unit that isn't on the map.
 const NOT_ON_MAP: u8 = 0xFF;
-
-/// Points gained in each stat.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Stats {
-  /// Hit points.
-  pub hp: i8,
-  /// Strength.
-  pub strength: i8,
-  /// Magic.
-  pub magic: i8,
-  /// Skill.
-  pub skill: i8,
-  /// Speed.
-  pub speed: i8,
-  /// Luck.
-  pub luck: i8,
-  /// Defense.
-  pub defense: i8,
-  /// Resistance.
-  pub resistance: i8,
-}
 
 /// Experience with each weapon type.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -94,6 +100,25 @@ pub struct WeaponExp {
   pub staff: u8,
   /// Dragonstones and beaststones.
   pub stone: u8,
+}
+
+impl WeaponExp {
+  /// Returns the experience with one kind of weapon.
+  #[must_use]
+  pub const fn get(&self, kind: item::WeaponKind) -> u8 {
+    match kind {
+      item::WeaponKind::Sword => self.sword,
+      item::WeaponKind::Lance => self.lance,
+      item::WeaponKind::Axe => self.axe,
+      item::WeaponKind::Shuriken => self.shuriken,
+      item::WeaponKind::Bow => self.bow,
+      item::WeaponKind::Tome => self.tome,
+      item::WeaponKind::Staff => self.staff,
+      item::WeaponKind::Dragonstone | item::WeaponKind::Beaststone => {
+        self.stone
+      }
+    }
+  }
 }
 
 /// What only a player's avatar has.
@@ -287,6 +312,89 @@ impl Unit {
     self.main[EXP] = exp;
   }
 
+  /// Sets the points gained in a stat.
+  ///
+  /// The current HP is a total that includes the points gained in HP, so it
+  /// changes by the difference.
+  pub(crate) fn set_growth(&mut self, kind: stat::StatKind, points: i8) {
+    let at = GAINED + kind.place();
+    let old = self.main[at].cast_signed();
+    self.main[at] = points.cast_unsigned();
+    if kind == stat::StatKind::Hp {
+      self.shift_hp(i16::from(points) - i16::from(old));
+    }
+  }
+
+  /// Changes the current HP along with the maximum.
+  ///
+  /// It never goes above what the class allows, so if it is already at that
+  /// limit, it can end up below the maximum. That is safe, but HP above the
+  /// maximum may not be.
+  fn shift_hp(&mut self, change: i16) {
+    let hp = self.current_hp();
+    if hp == 0 {
+      return;
+    }
+    let class = self.class().known();
+    let limit = class.map_or(hp, |class| class.max_hp() + self.skill_hp());
+    // HP that is already above the limit doesn't rise, but it can fall.
+    let shifted = i16::from(hp) + change;
+    let shifted = shifted.clamp(1, i16::from(limit.max(hp)));
+    self.main[CURRENT_HP] = u8::try_from(shifted).unwrap_or(hp);
+  }
+
+  /// Sets the experience with a kind of weapon.
+  pub(crate) const fn set_weapon_exp(
+    &mut self,
+    kind: item::WeaponKind,
+    exp: u8,
+  ) {
+    let place = match kind {
+      item::WeaponKind::Sword => 0,
+      item::WeaponKind::Lance => 1,
+      item::WeaponKind::Axe => 2,
+      item::WeaponKind::Shuriken => 3,
+      item::WeaponKind::Bow => 4,
+      item::WeaponKind::Tome => 5,
+      item::WeaponKind::Staff => 6,
+      item::WeaponKind::Dragonstone | item::WeaponKind::Beaststone => 7,
+    };
+    self.main[WEAPON_EXP + place] = exp;
+  }
+
+  /// Sets the number of battles fought.
+  pub(crate) fn set_battles(&mut self, battles: u16) {
+    let stored = &mut self.record[BATTLES..BATTLES + 2];
+    stored.copy_from_slice(&battles.to_le_bytes());
+  }
+
+  /// Sets the number of battles won.
+  pub(crate) fn set_victories(&mut self, victories: u16) {
+    let stored = &mut self.record[VICTORIES..VICTORIES + 2];
+    stored.copy_from_slice(&victories.to_le_bytes());
+  }
+
+  /// Adds a skill to those it has learned, or removes it from them.
+  ///
+  /// Returns `false` and changes nothing if the save has no place for it.
+  pub(crate) fn set_learned(
+    &mut self,
+    skill: skill::SkillId,
+    is_learned: bool,
+  ) -> bool {
+    if skill == skill::SkillId::EMPTY || skill.0 >= LEARNED_LEN {
+      return false;
+    }
+    let bit = 1 << (skill.0 % 8);
+    let byte = &mut self.learned[usize::from(skill.0 / 8)];
+    if is_learned {
+      *byte |= bit;
+    } else {
+      *byte &= !bit;
+    }
+    true
+  }
+
   /// Equips skills in this order, and empties the slots after them.
   ///
   /// The current HP is a total that includes what skills add, so it changes
@@ -334,6 +442,21 @@ impl Unit {
     self.inventory[slot..].rotate_left(1);
     self.inventory[INVENTORY_LEN - 1] = [0; held::LEN];
     Some(item)
+  }
+
+  /// Equips the item in a slot instead of what was equipped, and moves it to
+  /// the first slot, as the game does. The items before it move down.
+  ///
+  /// Returns `false` and changes nothing if the slot holds nothing.
+  pub(crate) fn equip(&mut self, slot: usize) -> bool {
+    let equipped = self.item(slot).map(held::HeldItem::equipped);
+    let Some(Ok(bytes)) = equipped.map(held::HeldItem::unit_bytes) else {
+      return false;
+    };
+    self.unequip();
+    self.inventory[..=slot].rotate_right(1);
+    self.inventory[0] = bytes;
+    true
   }
 
   /// Unequips everything.
@@ -388,6 +511,52 @@ impl Unit {
       .or_else(of_class)
   }
 
+  /// Returns whether it can have a class through normal play.
+  ///
+  /// Only covers the classes that nobody can get from a friend or partner.
+  /// Children can inherit most of them. A character without a known name always
+  /// passes.
+  ///
+  /// See <https://serenesforest.net/fire-emblem-fates/hoshidan-classes/class-changing/>.
+  #[must_use]
+  pub fn is_usual_class(&self, class: class::Class) -> bool {
+    let Some(character) = self.character().known() else {
+      return true;
+    };
+    let is_child = matches!(self.origin, Origin::Child(_));
+    match class {
+      class::Class::Songstress => character == character::Character::Azura,
+      class::Class::NohrPrince
+      | class::Class::NohrPrincess
+      | class::Class::NohrNobleMale
+      | class::Class::NohrNobleFemale
+      | class::Class::HoshidoNobleMale
+      | class::Class::HoshidoNobleFemale => {
+        let corrin = [
+          character::Character::CorrinMale,
+          character::Character::CorrinFemale,
+        ];
+        is_child || corrin.contains(&character)
+      }
+      class::Class::KitsuneMale
+      | class::Class::KitsuneFemale
+      | class::Class::NineTailsMale
+      | class::Class::NineTailsFemale => {
+        is_child || character == character::Character::Kaden
+      }
+      class::Class::WolfskinMale
+      | class::Class::WolfskinFemale
+      | class::Class::WolfssegnerMale
+      | class::Class::WolfssegnerFemale => {
+        is_child || character == character::Character::Keaton
+      }
+      class::Class::VillagerMale | class::Class::VillagerFemale => {
+        is_child || character == character::Character::Mozu
+      }
+      _ => true,
+    }
+  }
+
   /// Returns what sort of unit it is.
   #[must_use]
   pub const fn origin(&self) -> &Origin {
@@ -434,7 +603,7 @@ impl Unit {
 
   /// Returns its current HP, which is full in a save made between battles.
   ///
-  /// Unlike the other stats, this is the number the game shows.
+  /// Unlike the other stats, this includes the character's and class's share.
   #[must_use]
   pub const fn current_hp(&self) -> u8 {
     self.main[CURRENT_HP]
@@ -451,28 +620,28 @@ impl Unit {
   /// These are not the numbers the game shows, which add the character's and
   /// class's own stats. Those aren't in the save.
   #[must_use]
-  pub fn gained_stats(&self) -> Stats {
-    self.stats_at(0x1F)
+  pub fn gained_stats(&self) -> stat::Stats {
+    self.stats_at(GAINED)
   }
 
   /// Returns the stat points it gained from statues in the castle.
   #[must_use]
-  pub fn statue_stats(&self) -> Stats {
-    self.stats_at(0x27)
+  pub fn statue_stats(&self) -> stat::Stats {
+    self.stats_at(FROM_STATUES)
   }
 
   /// Returns its experience with each weapon type.
   #[must_use]
   pub const fn weapon_exp(&self) -> WeaponExp {
     WeaponExp {
-      sword: self.main[0x3F],
-      lance: self.main[0x40],
-      axe: self.main[0x41],
-      shuriken: self.main[0x42],
-      bow: self.main[0x43],
-      tome: self.main[0x44],
-      staff: self.main[0x45],
-      stone: self.main[0x46],
+      sword: self.main[WEAPON_EXP],
+      lance: self.main[WEAPON_EXP + 1],
+      axe: self.main[WEAPON_EXP + 2],
+      shuriken: self.main[WEAPON_EXP + 3],
+      bow: self.main[WEAPON_EXP + 4],
+      tome: self.main[WEAPON_EXP + 5],
+      staff: self.main[WEAPON_EXP + 6],
+      stone: self.main[WEAPON_EXP + 7],
     }
   }
 
@@ -507,7 +676,7 @@ impl Unit {
   /// Returns every skill it has learned, lowest number first.
   pub fn learned_skills(&self) -> impl Iterator<Item = skill::SkillId> {
     // Skill 0 stands for an empty slot, so its bit isn't a skill.
-    (1..160).filter_map(|raw| {
+    (1..LEARNED_LEN).filter_map(|raw| {
       let byte = self.learned[usize::from(raw / 8)];
       (byte >> (raw % 8) & 1 != 0).then_some(skill::SkillId(raw))
     })
@@ -528,6 +697,12 @@ impl Unit {
     self.inventory().get(slot).copied().flatten()
   }
 
+  /// Returns whether the item in a slot is equipped.
+  #[must_use]
+  pub fn is_slot_equipped(&self, slot: usize) -> bool {
+    self.item(slot).is_some_and(|held| held.is_equipped())
+  }
+
   /// Returns its support points, one number for each possible partner.
   ///
   /// The save doesn't say who the partners are. That order is in the game's own
@@ -540,20 +715,20 @@ impl Unit {
   /// Returns how many battles it has fought.
   #[must_use]
   pub const fn battles(&self) -> u16 {
-    u16::from_le_bytes([self.record[0x0A], self.record[0x0B]])
+    u16::from_le_bytes([self.record[BATTLES], self.record[BATTLES + 1]])
   }
 
   /// Returns how many battles it has won.
   #[must_use]
   pub const fn victories(&self) -> u16 {
-    u16::from_le_bytes([self.record[0x0C], self.record[0x0D]])
+    u16::from_le_bytes([self.record[VICTORIES], self.record[VICTORIES + 1]])
   }
 
   /// Reads the eight stats stored at an offset in the main section.
-  fn stats_at(&self, at: usize) -> Stats {
+  fn stats_at(&self, at: usize) -> stat::Stats {
     let [hp, strength, magic, skill, speed, luck, defense, resistance] =
       std::array::from_fn(|stat| self.main[at + stat].cast_signed());
-    Stats {
+    stat::Stats {
       hp,
       strength,
       magic,

@@ -7,6 +7,7 @@ use fedit_echoes;
 use fedit_echoes::Group;
 use fedit_echoes::campaign;
 use fedit_echoes::item;
+use fedit_echoes::stat;
 use fedit_echoes::unit;
 use fedit_save;
 
@@ -167,7 +168,7 @@ fn reads_a_unit() {
   assert_eq!(class, Some(fedit_echoes::Class::MageFemale), "class");
   assert_eq!(unit.army(), Some(fedit_echoes::Army::Celica), "army");
   assert_eq!((unit.level(), unit.exp()), (12, 67), "level");
-  let gained = unit::Stats {
+  let gained = stat::Stats {
     hp: 9,
     attack: 8,
     skill: 7,

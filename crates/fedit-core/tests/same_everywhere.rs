@@ -218,6 +218,69 @@ macro_rules! works_in {
       }
 
       #[test]
+      fn records() {
+        let mut save = open();
+        let id = unit(&save);
+        let time = $game::PlayTime::from_secs(5000);
+        let limit = $game::PlayTime::MAX;
+        save
+          .edit(|draft| {
+            draft.set_play_time(time);
+            let mut unit = draft.unit(id)?;
+            unit.set_battles(300);
+            unit.set_victories(299);
+            Ok(())
+          })
+          .expect("allowed");
+        assert_eq!(save.play_time(), time, "play time");
+        let found = save.unit(id).expect("it is there");
+        assert_eq!((found.battles(), found.victories()), (300, 299));
+
+        let mut by_values = open();
+        let edits = [
+          $game::Edit::PlayTime(time),
+          $game::Edit::Unit(id, $game::UnitEdit::Battles(300)),
+          $game::Edit::Unit(id, $game::UnitEdit::Victories(299)),
+        ];
+        by_values
+          .edit(|draft| draft.make_all(&edits))
+          .expect("allowed");
+        assert!(by_values == save, "values do the same as methods");
+
+        let too_long = $game::PlayTime::from_frames(limit.frames() + 1);
+        let applied = save
+          .edit_with_fixes(|draft| {
+            draft.set_play_time(too_long);
+            Ok(())
+          })
+          .expect("it can be fixed");
+        let rules = [applied.fixed[0].rule];
+        assert_eq!(rules, [$game::Rule::PlayTimeLimit], "{applied:?}");
+        assert_eq!(save.play_time(), limit, "the longest");
+      }
+
+      #[test]
+      fn points_gained() {
+        let mut save = open();
+        let id = unit(&save);
+        assert_eq!($game::StatKind::ALL.len(), 8, "there are eight stats");
+        let result = save.edit(|draft| {
+          let mut unit = draft.unit(id)?;
+          let change = $game::UnitEdit::Growth($game::StatKind::Speed, 3);
+          unit.make(&change)?;
+          unit.set_growth($game::StatKind::Speed, 2)
+        });
+        result.expect("nobody has a problem with that");
+
+        let before = save.clone();
+        let refused = save.edit(|draft| {
+          draft.unit(id)?.set_growth($game::StatKind::Luck, u8::MAX)
+        });
+        assert!(refused.is_err(), "that many don't fit: {refused:?}");
+        assert!(save == before, "a refused edit changes nothing");
+      }
+
+      #[test]
       fn going_past_a_limit() {
         let id = unit(&open());
         let edit = |edit| $game::Edit::Unit(id, edit);
@@ -269,7 +332,7 @@ works_in!(echoes_game, fedit_echoes, echoes_save, Alm, Mae);
 macro_rules! more_works_in {
   (
     $name:ident, $game:ident, $save:ident, $present:ident, $skill:ident,
-    $class:ident, $enemy_class:ident
+    $weapon:ident, $class:ident, $enemy_class:ident
   ) => {
     mod $name {
       use $game::Save;
@@ -330,6 +393,62 @@ macro_rules! more_works_in {
           unit.equip_skills([skill; 6])
         });
         assert!(too_many.is_err(), "there are five slots: {too_many:?}");
+      }
+
+      #[test]
+      fn learning_and_forgetting() {
+        let mut save = open();
+        let id = save.find($game::Character::$present).expect("there is one");
+        let skill = $game::Skill::$skill;
+        let knows = |save: &Save| {
+          let unit = save.unit(id).expect("it is there");
+          let mut learned = unit.learned_skills().into_iter();
+          learned.any(|own| own.to_string() == skill.to_string())
+        };
+        let forgotten = $game::UnitEdit::Forget(skill.into());
+        let edit = $game::Edit::Unit(id, forgotten);
+        save
+          .edit(|draft| {
+            draft.unit(id)?.equip_skills([skill])?;
+            draft.make(&edit)
+          })
+          .expect("anyone can forget");
+        assert!(!knows(&save), "it is forgotten");
+        let unit = save.unit(id).expect("it is there");
+        assert_eq!(unit.equipped_skills(), [None; 5], "nothing is equipped");
+
+        let learned = $game::UnitEdit::Learn(skill.into());
+        let edit = $game::Edit::Unit(id, learned);
+        save
+          .edit(|draft| draft.make(&edit))
+          .expect("it can be learned");
+        assert!(knows(&save), "it is learned again");
+      }
+
+      #[test]
+      fn equipping() {
+        let mut save = open();
+        let id = save.find($game::Character::$present).expect("there is one");
+        let equipped = |save: &Save| -> usize {
+          let unit = save.unit(id).expect("it is there");
+          let slots = 0..unit.inventory().len();
+          slots.filter(|&slot| unit.is_slot_equipped(slot)).count()
+        };
+        save
+          .edit(|draft| draft.unit(id)?.equip(None))
+          .expect("nobody needs a weapon");
+        assert_eq!(equipped(&save), 0, "nothing");
+        let applied = save
+          .edit(|draft| {
+            let mut unit = draft.unit(id)?;
+            let slot = unit.give($game::Item::$weapon)?;
+            unit.make(&$game::UnitEdit::Equip(Some(slot)))
+          })
+          .expect("the class can use it");
+        assert_eq!(applied.fixed, [], "nothing had to be fixed");
+        assert_eq!(equipped(&save), 1, "only that");
+        let empty = save.edit(|draft| draft.unit(id)?.equip(Some(9)));
+        assert!(empty.is_err(), "there are five slots: {empty:?}");
       }
 
       #[test]
@@ -420,6 +539,7 @@ more_works_in!(
   awakening_save,
   Stahl,
   Discipline,
+  IronLance,
   Archer,
   Soldier
 );
@@ -429,6 +549,7 @@ more_works_in!(
   fates_save,
   Takumi,
   HpPlus5,
+  IronKatana,
   ArcherMale,
   Faceless
 );

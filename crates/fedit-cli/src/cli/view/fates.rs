@@ -75,6 +75,10 @@ pub fn print_roster(
           "defense": gained.defense,
           "resistance": gained.resistance,
         },
+        "weapon_exp": weapon_exp(unit)
+          .into_iter()
+          .map(|(name, points)| (name.to_string(), points.into()))
+          .collect::<serde_json::Map<_, _>>(),
         "equipped_skills": unit
           .equipped_skills()
           .iter()
@@ -142,18 +146,7 @@ pub fn print_roster(
 /// Lists facts about one unit.
 pub fn unit(save: &fedit_fates::Save, unit: &unit::Unit) -> Vec<view::Field> {
   let gained = unit.gained_stats();
-  let exp = unit.weapon_exp();
-  let weapons = [
-    ("sword", exp.sword),
-    ("lance", exp.lance),
-    ("axe", exp.axe),
-    ("shuriken", exp.shuriken),
-    ("bow", exp.bow),
-    ("tome", exp.tome),
-    ("staff", exp.staff),
-    ("stone", exp.stone),
-  ];
-  let weapons = weapons.iter().filter(|(_, points)| *points > 0);
+  let weapons = weapon_exp(unit);
   let items = unit.inventory().into_iter().enumerate();
   let items = items.filter_map(|(slot, item)| Some((slot, item?)));
   let items = items.map(|(slot, item)| {
@@ -188,7 +181,11 @@ pub fn unit(save: &fedit_fates::Save, unit: &unit::Unit) -> Vec<view::Field> {
     ),
     (
       "Weapon EXP",
-      view::list(weapons.map(|(name, points)| format!("{name} {points}"))),
+      view::list(
+        weapons
+          .iter()
+          .map(|(name, points)| format!("{name} {points}")),
+      ),
     ),
     (
       "Equipped Skills",
@@ -205,6 +202,21 @@ pub fn unit(save: &fedit_fates::Save, unit: &unit::Unit) -> Vec<view::Field> {
     fields.push(("Father", child.father().to_string()));
   }
   fields
+}
+
+/// Lists the experience with each kind of weapon.
+const fn weapon_exp(unit: &unit::Unit) -> [(&'static str, u8); 8] {
+  let exp = unit.weapon_exp();
+  [
+    ("sword", exp.sword),
+    ("lance", exp.lance),
+    ("axe", exp.axe),
+    ("shuriken", exp.shuriken),
+    ("bow", exp.bow),
+    ("tome", exp.tome),
+    ("staff", exp.staff),
+    ("stone", exp.stone),
+  ]
 }
 
 /// Prints the items in storage.

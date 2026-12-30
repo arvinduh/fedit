@@ -26,6 +26,7 @@ pub mod preview;
 pub mod roster;
 pub mod save;
 pub mod skill;
+pub mod stat;
 pub mod unit;
 pub mod weapon_name;
 
@@ -52,8 +53,10 @@ pub use error::Error;
 pub use fedit_save::PlayTime;
 pub use held::HeldItem;
 pub use item::Item;
+pub use item::WeaponKind;
 pub use roster::Group;
 pub use roster::UnitId;
 pub use save::Save;
 pub use skill::Skill;
+pub use stat::StatKind;
 pub use unit::Unit;

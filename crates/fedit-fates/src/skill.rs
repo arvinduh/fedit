@@ -4,6 +4,7 @@
 //! exalt-rs, which is MIT licensed. Its notice is in `third-party/exalt-rs-LICENSE.md`.
 
 use crate::named;
+use crate::unit;
 
 named::named! {
   /// The number of a skill. Zero marks an empty slot.
@@ -239,6 +240,32 @@ named::named! {
     Sisterhood = 226, "Sisterhood";
     Daydream = 227, "Daydream";
     MakeAKilling = 228, "Make a Killing";
+  }
+}
+
+impl Skill {
+  /// Returns whether fedit can teach it to a unit.
+  ///
+  /// The other skills either belong to one character, who always has it, or
+  /// were only ever learned by units that somebody edited. Most of those are
+  /// for enemies.
+  #[must_use]
+  pub const fn can_be_taught(self) -> bool {
+    match self {
+      Self::Brynhildr
+      | Self::Dragonskin
+      | Self::DivineShield
+      | Self::HitAvoPlus10
+      | Self::HitAvoPlus20
+      | Self::ResistStatus
+      | Self::ImmuneStatus
+      | Self::VoidCurse
+      | Self::SelfDestruct
+      | Self::StaffSavant
+      | Self::Immobilize
+      | Self::InevitableEnd => false,
+      _ => self.id().0 < unit::LEARNED_LEN,
+    }
   }
 }
 

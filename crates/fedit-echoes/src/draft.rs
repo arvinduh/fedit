@@ -7,6 +7,8 @@
 
 use std::ops;
 
+use fedit_save;
+
 use crate::army;
 use crate::campaign;
 use crate::edit::ConvoyEdit;
@@ -16,6 +18,7 @@ use crate::error;
 use crate::held;
 use crate::roster::UnitId;
 use crate::save::Save;
+use crate::stat;
 use crate::unit;
 
 /// A copy of a save that can be changed.
@@ -44,6 +47,12 @@ impl ops::Deref for Draft<'_> {
 }
 
 impl Draft<'_> {
+  /// Sets the play time, up to 999:59:59.
+  pub fn set_play_time(&mut self, time: fedit_save::PlayTime) {
+    self.save.preview.set_play_time(time);
+    self.save.campaign.set_play_time(time);
+  }
+
   /// Sets the difficulty.
   pub fn set_difficulty(&mut self, difficulty: campaign::Difficulty) {
     self.save.preview.set_difficulty(difficulty);
@@ -93,6 +102,7 @@ impl Draft<'_> {
   /// Fails if there is no place for the change.
   pub fn make(&mut self, edit: &Edit) -> Result<(), error::Error> {
     match *edit {
+      Edit::PlayTime(time) => self.set_play_time(time),
       Edit::Difficulty(difficulty) => self.set_difficulty(difficulty),
       Edit::JointMarks(marks) => self.set_joint_marks(marks)?,
       Edit::Unit(id, ref edit) => self.unit(id)?.make(edit)?,
@@ -141,16 +151,51 @@ impl UnitDraft<'_> {
     self.unit.set_exp(exp);
   }
 
+  /// Sets the points gained in a stat, up to 52.
+  ///
+  /// The game adds the character's and class's own stats to them, and stops at
+  /// the class's cap. Those aren't in the save, so raising the points gives a
+  /// warning that the total can't be checked. The current HP changes with the
+  /// points in HP.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`error::Error::TooManyPoints`] above 127, the most that a save can
+  /// store.
+  pub fn set_growth(
+    &mut self,
+    stat: stat::StatKind,
+    points: u8,
+  ) -> Result<(), error::Error> {
+    let stored = i8::try_from(points);
+    let stored =
+      stored.map_err(|_| error::Error::TooManyPoints { stat, points })?;
+    self.unit.set_growth(stat, stored);
+    Ok(())
+  }
+
+  /// Sets the number of battles fought.
+  pub fn set_battles(&mut self, battles: u16) {
+    self.unit.set_battles(battles);
+  }
+
+  /// Sets the number of battles won.
+  pub fn set_victories(&mut self, victories: u16) {
+    self.unit.set_victories(victories);
+  }
+
   /// Makes a change that is given as a value.
   ///
   /// # Errors
   ///
-  /// Fails if there is no place for the change. None of the changes there are so
-  /// far can.
-  pub const fn make(&mut self, edit: &UnitEdit) -> Result<(), error::Error> {
+  /// Fails if there is no place for the change.
+  pub fn make(&mut self, edit: &UnitEdit) -> Result<(), error::Error> {
     match *edit {
       UnitEdit::Level(level) => self.set_level(level),
       UnitEdit::Exp(exp) => self.set_exp(exp),
+      UnitEdit::Growth(stat, points) => self.set_growth(stat, points)?,
+      UnitEdit::Battles(battles) => self.set_battles(battles),
+      UnitEdit::Victories(victories) => self.set_victories(victories),
     }
     Ok(())
   }
