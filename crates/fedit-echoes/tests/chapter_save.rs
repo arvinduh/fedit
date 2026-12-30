@@ -162,6 +162,7 @@ fn reads_a_unit() {
     item: Some(RAPIER),
     battles: 300,
     victories: 299,
+    falls: 298,
     ..Default::default()
   });
   let character = unit.character().known();
@@ -201,6 +202,7 @@ fn reads_a_unit() {
     "still learning"
   );
   assert_eq!((unit.battles(), unit.victories()), (300, 299), "record");
+  assert_eq!(unit.falls(), 298, "falls");
 }
 
 #[test]

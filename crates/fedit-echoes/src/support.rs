@@ -82,7 +82,8 @@ macro_rules! pairs {
 /// Every pair, in the order of the block.
 ///
 /// The IDs and points are from public saves, and the acts from the Fire Emblem
-/// Wiki's support pages, which give the same points.
+/// Wiki's support pages. Those give the same points, and the ones for rank B of
+/// fast pairs, which no public save shows.
 const PAIRS: &[Pair] = pairs! {
   0x99BE_C746_D0F9_ECDA: Gray, Tobin, Slow, [1, 3, 4];
   0x7891_8774_6676_B148: Tobin, Kliff, Slow, [1, 3, 4];

@@ -473,6 +473,7 @@ fn refuses_classes_that_a_unit_cannot_have() {
 #[test]
 fn edits_an_echoes_save() {
   let save = echoes_save("fedit_edit_echoes_test");
+  assert_has(&save.view("inspect", &[]), &["Classic"]);
   let options = ["--difficulty", "normal", "--silver", "9999", "--backup"];
   let printed = save.view("edit", &options);
   assert_has(&printed, &["Backup created"]);
@@ -488,6 +489,18 @@ fn edits_an_echoes_save() {
   assert_has(&save.view("unit", &options), &["Updated Celica"]);
   let unit = &save.json("roster")[1];
   assert_eq!((&unit["level"], &unit["exp"]), (&20.into(), &99.into()));
+}
+
+#[test]
+fn changes_the_mode_of_an_echoes_save() {
+  let save = echoes::Save {
+    groups: vec![(3, vec![echoes::Unit::default()])],
+    ..Default::default()
+  };
+  let save = SaveOnDisk::new("fedit_mode_echoes_test", &save.container());
+  assert_has(&save.view("inspect", &[]), &["Classic"]);
+  save.view("edit", &["--mode", "casual"]);
+  assert_has(&save.view("inspect", &[]), &["Casual"]);
 }
 
 #[test]
@@ -510,6 +523,7 @@ fn refuses_edits_that_break_a_rule() {
 
   let save = echoes_save("fedit_break_echoes_test");
   save.refuses("edit", &["--gold", "70000", "--backup"], "Add --fix");
+  save.refuses("edit", &["--mode", "casual"], "units are in Deployed");
   save.refuses("unit", &["--index", "0", "--level", "21"], "Add --fix");
 }
 
@@ -533,7 +547,7 @@ fn refuses_options_that_a_game_does_not_have() {
   save.refuses("supports", &a_plus, "'--rank a+'");
   let unlock = ["--unlock-paralogue", "1"];
   save.refuses("edit", &unlock, "'--unlock-paralogue'");
-  save.refuses("edit", &["--mode", "classic"], "'--mode'");
+  save.refuses("edit", &["--mode", "phoenix"], "'--mode phoenix'");
   let lunatic = ["--difficulty", "lunatic"];
   save.refuses("edit", &lunatic, "'--difficulty lunatic'");
   let forge = ["--slot", "0", "--forge", "1"];

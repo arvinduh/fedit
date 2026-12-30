@@ -60,6 +60,14 @@ impl Draft<'_> {
     self.save.campaign.set_difficulty(difficulty);
   }
 
+  /// Sets what happens to units that fall.
+  ///
+  /// It can only change while every unit is at camp, so not during a battle.
+  pub fn set_mode(&mut self, mode: campaign::Mode) {
+    self.save.preview.set_mode(mode);
+    self.save.campaign.set_mode(mode);
+  }
+
   /// Sets the money that both armies share, up to 999 gold and 9,999 silver
   /// marks.
   ///
@@ -126,6 +134,7 @@ impl Draft<'_> {
     match *edit {
       Edit::PlayTime(time) => self.set_play_time(time),
       Edit::Difficulty(difficulty) => self.set_difficulty(difficulty),
+      Edit::Mode(mode) => self.set_mode(mode),
       Edit::JointMarks(marks) => self.set_joint_marks(marks)?,
       Edit::Support { a, b, rank } => self.set_support(a, b, rank)?,
       Edit::Unit(id, ref edit) => self.unit(id)?.make(edit)?,
