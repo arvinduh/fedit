@@ -28,6 +28,7 @@ use crate::fates::catalog;
 use crate::fates::convoy;
 use crate::view;
 use crate::view::rank_of;
+use crate::view::stay_married;
 
 /// Level that units of any class can reach.
 const SAFE_LEVEL: u8 = 20;
@@ -377,9 +378,11 @@ fn bond(
     .iter()
     .find(|child| is_parent(child, a) && is_parent(child, b))
     .map(|child| child.name.clone());
-  let is_settled = children
+  let limited = children
     .iter()
-    .any(|child| is_parent(&child, a) || is_parent(&child, b));
+    .find(|child| is_parent(child, a) || is_parent(child, b))
+    .filter(|_| top == SupportRank::S && rank != SupportRank::S)
+    .map(|child| stay_married(&child.name));
   let has_plus =
     |unit: &Unit, friend: Character| unit.a_plus_partner() == Some(friend.id());
   Some(view::Bond {
@@ -387,17 +390,16 @@ fn bond(
     b: number_b,
     rank: rank as u8,
     top: top as u8,
-    limit: if is_settled && rank != SupportRank::S {
-      top.min(SupportRank::A) as u8
+    limit: if limited.is_some() {
+      SupportRank::A as u8
     } else {
       top as u8
     },
+    limited,
     plus: a
       .can_reach_a_plus_with(b)
       .then(|| [has_plus(one, b), has_plus(other, a)]),
-    held: child.as_ref().map(|child| {
-      format!("{child} has joined, so {child}’s parents stay married.")
-    }),
+    held: child.as_deref().map(stay_married),
     child,
   })
 }

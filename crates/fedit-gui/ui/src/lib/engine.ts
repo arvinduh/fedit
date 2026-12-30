@@ -88,6 +88,8 @@ export interface Bond {
   /** Highest rank the two can ever have, and the highest they can have now. */
   top: number;
   limit: number;
+  /** Why they can't have the highest one now. */
+  limited: string | null;
   /** For friends who can have rank A+: whether `a` has it with `b`, and back. */
   plus: [boolean, boolean] | null;
   child: string | null;

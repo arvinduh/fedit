@@ -39,6 +39,7 @@ use crate::view::Stored;
 use crate::view::Unit;
 use crate::view::World;
 use crate::view::rank_of;
+use crate::view::stay_married;
 
 /// Chapter in which Chrom marries, after which his marriage can't change.
 const CHROM_MARRIES: u8 = 11;
@@ -453,27 +454,29 @@ fn bond(
     .iter()
     .find(|child| child.parents.iter().all(|parent| pair.contains(parent)))
     .map(|child| child.name.clone());
-  let is_settled = children
+  let joined = children
     .iter()
-    .any(|child| child.parents.iter().any(|parent| pair.contains(parent)));
-  let chrom_is_settled =
-    pair.contains(&Character::Chrom) && save.is_chapter_done(CHROM_MARRIES);
+    .find(|child| child.parents.iter().any(|parent| pair.contains(parent)));
+  let chroms = (pair.contains(&Character::Chrom)
+    && save.is_chapter_done(CHROM_MARRIES))
+  .then(|| "Chrom’s marriage can’t change after chapter 11.".to_string());
   let is_on_map = [one, other]
     .iter()
     .any(|unit| is_locked(save, unit.character()));
+  let is_married = rank == SupportRank::S;
   let held = if let Some(child) = &child {
-    Some(format!(
-      "{child} has joined, so {child}’s parents stay married."
-    ))
-  } else if chrom_is_settled && rank == SupportRank::S {
-    Some("Chrom’s marriage can’t change after chapter 11.".to_string())
+    Some(stay_married(child))
+  } else if chroms.is_some() && is_married {
+    chroms.clone()
   } else if is_on_map {
     Some("Units on the battle map can’t be changed.".to_string())
   } else {
     None
   };
-  let limit = if (is_settled || chrom_is_settled) && rank != SupportRank::S {
-    top.min(SupportRank::A)
+  let limited = joined.map(|child| stay_married(&child.name)).or(chroms);
+  let limited = limited.filter(|_| top == SupportRank::S && !is_married);
+  let limit = if limited.is_some() {
+    SupportRank::A
   } else {
     top
   };
@@ -483,6 +486,7 @@ fn bond(
     rank: rank as u8,
     top: top as u8,
     limit: limit as u8,
+    limited,
     plus: None,
     child,
     held,

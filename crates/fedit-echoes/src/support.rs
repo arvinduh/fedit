@@ -303,6 +303,22 @@ impl Save {
     Ok(record.rank)
   }
 
+  /// Returns the highest support rank that two characters can have in the act
+  /// that the story is in.
+  ///
+  /// # Errors
+  ///
+  /// Fails if the two can't support each other.
+  pub fn highest_support_now(
+    &self,
+    a: Character,
+    b: Character,
+  ) -> Result<SupportRank, error::Error> {
+    let acts = pair(a, b)?.acts;
+    let reached = acts.iter().filter(|&&act| act <= self.act()).count();
+    Ok(SupportRank::ALL[reached])
+  }
+
   /// Lists the supports of a character that have a rank.
   #[must_use]
   pub fn supports_of(&self, character: Character) -> Vec<Support> {

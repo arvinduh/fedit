@@ -294,6 +294,7 @@ fn fates_bonds_say_what_the_two_can_reach() {
   assert!(married.held.is_some(), "Kiragi has joined");
   let other = between(TAKUMI, AZURA);
   assert_eq!((other.rank, other.top, other.limit), (0, 4, 3));
+  assert_eq!(other.limited, married.held, "for the same reason");
   let free = between(SUBAKI, AZURA);
   assert_eq!((free.top, free.limit, free.plus), (4, 4, None));
   let friends = between(HINATA, SUBAKI);
@@ -685,4 +686,43 @@ fn a_folder_opens_at_a_slot_that_fedit_can_read() {
   assert_eq!(session.catalog().game, "echoes");
   assert!(session.switch("Chapter2").is_err());
   assert_eq!(session.file(), "Chapter1", "still open");
+}
+
+#[test]
+fn echoes_supports_go_as_far_as_the_story() {
+  let units = [
+    fedit_echoes::Character::Celica,
+    fedit_echoes::Character::Mae,
+    fedit_echoes::Character::Boey,
+    fedit_echoes::Character::Saber,
+  ];
+  let army = units.map(|character| echoes::Unit {
+    character: character.id().0,
+    army: 2,
+    ..Default::default()
+  });
+  let save = echoes::Save {
+    act: 3,
+    groups: vec![(3, army.to_vec())],
+    // Celica and Mae have rank C, and Mae and Boey rank B.
+    supports: vec![
+      (0x77C9_522B_3AED_F86D, [1, 29, 28, 45]),
+      (0x53F9_AC18_F8BC_E896, [2, 50, 50, 90]),
+    ],
+    ..Default::default()
+  };
+  let mut session = open("echoes_supports", save.container());
+  let bonds = session.now().bonds;
+  let ranks = |bond: &view::Bond| (bond.a, bond.b, bond.rank, bond.limit);
+  let ranks: Vec<_> = bonds.iter().map(ranks).collect();
+  assert_eq!(ranks, [(0, 1, 1, 3), (1, 2, 2, 2)], "nobody supports Saber");
+  assert_eq!(bonds[0].limited, None);
+  assert!(bonds[1].limited.is_some(), "rank A needs act 4");
+  make(&mut session, &support(0, 1, 3));
+  assert_eq!(session.now().bonds[0].rank, 3);
+  for (a, b, to) in [(1, 2, 3), (0, 1, 4), (0, 2, 1)] {
+    assert!(change(&mut session, &support(a, b, to)).is_err(), "{a} {b}");
+  }
+  make(&mut session, &support(0, 1, 0));
+  assert_eq!(session.now().bonds[0].rank, 0);
 }

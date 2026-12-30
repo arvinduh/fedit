@@ -164,6 +164,12 @@ fn ranks_wait_for_the_story_and_for_both_characters() {
   let a = SupportRank::A;
   let too_early = [support(C::Mae, C::Boey, a)];
   assert_eq!(broken_rules(&too_early), [Rule::SupportReached], "act 4");
+  let save = open(&sample());
+  let now = |a, b| save.highest_support_now(a, b).expect("they can have one");
+  assert_eq!(now(C::Mae, C::Boey), SupportRank::B, "until act 4");
+  assert_eq!(now(C::Mae, C::Celica), SupportRank::A, "from act 3");
+  assert_eq!(now(C::Clair, C::Fernand), SupportRank::A, "in any act");
+  assert!(save.highest_support_now(C::Mae, C::Clair).is_err());
   let not_there = [support(C::Celica, C::Conrad, a)];
   assert_eq!(broken_rules(&not_there), [Rule::SupportJoined], "no Conrad");
   // Fernand is only in downloadable maps.
