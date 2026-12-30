@@ -5,7 +5,7 @@ A modular Rust toolchain for Nintendo 3DS _Fire Emblem_ save files.
 | Game                          | View                  | Edit                                         |
 | ----------------------------- | --------------------- | -------------------------------------------- |
 | _Awakening_                   | Chapter, battle saves | Yes                                          |
-| _Fates_ (all three routes)    | Chapter saves         | [First values](#edit-fates-and-echoes-saves) |
+| _Fates_ (all three routes)    | Chapter saves         | [Most values](#edit-fates-and-echoes-saves)  |
 | _Echoes: Shadows of Valentia_ | Chapter saves         | [First values](#edit-fates-and-echoes-saves) |
 
 Every command works out which game a save is from.
@@ -110,21 +110,30 @@ Robin. They are left out of the list and can't be changed.
 
 These edits work so far. Other options are refused:
 
-| Option                | _Fates_                        | _Echoes_                               |
-| --------------------- | ------------------------------ | -------------------------------------- |
-| `edit --gold`         | Up to 999,999                  | Up to 999, once the armies share money |
-| `edit --silver`       | No                             | Up to 9,999, as above                  |
-| `edit --difficulty`   | Normal, Hard, Lunatic          | Normal, Hard                           |
-| `edit --mode`         | Classic, Casual, Phoenix       | No                                     |
-| `unit --level`        | Up to the class limit          | Up to 20                               |
-| `unit --exp`          | Up to 99                       | Up to 99                               |
-| `unit --class`        | Any that suits the gender      | No                                     |
-| `unit --promote`      | From a base to an advanced one | No                                     |
-| `unit --equip-skills` | Skills the unit learned        | No                                     |
-| `unit --slot --forge` | Up to +7                       | No                                     |
-| `unit --give, --take` | Up to 5 items                  | No                                     |
-| `convoy --add`        | Up to 99 of a kind, 500 in all | Up to 100 for each army                |
-| `convoy --remove`     | Some or all of an entry        | One slot                               |
+| Option                        | _Fates_                              | _Echoes_                               |
+| ----------------------------- | ------------------------------------ | -------------------------------------- |
+| `edit --gold`                 | Up to 999,999                        | Up to 999, once the armies share money |
+| `edit --silver`               | No                                   | Up to 9,999, as above                  |
+| `edit --difficulty`           | Normal, Hard, Lunatic                | Normal, Hard                           |
+| `edit --mode`                 | Classic, Casual, Phoenix             | No                                     |
+| `edit --play-time`            | Up to 999:59:59                      | Up to 999:59:59                        |
+| `unit --level`                | Up to the class limit                | Up to 20                               |
+| `unit --exp`                  | Up to 99                             | Up to 99                               |
+| `unit --gained`               | Up to 80 points in a stat            | Up to 52 points in a stat              |
+| `unit --battles, --victories` | Up to 9,999                          | Up to 9,999                            |
+| `unit --class`                | Any that suits the gender            | No                                     |
+| `unit --promote`              | From a base to an advanced one       | No                                     |
+| `unit --weapon-exp`           | 1 to 251 with each kind              | No                                     |
+| `unit --learn, --forget`      | Skills that can be taught            | No                                     |
+| `unit --equip-skills`         | Skills the unit learned              | No                                     |
+| `unit --equip, --unequip`     | A weapon the class can use           | No                                     |
+| `unit --slot --forge`         | Up to +7                             | No                                     |
+| `unit --slot --uses`          | Up to those of a new item            | No                                     |
+| `unit --slot --weapon-name`   | 15 letters, on a forged weapon       | No                                     |
+| `unit --give, --take`         | Up to 5 items                        | No                                     |
+| `convoy --add`                | Up to 99 of a kind, 500 in all       | Up to 100 for each army                |
+| `convoy --remove`             | Some or all of an entry              | One slot                               |
+| `convoy --entry`              | `--forge`, `--uses`, `--weapon-name` | No                                     |
 
 ```bash
 cargo run -p fedit-cli -- edit Chapter0 --difficulty normal --mode phoenix
@@ -135,8 +144,20 @@ cargo run -p fedit-cli -- unit Chapter0 --index 3 --equip-skills "HP +5, Luna"
 cargo run -p fedit-cli -- unit Chapter0 --name silas --class mercenary
 cargo run -p fedit-cli -- unit Chapter0 --name silas --promote "Great Knight"
 
-# Forge the weapon in the first slot, which `unit` lists as 0
-cargo run -p fedit-cli -- unit Chapter0 --index 3 --slot 0 --forge 2
+# Set the points gained in a stat, which works in all three games
+cargo run -p fedit-cli -- unit Chapter0 --index 3 \
+  --gained speed=12 --gained luck=8
+
+# Give a unit rank S with swords, and teach it a skill
+cargo run -p fedit-cli -- unit Chapter0 --index 3 \
+  --weapon-exp sword=251 --learn Astra
+
+# Forge and name the weapon in the first slot, which `unit` lists as 0
+cargo run -p fedit-cli -- unit Chapter0 --index 3 \
+  --slot 0 --forge 2 --weapon-name Fang
+
+# Equip the weapon in the third slot, which moves it to the first
+cargo run -p fedit-cli -- unit Chapter0 --index 3 --equip 2
 
 # Give a unit two new items, and take away the one in the first slot
 cargo run -p fedit-cli -- unit Chapter0 --index 3 \
@@ -145,14 +166,19 @@ cargo run -p fedit-cli -- unit Chapter0 --index 3 \
 # Change the convoy, whose entries `convoy` lists
 cargo run -p fedit-cli -- convoy Chapter0 --add Elixir --count 5
 cargo run -p fedit-cli -- convoy Chapter0 --remove 12
+cargo run -p fedit-cli -- convoy Chapter0 --entry 4 --forge 3
 
 # The same in Echoes, where each army has a convoy
 cargo run -p fedit-cli -- convoy Chapter0 --army celica --add Soup
 ```
 
 A class brings its own HP, so the current HP changes with it. A weapon that the
-new class can't use has to be unequipped, which `--fix` does. `fedit` doesn't check
-weapon ranks yet.
+new class can't use has to be unequipped, which `--fix` does. `fedit` doesn't know
+which rank a weapon needs or what a class's stat caps are, so it warns when an
+edit could go past them.
+
+Weapon experience starts at 1 for rank E. Rank D starts at 21, C at 51, B at 96,
+A at 161 and S at 251.
 
 New items have all their uses. Those that belong to the story, such as Raijinto
 or Falchion, can't be given out or removed. Items that only enemies use can't be
@@ -182,10 +208,13 @@ In _Awakening_:
 
 In _Fates_ and _Echoes_, any value over a limit is refused, and so is Phoenix mode
 above Normal difficulty, leaving Classic mode after units have fallen, equipping
-a skill twice or one that isn't learned, a class for the other gender or for
-enemies, keeping a weapon equipped that the class can't use, giving items to units
-that aren't with the army, and giving out items `fedit` doesn't know. A class that
-a character doesn't normally have is made with a warning.
+a skill twice or one that isn't learned, teaching a skill that only enemies have
+or that belongs to one character, a class for the other gender or for enemies,
+equipping an item that the class can't use, giving items to units that aren't with
+the army, giving out items `fedit` doesn't know, and naming a weapon that isn't
+forged. These are made with a warning: a class that a character doesn't normally
+have, more points in a stat, equipping another weapon, more victories than
+battles, and more than six custom names.
 
 The options of one command count as one edit: either all of them are made or none
 is. Add `--fix` to `edit`, `unit`, `supports` or `convoy` to make and print the

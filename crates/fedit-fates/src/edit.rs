@@ -8,6 +8,7 @@
 //! An [`Edit`] is one of those changes as a value. Suggested fixes are given as
 //! values, so that a program can show them before making them.
 
+use fedit_save;
 use fedit_save::edit;
 use fedit_save::problem;
 
@@ -18,15 +19,19 @@ use crate::class;
 use crate::draft;
 use crate::error;
 use crate::held;
+use crate::item;
 use crate::roster::UnitId;
 use crate::save::Save;
 use crate::skill;
+use crate::stat;
 
 /// One change to a save, as a value.
 ///
 /// [`draft::Draft::make`] makes it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Edit {
+  /// Sets the play time, up to 999:59:59.
+  PlayTime(fedit_save::PlayTime),
   /// Sets the gold held, up to 999,999.
   Gold(u32),
   /// Sets the difficulty.
@@ -53,6 +58,19 @@ pub enum UnitEdit {
   /// Sets the experience towards the next level, up to 99. It has to be 0 at
   /// the highest level.
   Exp(u8),
+  /// Sets the points gained in a stat, up to 80. The current HP changes with
+  /// those in HP.
+  Growth(stat::StatKind, u8),
+  /// Sets the experience with a kind of weapon, from 1 to 251.
+  WeaponExp(item::WeaponKind, u8),
+  /// Sets the number of battles fought.
+  Battles(u16),
+  /// Sets the number of battles won.
+  Victories(u16),
+  /// Adds a skill to those the unit has learned.
+  Learn(skill::SkillId),
+  /// Removes a skill from those the unit has learned, and unequips it.
+  Forget(skill::SkillId),
   /// Replaces the equipped skills with up to five that the unit has learned.
   Skills(Vec<skill::SkillId>),
   /// Puts an item in the first empty slot.
@@ -62,8 +80,17 @@ pub enum UnitEdit {
     /// The inventory slot, from 0 to 4.
     slot: usize,
   },
-  /// Unequips the weapon that the unit has equipped.
-  Unequip,
+  /// Equips the weapon in a slot and moves it to the first one, or unequips
+  /// everything.
+  Equip(Option<usize>),
+  /// Sets how many uses a carried item has left, from 1 to as many as a new one
+  /// has.
+  Uses {
+    /// The inventory slot, from 0 to 4.
+    slot: usize,
+    /// How many are left.
+    uses: u8,
+  },
   /// Sets the forge level of a carried weapon, up to 7.
   Forge {
     /// The inventory slot, from 0 to 4.
@@ -71,10 +98,17 @@ pub enum UnitEdit {
     /// The new level, where 0 is a weapon that isn't forged.
     level: u8,
   },
+  /// Gives a carried weapon a custom name, or takes it off.
+  WeaponName {
+    /// The inventory slot, from 0 to 4.
+    slot: usize,
+    /// The name, of up to 15 characters.
+    name: Option<String>,
+  },
 }
 
 /// A change to the convoy, as a value.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConvoyEdit {
   /// Adds one item.
   Add(held::HeldItem),
@@ -90,12 +124,27 @@ pub enum ConvoyEdit {
     /// How many.
     quantity: u8,
   },
+  /// Sets how many uses every item in an entry has left, from 1 to as many as a
+  /// new one has.
+  Uses {
+    /// The entry's place, from 0.
+    entry: usize,
+    /// How many are left.
+    uses: u8,
+  },
   /// Sets the forge level of every weapon in an entry, up to 7.
   Forge {
     /// The entry's place, from 0.
     entry: usize,
     /// The new level, where 0 is a weapon that isn't forged.
     level: u8,
+  },
+  /// Gives every weapon in an entry a custom name, or takes it off.
+  WeaponName {
+    /// The entry's place, from 0.
+    entry: usize,
+    /// The name, of up to 15 characters.
+    name: Option<String>,
   },
 }
 

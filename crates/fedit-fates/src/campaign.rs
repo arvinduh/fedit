@@ -278,6 +278,11 @@ impl Campaign {
     bytes
   }
 
+  /// Sets the play time.
+  pub(crate) const fn set_play_time(&mut self, time: fedit_save::PlayTime) {
+    self.frames = time.frames();
+  }
+
   /// Sets the gold held.
   pub(crate) const fn set_gold(&mut self, gold: u32) {
     self.gold = gold;

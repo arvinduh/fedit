@@ -14,6 +14,7 @@ use fedit_fates;
 use fedit_fates::skill;
 use fedit_save;
 
+use crate::cli::amount;
 use crate::cli::error;
 use crate::cli::item_name;
 use crate::cli::open;
@@ -23,6 +24,7 @@ use crate::cli::write;
 
 /// Arguments for the `unit` subcommand.
 #[derive(Debug, clap::Args)]
+#[command(group(clap::ArgGroup::new("slot_change").multiple(true)))]
 pub struct UnitArgs {
   /// Path to save file or archive directory.
   pub file: path::PathBuf,
@@ -62,6 +64,20 @@ pub struct UnitArgs {
   /// New resistance stat.
   #[arg(long)]
   pub resistance: Option<u8>,
+  /// New points gained in a stat, such as "speed=12". The game adds the base
+  /// stats to them. Can be repeated.
+  #[arg(long, value_name = "STAT=POINTS")]
+  pub gained: Vec<amount::Amount>,
+  /// New number of battles fought.
+  #[arg(long)]
+  pub battles: Option<u16>,
+  /// New number of battles won.
+  #[arg(long)]
+  pub victories: Option<u16>,
+  /// New experience with a kind of weapon, such as "sword=251" for rank S. Can
+  /// be repeated (Fates).
+  #[arg(long, value_name = "KIND=EXP")]
+  pub weapon_exp: Vec<amount::Amount>,
   /// New class, like a Heart Seal: the level stays (Fates).
   #[arg(long, value_name = "NAME", conflicts_with = "promote")]
   pub class: Option<String>,
@@ -69,16 +85,36 @@ pub struct UnitArgs {
   /// 1 (Fates).
   #[arg(long, value_name = "CLASS")]
   pub promote: Option<String>,
+  /// Skills to learn, separated by commas (Fates).
+  #[arg(long, value_name = "NAMES", value_delimiter = ',')]
+  pub learn: Vec<String>,
+  /// Skills to forget, separated by commas (Fates).
+  #[arg(long, value_name = "NAMES", value_delimiter = ',')]
+  pub forget: Vec<String>,
   /// Learned skills to equip in place of the current ones, separated by commas.
   /// Pass "" to equip none (Fates).
   #[arg(long, value_name = "NAMES", value_delimiter = ',')]
   pub equip_skills: Option<Vec<String>>,
-  /// Inventory slot of the weapon to forge, from 0 (Fates).
-  #[arg(long, requires = "forge")]
+  /// Inventory slot of the item to change, from 0 (Fates).
+  #[arg(long, requires = "slot_change")]
   pub slot: Option<usize>,
   /// New forge level of the weapon in the slot, up to 7 (Fates).
-  #[arg(long, value_name = "LEVEL", requires = "slot")]
+  #[arg(long, value_name = "LEVEL", requires = "slot", group = "slot_change")]
   pub forge: Option<u8>,
+  /// New uses of the item in the slot, up to those of a new one (Fates).
+  #[arg(long, requires = "slot", group = "slot_change")]
+  pub uses: Option<u8>,
+  /// New custom name of the forged weapon in the slot. Pass "" to take it off
+  /// (Fates).
+  #[arg(long, value_name = "NAME", requires = "slot", group = "slot_change")]
+  pub weapon_name: Option<String>,
+  /// Inventory slot of the weapon to equip, from 0. It moves to the first slot
+  /// (Fates).
+  #[arg(long, value_name = "SLOT", conflicts_with_all = ["take", "unequip"])]
+  pub equip: Option<usize>,
+  /// Unequip the weapon (Fates).
+  #[arg(long)]
+  pub unequip: bool,
   /// Item to give the unit, such as "Silver Sword +3". Can be repeated (Fates).
   #[arg(long, value_name = "NAME")]
   pub give: Vec<item_name::ItemName>,
@@ -117,6 +153,15 @@ impl UnitArgs {
     edits.extend(self.stats().into_iter().filter_map(|(kind, _, total)| {
       Some(fedit_awakening::UnitEdit::Stat(kind, total?))
     }));
+    for gained in &self.gained {
+      let kind = gained.find(&StatKind::ALL, |kind| match kind {
+        StatKind::Resist => "Resistance".to_string(),
+        kind => format!("{kind:?}"),
+      })?;
+      edits.push(fedit_awakening::UnitEdit::Growth(kind, gained.number));
+    }
+    edits.extend(self.battles.map(fedit_awakening::UnitEdit::Battles));
+    edits.extend(self.victories.map(fedit_awakening::UnitEdit::Victories));
     let units = save.units();
     let (_, (id, unit)) =
       self.find_unit(units, &edits, |(_, unit), name| {
@@ -186,16 +231,30 @@ impl UnitArgs {
     }
     edits.extend(self.level.map(fedit_fates::UnitEdit::Level));
     edits.extend(self.exp.map(fedit_fates::UnitEdit::Exp));
-    if let Some(ref names) = self.equip_skills {
-      let names = names.iter().map(|name| name.trim());
-      let skills = names
-        .filter(|name| !name.is_empty())
-        .map(find_skill)
-        .collect::<Result<_, _>>()?;
-      edits.push(fedit_fates::UnitEdit::Skills(skills));
+    for gained in &self.gained {
+      let kinds = &fedit_fates::StatKind::ALL;
+      let kind = gained.find(kinds, |kind| kind.to_string())?;
+      edits.push(fedit_fates::UnitEdit::Growth(kind, gained.number));
     }
-    if let (Some(slot), Some(level)) = (self.slot, self.forge) {
-      edits.push(fedit_fates::UnitEdit::Forge { slot, level });
+    for exp in &self.weapon_exp {
+      let kinds = &fedit_fates::WeaponKind::ALL;
+      let kind = exp.find(kinds, |kind| kind.to_string())?;
+      edits.push(fedit_fates::UnitEdit::WeaponExp(kind, exp.number));
+    }
+    edits.extend(self.battles.map(fedit_fates::UnitEdit::Battles));
+    edits.extend(self.victories.map(fedit_fates::UnitEdit::Victories));
+    let learned = find_skills(&self.learn)?.into_iter();
+    edits.extend(learned.map(fedit_fates::UnitEdit::Learn));
+    let forgotten = find_skills(&self.forget)?.into_iter();
+    edits.extend(forgotten.map(fedit_fates::UnitEdit::Forget));
+    if let Some(ref names) = self.equip_skills {
+      edits.push(fedit_fates::UnitEdit::Skills(find_skills(names)?));
+    }
+    edits.extend(self.slot_edits());
+    // The slot is the one that was shown, so nothing may move before this.
+    // Taking an item doesn't go together with it.
+    if self.equip.is_some() || self.unequip {
+      edits.push(fedit_fates::UnitEdit::Equip(self.equip));
     }
     // Items move up when one before them is taken, so the last goes first. Then
     // every slot is still the one that was shown.
@@ -206,6 +265,23 @@ impl UnitArgs {
       edits.push(fedit_fates::UnitEdit::Give(name.in_fates()?));
     }
     Ok(edits)
+  }
+
+  /// Lists the changes to the item in one slot of a Fates unit.
+  fn slot_edits(&self) -> Vec<fedit_fates::UnitEdit> {
+    let Some(slot) = self.slot else {
+      return Vec::new();
+    };
+    let forge = self.forge;
+    let forge = forge.map(|level| fedit_fates::UnitEdit::Forge { slot, level });
+    let uses = self.uses;
+    let uses = uses.map(|uses| fedit_fates::UnitEdit::Uses { slot, uses });
+    // A weapon has to be forged before it can have a name.
+    let name = self.weapon_name.as_ref().map(|name| {
+      let name = (!name.is_empty()).then(|| name.clone());
+      fedit_fates::UnitEdit::WeaponName { slot, name }
+    });
+    [forge, uses, name].into_iter().flatten().collect()
   }
 
   /// Shows or changes an Echoes unit.
@@ -219,6 +295,13 @@ impl UnitArgs {
     let mut edits: Vec<fedit_echoes::UnitEdit> = Vec::new();
     edits.extend(self.level.map(fedit_echoes::UnitEdit::Level));
     edits.extend(self.exp.map(fedit_echoes::UnitEdit::Exp));
+    for gained in &self.gained {
+      let kinds = &fedit_echoes::StatKind::ALL;
+      let kind = gained.find(kinds, |kind| kind.to_string())?;
+      edits.push(fedit_echoes::UnitEdit::Growth(kind, gained.number));
+    }
+    edits.extend(self.battles.map(fedit_echoes::UnitEdit::Battles));
+    edits.extend(self.victories.map(fedit_echoes::UnitEdit::Victories));
     let units = save.units();
     let (_, (id, unit)) =
       self.find_unit(units, &edits, |(_, unit), name| {
@@ -263,12 +346,19 @@ impl UnitArgs {
 
   /// Lists the options that only work on Fates saves, with whether each was
   /// used.
-  const fn only_fates(&self) -> [(&'static str, bool); 6] {
+  const fn only_fates(&self) -> [(&'static str, bool); 13] {
     [
       ("--class", self.class.is_some()),
       ("--promote", self.promote.is_some()),
+      ("--weapon-exp", !self.weapon_exp.is_empty()),
+      ("--learn", !self.learn.is_empty()),
+      ("--forget", !self.forget.is_empty()),
       ("--equip-skills", self.equip_skills.is_some()),
       ("--forge", self.forge.is_some()),
+      ("--uses", self.uses.is_some()),
+      ("--weapon-name", self.weapon_name.is_some()),
+      ("--equip", self.equip.is_some()),
+      ("--unequip", self.unequip),
       ("--give", !self.give.is_empty()),
       ("--take", !self.take.is_empty()),
     ]
@@ -323,6 +413,13 @@ fn find_class(name: &str) -> Result<fedit_fates::Class, error::Error> {
   found.ok_or_else(|| error::Error::NoSuchClass {
     name: name.to_string(),
   })
+}
+
+/// Finds Fates skills by their names, and skips empty ones.
+fn find_skills(names: &[String]) -> Result<Vec<skill::SkillId>, error::Error> {
+  let names = names.iter().map(|name| name.trim());
+  let names = names.filter(|name| !name.is_empty());
+  names.map(find_skill).collect()
 }
 
 /// Finds a Fates skill by its name.

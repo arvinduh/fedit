@@ -6,6 +6,7 @@
 
 use std::array;
 
+use fedit_save;
 use fedit_save::text;
 
 use crate::campaign;
@@ -77,6 +78,12 @@ impl Preview {
     &self.bytes
   }
 
+  /// Sets the play time.
+  pub(crate) fn set_play_time(&mut self, time: fedit_save::PlayTime) {
+    let stored = &mut self.bytes[FRAMES..FRAMES + 4];
+    stored.copy_from_slice(&time.frames().to_le_bytes());
+  }
+
   /// Sets the mode.
   pub(crate) const fn set_mode(&mut self, mode: campaign::Mode) {
     self.bytes[MODE] = mode.flags();
@@ -97,10 +104,14 @@ impl Preview {
     save: &Save,
   ) -> Vec<(&'static str, Option<Edit>)> {
     let frames = array::from_fn(|byte| self.bytes[FRAMES + byte]);
-    let same_time = u32::from_le_bytes(frames) == save.play_time().frames();
+    let time = save.play_time();
     let (mode, difficulty) = (save.mode(), save.difficulty());
     let checks = [
-      (same_time, "play time", None),
+      (
+        u32::from_le_bytes(frames) == time.frames(),
+        "play time",
+        Some(Edit::PlayTime(time)),
+      ),
       (self.bytes[CHAPTER] == save.chapter().0, "chapter", None),
       (
         self.bytes[MODE] == mode.flags(),

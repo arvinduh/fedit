@@ -11,6 +11,7 @@ use crate::army;
 use crate::character;
 use crate::check;
 use crate::roster;
+use crate::stat;
 
 /// Errors raised while reading or editing an Echoes chapter save.
 #[derive(Debug, thiserror::Error)]
@@ -86,6 +87,14 @@ pub enum Error {
   NoSuchUnit {
     /// Where the unit was looked for.
     id: roster::UnitId,
+  },
+  /// An edit would raise a stat by more than the save can store.
+  #[error("{points} points in {stat} are more than a save can store")]
+  TooManyPoints {
+    /// The stat.
+    stat: stat::StatKind,
+    /// Number of points gained.
+    points: u8,
   },
   /// An edit would put money in the shared purse before there is one.
   #[error("the two armies don't share a purse yet")]

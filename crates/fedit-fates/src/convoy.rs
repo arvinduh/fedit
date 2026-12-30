@@ -71,13 +71,9 @@ impl ConvoyItem {
     self.quantity = quantity;
   }
 
-  /// Sets the forge level of every weapon in the stack.
-  pub(crate) fn set_forge_level(
-    &mut self,
-    level: u8,
-  ) -> Result<(), error::Error> {
-    self.held = self.held.with_forge_level(level)?;
-    Ok(())
+  /// Changes every item in the stack in the same way.
+  pub(crate) const fn set_held(&mut self, held: held::HeldItem) {
+    self.held = held;
   }
 }
 

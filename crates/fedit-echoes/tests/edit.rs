@@ -12,8 +12,10 @@ use fedit_echoes::Edit;
 use fedit_echoes::Error;
 use fedit_echoes::Group;
 use fedit_echoes::Marks;
+use fedit_echoes::PlayTime;
 use fedit_echoes::Rule;
 use fedit_echoes::Save;
+use fedit_echoes::StatKind;
 use fedit_echoes::UnitEdit;
 use fedit_echoes::UnitId;
 
@@ -43,12 +45,18 @@ fn sample() -> synthetic::Save {
     learned: vec![11, 12],
     learning: vec![(13, 14)],
     item: Some(item),
+    gained: [3, 2, 1, 0, 0, 0, 0, 0],
+    current_hp: 25,
+    battles: 7,
+    victories: 6,
     ..Default::default()
   };
   let second = synthetic::Unit {
     army: 2,
     level: 20,
     exp: 99,
+    gained: [30, 0, 0, 0, 0, 0, 0, 0],
+    current_hp: 52,
     ..Default::default()
   };
   synthetic::Save {
@@ -157,6 +165,9 @@ fn each_edit_changes_only_what_it_names() {
   let campaign = |offset: usize| ("2RSU".to_string(), offset);
   let tinu = |offset: usize| ("TINU".to_string(), offset);
   let header = |offset: usize| ("header".to_string(), offset);
+  // The unit has two arts, learns a third, holds an item and is on the map.
+  let arts = 0x31 + (1 + 2 * 8) + 2 + (2 + 9);
+  let record = FIRST_UNIT + arts + (2 + 12) + 2 + 0x18 + 0x36;
   for (edit, expected) in [
     (
       Edit::Difficulty(Difficulty::Normal),
@@ -170,6 +181,16 @@ fn each_edit_changes_only_what_it_names() {
     ),
     (unit(0, UnitEdit::Level(20)), vec![tinu(FIRST_UNIT + 1)]),
     (unit(0, UnitEdit::Exp(99)), vec![tinu(FIRST_UNIT + 2)]),
+    (
+      Edit::PlayTime(PlayTime::from_frames(0x0102)),
+      vec![header(0x05), header(0x06), campaign(5), campaign(6)],
+    ),
+    (unit(0, UnitEdit::Battles(8)), vec![tinu(record + 6)]),
+    (
+      unit(0, UnitEdit::Battles(0x0101)),
+      vec![tinu(record + 6), tinu(record + 7)],
+    ),
+    (unit(0, UnitEdit::Victories(5)), vec![tinu(record + 8)]),
   ] {
     let mut save = open(&sample());
     let applied = save
@@ -282,6 +303,10 @@ fn values_past_a_limit_are_refused() {
     (unit(0, UnitEdit::Level(0)), Rule::LevelLimit),
     (unit(0, UnitEdit::Level(21)), Rule::LevelLimit),
     (unit(0, UnitEdit::Exp(100)), Rule::ExpLimit),
+    (
+      Edit::PlayTime(PlayTime::from_secs(3_600_000)),
+      Rule::PlayTimeLimit,
+    ),
   ] {
     let mut save = open(&sample());
     let broken = broken_rules(&mut save, slice::from_ref(&edit));
@@ -337,9 +362,15 @@ fn problems_from_before_do_not_stop_edits() {
   built.groups[0].1[0].level = 99;
   let mut container = built.container();
   container.preview[0x0F] = 0;
+  container.preview[0x05] += 1;
   let mut save = Save::from_container(&container).expect("save opens");
   let rules: Vec<Rule> = save.problems().iter().map(|p| p.rule).collect();
-  let expected = [Rule::HeaderMatches, Rule::MarksLimit, Rule::LevelLimit];
+  let expected = [
+    Rule::HeaderMatches,
+    Rule::HeaderMatches,
+    Rule::MarksLimit,
+    Rule::LevelLimit,
+  ];
   assert_eq!(rules, expected, "everything is listed");
   let problems = save.problems();
   assert!(
@@ -354,5 +385,84 @@ fn problems_from_before_do_not_stop_edits() {
   save
     .edit(|draft| draft.make(&Edit::Difficulty(Difficulty::Hard)))
     .expect("an edit writes both copies");
+  assert_eq!(save.problems().len(), 3, "the difficulty matches now");
+  let time = save.play_time();
+  save
+    .edit(|draft| draft.make(&Edit::PlayTime(time)))
+    .expect("that one does too");
   assert_eq!(save.problems().len(), 2, "the header matches now");
+}
+
+#[test]
+fn points_gained_in_hp_change_the_current_hp() {
+  // The first unit has 25 HP with 3 points gained, and the second 52 with 30.
+  for (place, points, hp) in [
+    (0, 3, 25),
+    (0, 10, 32),
+    (0, 0, 22),
+    (0, 52, 52),
+    (1, 52, 52),
+    (1, 0, 22),
+  ] {
+    let mut save = open(&sample());
+    let applied = save
+      .edit(|draft| draft.unit(UNITS[place])?.set_growth(StatKind::Hp, points))
+      .expect("allowed");
+    let raised = points > [3, 30][place];
+    assert_eq!(applied.warnings.len(), usize::from(raised), "{applied:?}");
+    let unit = save.unit(UNITS[place]).expect("still there");
+    let gained = i8::try_from(points).expect("few points");
+    assert_eq!(unit.gained_stats().hp, gained, "points gained");
+    assert_eq!(unit.current_hp(), hp, "{points} for unit {place}");
+  }
+}
+
+#[test]
+fn points_gained_have_a_limit_and_a_warning() {
+  let mut save = open(&sample());
+  let raise = [
+    unit(0, UnitEdit::Growth(StatKind::Speed, 9)),
+    unit(0, UnitEdit::Growth(StatKind::Attack, 1)),
+    unit(0, UnitEdit::Growth(StatKind::Movement, 1)),
+  ];
+  let applied = save.edit(|draft| draft.make_all(&raise)).expect("allowed");
+  assert_eq!(applied.warnings.len(), 1, "one for the unit: {applied:?}");
+  let warning = &applied.warnings[0];
+  assert_eq!(warning.rule, Rule::StatCap, "{warning:?}");
+  assert!(
+    warning.detail.starts_with("Speed, Movement may"),
+    "{warning:?}"
+  );
+  let gained = save.unit(UNITS[0]).expect("still there").gained_stats();
+  let found = StatKind::ALL.map(|stat| gained.get(stat));
+  assert_eq!(found, [3, 1, 1, 9, 0, 0, 0, 1], "only those changed");
+
+  let too_high = unit(0, UnitEdit::Growth(StatKind::Luck, 53));
+  let broken = broken_rules(&mut save, slice::from_ref(&too_high));
+  assert_eq!(broken, [Rule::StatLimit], "nobody can use that many");
+  save
+    .edit_with_fixes(|draft| draft.make(&too_high))
+    .expect("can be fixed");
+  let gained = save.unit(UNITS[0]).expect("still there").gained_stats();
+  assert_eq!(gained.luck, 52, "the limit");
+
+  let no_place = save
+    .edit(|draft| draft.make(&unit(0, UnitEdit::Growth(StatKind::Luck, 128))));
+  assert!(
+    matches!(no_place, Err(Error::TooManyPoints { points: 128, .. })),
+    "more than fit: {no_place:?}"
+  );
+}
+
+#[test]
+fn winning_more_than_fighting_is_only_a_warning() {
+  let mut save = open(&sample());
+  let edit = unit(0, UnitEdit::Victories(8));
+  let applied = save.edit(|draft| draft.make(&edit)).expect("allowed");
+  assert_eq!(applied.warnings.len(), 1, "8 of 7 battles: {applied:?}");
+  assert_eq!(applied.warnings[0].rule, Rule::Victories, "{applied:?}");
+  let mut save = open(&sample());
+  let edits = [edit, unit(0, UnitEdit::Battles(8))];
+  let applied = save.edit(|draft| draft.make_all(&edits)).expect("allowed");
+  assert_eq!(applied.warnings, [], "8 of 8 battles");
 }

@@ -509,7 +509,7 @@ fn a_weapon_the_class_cannot_use_is_unequipped() {
     .expect("it can be unequipped");
   assert_eq!(applied.fixed.len(), 1, "{applied:?}");
   let fix = &applied.fixed[0].fixes[0];
-  assert_eq!(fix.edit, edit(UnitEdit::Unequip), "the fix");
+  assert_eq!(fix.edit, edit(UnitEdit::Equip(None)), "the fix");
   let [sword, lance, ..] = only(&save).inventory();
   let sword = sword.expect("he still carries it");
   assert!(!sword.is_equipped(), "but not in hand");
@@ -521,7 +521,7 @@ fn a_weapon_the_class_cannot_use_is_unequipped() {
   let mut save = open(silas());
   let applied = save.edit(|draft| {
     let mut silas = draft.unit(UnitId::camp(0))?;
-    silas.unequip();
+    silas.equip(None)?;
     silas.set_class(Class::KnightMale);
     Ok(())
   });

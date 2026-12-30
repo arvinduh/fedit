@@ -302,6 +302,11 @@ impl Campaign {
     bytes
   }
 
+  /// Sets the play time.
+  pub(crate) const fn set_play_time(&mut self, time: fedit_save::PlayTime) {
+    self.frames = time.frames();
+  }
+
   /// Sets the difficulty.
   pub(crate) const fn set_difficulty(&mut self, difficulty: Difficulty) {
     self.difficulty = difficulty;

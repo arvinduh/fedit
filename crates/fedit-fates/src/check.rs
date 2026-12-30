@@ -10,13 +10,12 @@
 
 use std::collections;
 
+use fedit_save::PlayTime;
 use fedit_save::problem;
 
 use crate::campaign;
 use crate::campaign::Difficulty;
 use crate::campaign::Mode;
-use crate::character::Character;
-use crate::class::Class;
 use crate::convoy;
 use crate::convoy::ConvoyItem;
 use crate::edit::ConvoyEdit;
@@ -25,12 +24,17 @@ use crate::edit::UnitEdit;
 use crate::held::HeldItem;
 use crate::item::Item;
 use crate::item::Restriction;
+use crate::item::WeaponKind;
 use crate::roster::Group;
 use crate::roster::UnitId;
 use crate::save::Save;
+use crate::skill::Skill;
 use crate::skill::SkillId;
-use crate::unit::Origin;
+use crate::stat;
+use crate::stat::StatKind;
+use crate::unit;
 use crate::unit::Unit;
+use crate::weapon_name;
 
 /// Highest experience a unit can have before it gains a level.
 const MAX_EXP: u8 = 99;
@@ -45,6 +49,8 @@ pub enum Rule {
   ReadsBack,
   /// The file select header says the same as the campaign.
   HeaderMatches,
+  /// The play time is one the game can show.
+  PlayTimeLimit,
   /// The gold is an amount the game lets the player hold.
   GoldLimit,
   /// Phoenix mode is only for Normal difficulty.
@@ -59,6 +65,16 @@ pub enum Rule {
   LevelLimit,
   /// The experience is below that of the next level, and 0 at the level limit.
   ExpLimit,
+  /// The points gained in a stat are no more than any class could use.
+  StatLimit,
+  /// Stats are within the class's caps, which fedit can't check.
+  StatCap,
+  /// Weapon experience is between that of rank E and that of rank S.
+  WeaponRank,
+  /// A unit hasn't won more battles than it fought.
+  Victories,
+  /// Edits only teach skills that playable units can learn.
+  SkillAllowed,
   /// Equipped skills have been learned.
   SkillLearned,
   /// No skill is equipped twice.
@@ -67,7 +83,13 @@ pub enum Rule {
   SkillGap,
   /// The forge level is one the smithy can reach.
   ForgeLimit,
-  /// The unit can use the weapon it has equipped.
+  /// An item has no more uses left than a new one, and at least one.
+  UsesLimit,
+  /// A custom name is one the game could have stored, and is on a forged weapon.
+  WeaponName,
+  /// The save has no more custom names than the game is known to store.
+  WeaponNameCount,
+  /// The unit can use the weapon it has equipped, and only has one equipped.
   EquippedItem,
   /// Only units with the army carry items.
   ItemsWithArmy,
@@ -104,13 +126,19 @@ pub(crate) fn find(save: &Save) -> Vec<Problem> {
     problems.extend(class(save, unit, id, &name));
     problems.extend(level(unit, id, &name));
     problems.extend(exp(unit, id, &name));
+    problems.extend(growth(unit, id, &name));
+    problems.extend(stat_caps(save, unit, id, &name));
+    problems.extend(weapon_exp(unit, id, &name));
+    problems.extend(victories(unit, &name));
+    problems.extend(taught(save, unit, id, &name));
     problems.extend(skills(unit, id, &name));
-    problems.extend(equipped_item(unit, id, &name));
-    problems.extend(forge_levels(unit, id, &name));
+    problems.extend(equipped_item(save, unit, id, &name));
+    problems.extend(item_states(save, unit, id, &name));
     problems.extend(items_away(unit, id, &name));
   }
   problems.extend(stacks(save));
   problems.extend(convoy_total(save));
+  problems.extend(name_count(save));
   problems.extend(item_counts(save));
   problems
 }
@@ -136,6 +164,13 @@ fn campaign(save: &Save) -> Vec<Problem> {
       Some(edit) => problem.with_fix("use the campaign's", edit),
       None => problem,
     });
+  }
+  let (time, max) = (save.play_time(), PlayTime::MAX);
+  if time > max {
+    let detail = format!("{time} is more than the limit of {max}");
+    let problem = Problem::block(Rule::PlayTimeLimit, "play time", detail);
+    problems
+      .push(problem.with_fix(format!("set it to {max}"), Edit::PlayTime(max)));
   }
   let (gold, max) = (save.gold(), campaign::MAX_GOLD);
   if gold > max {
@@ -186,48 +221,10 @@ fn class(save: &Save, unit: &Unit, id: UnitId, name: &str) -> Option<Problem> {
       UnitEdit::Class(right),
     ));
   }
-  (!is_usual(class, unit)).then(|| {
+  (!unit.is_usual_class(class)).then(|| {
     let detail = format!("doesn't normally have the {class} class");
     Problem::warn(Rule::ClassUsual, name, detail)
   })
-}
-
-/// Returns whether a unit can have a class through normal play.
-///
-/// Only covers the classes that nobody can get from a friend or partner.
-/// Children can inherit most of them. A character without a known name always
-/// passes.
-///
-/// See <https://serenesforest.net/fire-emblem-fates/hoshidan-classes/class-changing/>.
-fn is_usual(class: Class, unit: &Unit) -> bool {
-  let Some(character) = unit.character().known() else {
-    return true;
-  };
-  let is_child = matches!(unit.origin(), Origin::Child(_));
-  match class {
-    Class::Songstress => character == Character::Azura,
-    Class::NohrPrince
-    | Class::NohrPrincess
-    | Class::NohrNobleMale
-    | Class::NohrNobleFemale
-    | Class::HoshidoNobleMale
-    | Class::HoshidoNobleFemale => {
-      let corrin = [Character::CorrinMale, Character::CorrinFemale];
-      is_child || corrin.contains(&character)
-    }
-    Class::KitsuneMale
-    | Class::KitsuneFemale
-    | Class::NineTailsMale
-    | Class::NineTailsFemale => is_child || character == Character::Kaden,
-    Class::WolfskinMale
-    | Class::WolfskinFemale
-    | Class::WolfssegnerMale
-    | Class::WolfssegnerFemale => is_child || character == Character::Keaton,
-    Class::VillagerMale | Class::VillagerFemale => {
-      is_child || character == Character::Mozu
-    }
-    _ => true,
-  }
 }
 
 /// Checks that a unit's class and Eternal Seals allow its level.
@@ -276,6 +273,101 @@ fn exp(unit: &Unit, id: UnitId, name: &str) -> Option<Problem> {
   ))
 }
 
+/// Checks how many points a unit gained in each stat.
+fn growth(unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
+  let (gained, max) = (unit.gained_stats(), stat::MAX_GROWTH);
+  let too_high = StatKind::ALL.into_iter().filter_map(|stat| {
+    let points = gained.get(stat);
+    (i16::from(points) > i16::from(max)).then(|| {
+      unit_problem(
+        Rule::StatLimit,
+        (id, name),
+        format!("{points} points in {stat} are more than the limit of {max}"),
+        format!("make it {max}"),
+        UnitEdit::Growth(stat, max),
+      )
+    })
+  });
+  too_high.collect()
+}
+
+/// Warns if an edit raised stats, whose caps can't be checked.
+fn stat_caps(
+  save: &Save,
+  unit: &Unit,
+  id: UnitId,
+  name: &str,
+) -> Option<Problem> {
+  let before = save.opened().unit(id)?.gained_stats();
+  let now = unit.gained_stats();
+  let raised = StatKind::ALL.into_iter();
+  let raised = raised.filter(|&stat| now.get(stat) > before.get(stat));
+  let raised: Vec<String> = raised.map(|stat| stat.to_string()).collect();
+  (!raised.is_empty()).then(|| {
+    let raised = raised.join(", ");
+    let detail =
+      format!("{raised} may now be above the cap, which fedit can't check");
+    Problem::warn(Rule::StatCap, name, detail)
+  })
+}
+
+/// Checks a unit's experience with each kind of weapon.
+fn weapon_exp(unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
+  let all = unit.weapon_exp();
+  // The last kind shares its experience with the one before it.
+  let kinds = WeaponKind::ALL.into_iter();
+  let kinds = kinds.filter(|kind| *kind != WeaponKind::Beaststone);
+  let (min, max) = (unit::MIN_WEAPON_EXP, unit::MAX_WEAPON_EXP);
+  let wrong = kinds.filter_map(|kind| {
+    let exp = all.get(kind);
+    let target = exp.clamp(min, max);
+    (exp != target).then(|| {
+      unit_problem(
+        Rule::WeaponRank,
+        (id, name),
+        format!("{exp} {kind} experience is not between {min} and {max}"),
+        format!("set it to {target}"),
+        UnitEdit::WeaponExp(kind, target),
+      )
+    })
+  });
+  wrong.collect()
+}
+
+/// Warns if a unit won more battles than it fought.
+fn victories(unit: &Unit, name: &str) -> Option<Problem> {
+  let (battles, victories) = (unit.battles(), unit.victories());
+  (victories > battles).then(|| {
+    let detail = format!("won {victories} battles, but only fought {battles}");
+    Problem::warn(Rule::Victories, name, detail)
+  })
+}
+
+/// Checks that edits only teach skills that playable units can learn.
+fn taught(save: &Save, unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
+  let before = save.opened().unit(id);
+  let before: Vec<SkillId> =
+    before.into_iter().flat_map(Unit::learned_skills).collect();
+  let new = unit
+    .learned_skills()
+    .filter(|skill| !before.contains(skill));
+  let refused = new.filter_map(|skill| {
+    let detail = match skill.known().map(Skill::can_be_taught) {
+      Some(true) => return None,
+      Some(false) => format!("{skill} is not a skill for playable units"),
+      None => format!("fedit doesn't know skill {skill}"),
+    };
+    Some(unit_problem(
+      Rule::SkillAllowed,
+      (id, name),
+      detail,
+      "don't teach it",
+      UnitEdit::Forget(skill),
+    ))
+  });
+  refused.collect()
+}
+
 /// Checks a unit's equipped skills.
 fn skills(unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
   let slots = unit.equipped_skills();
@@ -317,38 +409,142 @@ fn skills(unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
   problems.collect()
 }
 
-/// Checks that a unit's class can use what it has equipped.
-fn equipped_item(unit: &Unit, id: UnitId, name: &str) -> Option<Problem> {
-  let class = unit.class().known()?;
-  let equipped = unit.inventory().into_iter().flatten();
-  let mut equipped = equipped.filter(HeldItem::is_equipped);
-  let unusable = equipped.find(|held| {
-    let kind = held.item().known().and_then(Item::weapon_kind);
-    !kind.is_some_and(|kind| class.can_use(kind))
-  })?;
-  Some(unit_problem(
-    Rule::EquippedItem,
-    (id, name),
-    format!("{class} can't use {}, which is equipped", unusable.item()),
-    "unequip it",
-    UnitEdit::Unequip,
-  ))
+/// Returns the items that a unit has equipped.
+fn equipped(unit: &Unit) -> impl Iterator<Item = HeldItem> {
+  let items = unit.inventory().into_iter().flatten();
+  items.filter(HeldItem::is_equipped)
 }
 
-/// Checks how far a unit's weapons are forged.
-fn forge_levels(unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
+/// Checks what a unit has equipped.
+fn equipped_item(
+  save: &Save,
+  unit: &Unit,
+  id: UnitId,
+  name: &str,
+) -> Option<Problem> {
+  let class = unit.class().known()?;
+  let refused = |detail| {
+    let edit = UnitEdit::Equip(None);
+    unit_problem(Rule::EquippedItem, (id, name), detail, "unequip it", edit)
+  };
+  for held in equipped(unit) {
+    let (item, kind) = (held.item(), held.item().known());
+    match kind.and_then(Item::weapon_kind) {
+      Some(WeaponKind::Staff) => {
+        return Some(refused(format!(
+          "{item} is a staff, which isn't equipped"
+        )));
+      }
+      Some(kind) if class.can_use(kind) => {}
+      _ => {
+        let detail = format!("{class} can't use {item}, which is equipped");
+        return Some(refused(detail));
+      }
+    }
+  }
+  let mut held = equipped(unit);
+  let first = held.next()?.item();
+  if held.next().is_some() {
+    let detail = "more than one item is equipped".to_string();
+    return Some(refused(detail));
+  }
+  let before = save.opened().unit(id)?;
+  let is_new = !equipped(before).any(|held| held.item() == first);
+  is_new.then(|| {
+    let detail = format!(
+      "{first} is equipped now, and fedit can't check whether their weapon \
+       rank is high enough"
+    );
+    Problem::warn(Rule::EquippedItem, name, detail)
+  })
+}
+
+/// Checks the forge level, uses and custom name of each item a unit carries.
+fn item_states(
+  save: &Save,
+  unit: &Unit,
+  id: UnitId,
+  name: &str,
+) -> Vec<Problem> {
+  let mut problems = Vec::new();
   let slots = unit.inventory().into_iter().enumerate();
-  let problems = slots.filter_map(|(slot, carried)| {
-    let (detail, level) = forge_level(carried?)?;
-    Some(unit_problem(
-      Rule::ForgeLimit,
-      (id, name),
-      detail,
-      format!("make it +{level}"),
-      UnitEdit::Forge { slot, level },
-    ))
-  });
-  problems.collect()
+  let carried = slots.filter_map(|(slot, held)| Some((slot, held?)));
+  for (slot, held) in carried {
+    let refused = |rule, detail, fix, edit| {
+      unit_problem(rule, (id, name), detail, fix, edit)
+    };
+    problems.extend(forge_level(held).map(|(detail, level)| {
+      let edit = UnitEdit::Forge { slot, level };
+      refused(Rule::ForgeLimit, detail, format!("make it +{level}"), edit)
+    }));
+    problems.extend(uses(held).map(|(detail, uses)| {
+      let edit = UnitEdit::Uses { slot, uses };
+      refused(Rule::UsesLimit, detail, format!("make it {uses}"), edit)
+    }));
+    problems.extend(weapon_name(save, held).map(|(detail, fix, name)| {
+      let edit = UnitEdit::WeaponName { slot, name };
+      refused(Rule::WeaponName, detail, fix, edit)
+    }));
+  }
+  problems
+}
+
+/// Checks how many uses one item has left.
+///
+/// Returns what is wrong, and the closest number it can have.
+fn uses(held: HeldItem) -> Option<(String, u8)> {
+  let (max, uses) = (held.full_uses()?, held.forge_or_uses());
+  let target = uses.clamp(1, max);
+  let item = held.item();
+  (uses != target).then(|| {
+    let detail = format!("{uses} uses of {item} are not between 1 and {max}");
+    (detail, target)
+  })
+}
+
+/// Checks the custom name of one item.
+///
+/// Returns what is wrong, a fix, and the name that the fix gives it.
+fn weapon_name(
+  save: &Save,
+  held: HeldItem,
+) -> Option<(String, String, Option<String>)> {
+  let name = save.weapon_name(held.name_id()?)?;
+  let item = held.item();
+  if held.forge_limit().is_some() && held.forge_or_uses() == 0 {
+    let detail = format!("{item} has a custom name, but isn't forged");
+    return Some((detail, "take the name off".to_string(), None));
+  }
+  // The game stores two bytes for each character.
+  let is_storable =
+    |character: &char| !character.is_control() && character.len_utf16() == 1;
+  let kept = name.chars().filter(is_storable);
+  let kept: String = kept.take(weapon_name::MAX_NAME_LEN).collect();
+  let kept = kept.trim().to_string();
+  if kept == name && !name.is_empty() {
+    return None;
+  }
+  let max = weapon_name::MAX_NAME_LEN;
+  let detail = format!(
+    "the custom name of {item} isn't 1 to {max} characters that the game can \
+     store"
+  );
+  if kept.is_empty() {
+    return Some((detail, "take the name off".to_string(), None));
+  }
+  Some((detail, format!("call it \"{kept}\""), Some(kept)))
+}
+
+/// Warns if there are more custom names than in any known save.
+fn name_count(save: &Save) -> Option<Problem> {
+  let (count, most) = (save.weapon_names().len(), weapon_name::MOST_NAMES);
+  (count > most).then(|| {
+    let detail = format!(
+      "{count} are more than the {most} in any known save, so the game may \
+       not have room for them"
+    );
+    Problem::warn(Rule::WeaponNameCount, "custom names", detail)
+  })
 }
 
 /// Checks how far one weapon is forged.
@@ -394,11 +590,22 @@ fn stacks(save: &Save) -> Vec<Problem> {
       (None, _) | (_, 0) => format!("{item} (Convoy)"),
       (_, level) => format!("{item} +{level} (Convoy)"),
     };
-    if let Some((detail, level)) = forge_level(held) {
-      let edit = Edit::Convoy(ConvoyEdit::Forge { entry, level });
-      let problem = Problem::block(Rule::ForgeLimit, &name, detail);
-      problems.push(problem.with_fix(format!("make it +{level}"), edit));
-    }
+    let refused = |rule, detail: String, fix: String, edit| {
+      let problem = Problem::block(rule, &name, detail);
+      problem.with_fix(fix, Edit::Convoy(edit))
+    };
+    problems.extend(forge_level(held).map(|(detail, level)| {
+      let edit = ConvoyEdit::Forge { entry, level };
+      refused(Rule::ForgeLimit, detail, format!("make it +{level}"), edit)
+    }));
+    problems.extend(uses(held).map(|(detail, uses)| {
+      let edit = ConvoyEdit::Uses { entry, uses };
+      refused(Rule::UsesLimit, detail, format!("make it {uses}"), edit)
+    }));
+    problems.extend(weapon_name(save, held).map(|(detail, fix, name)| {
+      let edit = ConvoyEdit::WeaponName { entry, name };
+      refused(Rule::WeaponName, detail, fix, edit)
+    }));
     let (quantity, max) = (stack.quantity(), convoy::MAX_QUANTITY);
     if quantity > max {
       let detail = format!("{quantity} is more than a stack's limit of {max}");

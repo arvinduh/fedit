@@ -16,10 +16,13 @@ use fedit_fates::Group;
 use fedit_fates::HeldItem;
 use fedit_fates::Item;
 use fedit_fates::Mode;
+use fedit_fates::PlayTime;
 use fedit_fates::Rule;
 use fedit_fates::Save;
+use fedit_fates::StatKind;
 use fedit_fates::UnitEdit;
 use fedit_fates::UnitId;
+use fedit_fates::WeaponKind;
 use fedit_fates::skill::SkillId;
 
 mod synthetic;
@@ -51,6 +54,8 @@ fn sample() -> synthetic::Save {
       (Item::Yato.id().0, 0, 0),
     ],
     supports: vec![7, 8, 9],
+    battles: 40,
+    victories: 38,
     ..Default::default()
   };
   let avatar = synthetic::Unit {
@@ -188,6 +193,9 @@ fn a_save_without_edits_is_written_as_it_was() {
 fn each_edit_changes_only_what_it_names() {
   let main = FIRST_UNIT;
   let (inventory, second) = (main + 0x63, main + 0x59 + 2);
+  // The unit has three support bytes, and is on the map.
+  let learned = inventory + 25 + 1 + 3 + 0x46;
+  let record = learned + 0x14 + 0x36;
   let resu = |offset: usize| ("RESU".to_string(), TAIL + offset);
   let tinu = |offset: usize| ("TINU".to_string(), offset);
   let header = |offset: usize| ("header".to_string(), offset);
@@ -211,7 +219,40 @@ fn each_edit_changes_only_what_it_names() {
       unit(0, UnitEdit::Forge { slot: 0, level: 7 }),
       vec![tinu(inventory + 4)],
     ),
-    (unit(0, UnitEdit::Unequip), vec![tinu(inventory + 4)]),
+    (unit(0, UnitEdit::Equip(None)), vec![tinu(inventory + 4)]),
+    (unit(0, UnitEdit::Equip(Some(0))), vec![]),
+    (
+      unit(0, UnitEdit::Uses { slot: 1, uses: 3 }),
+      vec![tinu(inventory + 9)],
+    ),
+    (
+      Edit::PlayTime(PlayTime::from_frames(123_457)),
+      vec![header(0x01), ("RESU".to_string(), 5)],
+    ),
+    (
+      unit(0, UnitEdit::WeaponExp(WeaponKind::Bow, 21)),
+      vec![tinu(main + 0x43)],
+    ),
+    (
+      unit(0, UnitEdit::WeaponExp(WeaponKind::Beaststone, 251)),
+      vec![tinu(main + 0x46)],
+    ),
+    (unit(0, UnitEdit::Battles(41)), vec![tinu(record + 0x0A)]),
+    (
+      unit(0, UnitEdit::Battles(0x0101)),
+      vec![tinu(record + 0x0A), tinu(record + 0x0B)],
+    ),
+    (unit(0, UnitEdit::Victories(39)), vec![tinu(record + 0x0C)]),
+    // Bits 1 to 6 of the first byte are set, and skill 9 is bit 1 of the next.
+    (
+      unit(0, UnitEdit::Learn(SkillId(9))),
+      vec![tinu(learned + 1)],
+    ),
+    (unit(0, UnitEdit::Forget(SkillId(6))), vec![tinu(learned)]),
+    (
+      unit(0, UnitEdit::Forget(SkillId(3))),
+      vec![tinu(second), tinu(learned)],
+    ),
     (
       unit(0, UnitEdit::Class(Class::PaladinMale)),
       vec![tinu(main + 0x0F), tinu(main + 0x47)],
@@ -554,7 +595,7 @@ impl Dice {
       u8::try_from(dice.roll(sides)).expect("at most 256 sides")
     };
     let place = usize::from(self.roll(5));
-    match self.roll(16) {
+    match self.roll(24) {
       0 => Edit::Gold(u32::from(self.roll(1100)) * 1000),
       1 => Edit::Difficulty(Difficulty::ALL[usize::from(self.roll(3))]),
       2 => Edit::Mode(Mode::ALL[usize::from(self.roll(3))]),
@@ -573,13 +614,44 @@ impl Dice {
       9 | 10 => Edit::Convoy(self.convoy_edit()),
       11 | 12 => unit(place, UnitEdit::Class(self.class())),
       13 => unit(place, UnitEdit::Promote(self.class())),
-      14 => unit(place, UnitEdit::Unequip),
+      14 => unit(place, UnitEdit::Equip(None)),
+      15 => {
+        let slot = usize::from(self.roll(6));
+        unit(place, UnitEdit::Equip(Some(slot)))
+      }
+      16 | 17 => {
+        let stat = StatKind::ALL[usize::from(self.roll(8))];
+        unit(place, UnitEdit::Growth(stat, byte(self, 140)))
+      }
+      18 => {
+        let kind = WeaponKind::ALL[usize::from(self.roll(9))];
+        unit(place, UnitEdit::WeaponExp(kind, byte(self, 256)))
+      }
+      19 => unit(place, UnitEdit::Learn(SkillId(self.roll(180)))),
+      20 => unit(place, UnitEdit::Forget(SkillId(self.roll(9)))),
+      21 => {
+        let slot = usize::from(self.roll(6));
+        let uses = byte(self, 30);
+        unit(place, UnitEdit::Uses { slot, uses })
+      }
+      22 => {
+        let slot = usize::from(self.roll(6));
+        let name = self.name();
+        unit(place, UnitEdit::WeaponName { slot, name })
+      }
       _ => {
         let slot = usize::from(self.roll(6));
         let level = byte(self, 10);
         unit(place, UnitEdit::Forge { slot, level })
       }
     }
+  }
+
+  /// Returns a name for a weapon, valid or not, or none.
+  fn name(&mut self) -> Option<String> {
+    let names = ["Fang", "Fang", "", "A name that is too long", "Tab\t", "\0"];
+    let name = names.get(usize::from(self.roll(8)));
+    name.map(ToString::to_string)
   }
 
   /// Returns any class, which can be one for enemies or the other gender.
@@ -602,8 +674,16 @@ impl Dice {
     let number = |dice: &mut Self, sides| {
       u8::try_from(dice.roll(sides)).expect("at most 256 sides")
     };
-    match self.roll(6) {
+    match self.roll(8) {
       0 => ConvoyEdit::Remove { entry },
+      3 => ConvoyEdit::Uses {
+        entry,
+        uses: number(self, 30),
+      },
+      4 => ConvoyEdit::WeaponName {
+        entry,
+        name: self.name(),
+      },
       1 => ConvoyEdit::Forge {
         entry,
         level: number(self, 9),
@@ -621,7 +701,9 @@ impl Dice {
 fn check_hp(save: &Save) {
   for ((id, unit), own) in save.units().zip(OWN_HP) {
     let class = unit.class().known().expect("a class with a name");
-    let max = (own + class.base_hp()).min(class.max_hp());
+    let gained = unit.gained_stats().hp;
+    let gained = u8::try_from(gained).expect("nobody lost any");
+    let max = (own + class.base_hp() + gained).min(class.max_hp());
     let hp_plus_5 = Some(SkillId(1));
     let has_skill = unit.equipped_skills().contains(&hp_plus_5);
     let max = if has_skill { max + 5 } else { max };
@@ -634,7 +716,7 @@ fn check_hp(save: &Save) {
 fn no_run_of_edits_leads_to_an_invalid_save() {
   let mut dice = Dice(0x5EED);
   let (mut accepted, mut refused) = (0, 0);
-  for _ in 0..80 {
+  for _ in 0..160 {
     let mut save = open(&sample());
     for _ in 0..40 {
       let edits: Vec<Edit> = (0..=dice.roll(2)).map(|_| dice.edit()).collect();
@@ -654,7 +736,9 @@ fn no_run_of_edits_leads_to_an_invalid_save() {
         Save::from_container(&save.container().expect("save builds"));
       let reopened = reopened.expect("an edited save opens");
       let mut problems = reopened.problems();
-      problems.retain(|problem| problem.rule != Rule::ClassUsual);
+      // These are the warnings that don't go away.
+      let lasting = [Rule::ClassUsual, Rule::Victories, Rule::WeaponNameCount];
+      problems.retain(|problem| !lasting.contains(&problem.rule));
       assert_eq!(problems, [], "after {edits:?}");
       check_hp(&reopened);
     }

@@ -7,6 +7,8 @@
 
 use std::ops;
 
+use fedit_save;
+
 use crate::campaign;
 use crate::class;
 use crate::convoy;
@@ -15,9 +17,11 @@ use crate::edit::Edit;
 use crate::edit::UnitEdit;
 use crate::error;
 use crate::held;
+use crate::item;
 use crate::roster::UnitId;
 use crate::save::Save;
 use crate::skill;
+use crate::stat;
 use crate::unit;
 
 /// A copy of a save that can be changed.
@@ -46,6 +50,12 @@ impl ops::Deref for Draft<'_> {
 }
 
 impl Draft<'_> {
+  /// Sets the play time, up to 999:59:59.
+  pub fn set_play_time(&mut self, time: fedit_save::PlayTime) {
+    self.save.preview.set_play_time(time);
+    self.save.campaign.set_play_time(time);
+  }
+
   /// Sets the gold held, up to 999,999.
   pub fn set_gold(&mut self, gold: u32) {
     self.save.campaign.set_gold(gold);
@@ -101,6 +111,7 @@ impl Draft<'_> {
   /// Fails if there is no place for the change.
   pub fn make(&mut self, edit: &Edit) -> Result<(), error::Error> {
     match *edit {
+      Edit::PlayTime(time) => self.set_play_time(time),
       Edit::Gold(gold) => self.set_gold(gold),
       Edit::Difficulty(difficulty) => self.set_difficulty(difficulty),
       Edit::Mode(mode) => self.set_mode(mode),
@@ -190,6 +201,83 @@ impl UnitDraft<'_> {
     self.unit_mut().set_exp(exp);
   }
 
+  /// Sets the points gained in a stat, up to 80.
+  ///
+  /// The game adds the character's and class's own stats to them, and stops at
+  /// the class's cap. Those aren't in the save, so raising the points gives a
+  /// warning that the total can't be checked. The current HP changes with the
+  /// points in HP.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`error::Error::TooManyPoints`] above 127, the most that a save can
+  /// store.
+  pub fn set_growth(
+    &mut self,
+    stat: stat::StatKind,
+    points: u8,
+  ) -> Result<(), error::Error> {
+    let stored = i8::try_from(points);
+    let stored =
+      stored.map_err(|_| error::Error::TooManyPoints { stat, points })?;
+    self.unit_mut().set_growth(stat, stored);
+    Ok(())
+  }
+
+  /// Sets the experience with a kind of weapon, from 1 to 251.
+  ///
+  /// Rank D starts at 21, C at 51, B at 96, A at 161 and S at 251. The class
+  /// decides which of the ranks count. Dragonstones and beaststones share their
+  /// experience.
+  pub fn set_weapon_exp(&mut self, kind: item::WeaponKind, exp: u8) {
+    self.unit_mut().set_weapon_exp(kind, exp);
+  }
+
+  /// Sets the number of battles fought.
+  pub fn set_battles(&mut self, battles: u16) {
+    self.unit_mut().set_battles(battles);
+  }
+
+  /// Sets the number of battles won.
+  pub fn set_victories(&mut self, victories: u16) {
+    self.unit_mut().set_victories(victories);
+  }
+
+  /// Adds a skill to those the unit has learned.
+  ///
+  /// Those that only enemies have are refused, see
+  /// [`skill::Skill::can_be_taught`].
+  ///
+  /// # Errors
+  ///
+  /// Fails if the save has no place for it. That goes for skill 0, which stands
+  /// for an empty slot, and for the skills that belong to one character.
+  pub fn learn(
+    &mut self,
+    skill: impl Into<skill::SkillId>,
+  ) -> Result<(), error::Error> {
+    let skill = skill.into();
+    if skill == skill::SkillId::EMPTY {
+      return Err(error::Error::NotASkill);
+    }
+    if !self.unit_mut().set_learned(skill, true) {
+      return Err(error::Error::PersonalSkill { skill });
+    }
+    Ok(())
+  }
+
+  /// Removes a skill from those the unit has learned, and unequips it.
+  pub fn forget(&mut self, skill: impl Into<skill::SkillId>) {
+    let skill = skill.into();
+    let slots = self.equipped_skills();
+    let unit = self.unit_mut();
+    if unit.set_learned(skill, false) && slots.contains(&Some(skill)) {
+      let kept = slots.into_iter().flatten().filter(|own| *own != skill);
+      // This can't fail, because fewer skills than before fit too.
+      unit.set_equipped_skills(&kept.collect::<Vec<_>>());
+    }
+  }
+
   /// Replaces the equipped skills with up to five that the unit has learned.
   ///
   /// # Errors
@@ -253,10 +341,71 @@ impl UnitDraft<'_> {
     Ok(item.unequipped())
   }
 
-  /// Unequips the weapon that the unit has equipped, if any. It stays in its
-  /// slot.
-  pub fn unequip(&mut self) {
-    self.unit_mut().unequip();
+  /// Equips the weapon in a slot, or unequips everything.
+  ///
+  /// The weapon moves to the first slot, as in the game, and those before it
+  /// move down. The class has to be one that uses this kind of weapon. Whether
+  /// the unit's rank is high enough can't be checked, so that gives a warning.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`error::Error::EmptySlot`] if the slot is empty or doesn't exist.
+  pub fn equip(&mut self, slot: Option<usize>) -> Result<(), error::Error> {
+    match slot {
+      Some(slot) if !self.unit_mut().equip(slot) => {
+        let unit = self.name();
+        Err(error::Error::EmptySlot { unit, slot })
+      }
+      Some(_) => Ok(()),
+      None => {
+        self.unit_mut().unequip();
+        Ok(())
+      }
+    }
+  }
+
+  /// Returns the item in a slot, or the error that there is none.
+  fn filled(&self, slot: usize) -> Result<held::HeldItem, error::Error> {
+    let unit = self.name();
+    self
+      .item(slot)
+      .ok_or(error::Error::EmptySlot { unit, slot })
+  }
+
+  /// Sets how many uses the item in a slot has left, from 1 to as many as a new
+  /// one has.
+  ///
+  /// # Errors
+  ///
+  /// Fails if the slot is empty or doesn't exist, or if the item doesn't count
+  /// its uses, such as a weapon.
+  pub fn set_uses(
+    &mut self,
+    slot: usize,
+    uses: u8,
+  ) -> Result<(), error::Error> {
+    let item = self.filled(slot)?.with_uses(uses)?;
+    self.unit_mut().set_item(slot, item)
+  }
+
+  /// Gives the weapon in a slot a custom name of up to 15 characters, or takes
+  /// its name off.
+  ///
+  /// Only a weapon that is forged can have one. Other items that share its name
+  /// keep theirs.
+  ///
+  /// # Errors
+  ///
+  /// Fails if the slot is empty or doesn't exist, if it holds no weapon, or if
+  /// the save has no room for the name.
+  pub fn set_weapon_name<'n>(
+    &mut self,
+    slot: usize,
+    name: impl Into<Option<&'n str>>,
+  ) -> Result<(), error::Error> {
+    let item = self.filled(slot)?;
+    let item = self.save.name_item(item, name.into())?;
+    self.unit_mut().set_item(slot, item)
   }
 
   /// Sets the forge level of the weapon in a slot, up to 7.
@@ -286,13 +435,23 @@ impl UnitDraft<'_> {
       UnitEdit::Promote(class) => self.promote(class)?,
       UnitEdit::Level(level) => self.set_level(level),
       UnitEdit::Exp(exp) => self.set_exp(exp),
+      UnitEdit::Growth(stat, points) => self.set_growth(stat, points)?,
+      UnitEdit::WeaponExp(kind, exp) => self.set_weapon_exp(kind, exp),
+      UnitEdit::Battles(battles) => self.set_battles(battles),
+      UnitEdit::Victories(victories) => self.set_victories(victories),
+      UnitEdit::Learn(skill) => self.learn(skill)?,
+      UnitEdit::Forget(skill) => self.forget(skill),
       UnitEdit::Skills(ref skills) => {
         self.equip_skills(skills.iter().copied())?;
       }
       UnitEdit::Give(item) => drop(self.give(item)?),
       UnitEdit::Take { slot } => drop(self.take(slot)?),
-      UnitEdit::Unequip => self.unequip(),
+      UnitEdit::Equip(slot) => self.equip(slot)?,
+      UnitEdit::Uses { slot, uses } => self.set_uses(slot, uses)?,
       UnitEdit::Forge { slot, level } => self.forge(slot, level)?,
+      UnitEdit::WeaponName { slot, ref name } => {
+        self.set_weapon_name(slot, name.as_deref())?;
+      }
     }
     Ok(())
   }
@@ -391,7 +550,46 @@ impl ConvoyDraft<'_> {
   ///
   /// Fails if there is no such entry, or if it holds no weapons.
   pub fn forge(&mut self, entry: usize, level: u8) -> Result<(), error::Error> {
-    self.entry_mut(entry)?.set_forge_level(level)
+    let stack = self.entry_mut(entry)?;
+    stack.set_held(stack.held().with_forge_level(level)?);
+    Ok(())
+  }
+
+  /// Sets how many uses every item in an entry has left.
+  ///
+  /// What is allowed is the same as for [`UnitDraft::set_uses`], and what
+  /// happens to the entry the same as for [`Self::forge`].
+  ///
+  /// # Errors
+  ///
+  /// Fails if there is no such entry, or if its items don't count their uses.
+  pub fn set_uses(
+    &mut self,
+    entry: usize,
+    uses: u8,
+  ) -> Result<(), error::Error> {
+    let stack = self.entry_mut(entry)?;
+    stack.set_held(stack.held().with_uses(uses)?);
+    Ok(())
+  }
+
+  /// Gives every weapon in an entry a custom name, or takes it off.
+  ///
+  /// This works like [`UnitDraft::set_weapon_name`].
+  ///
+  /// # Errors
+  ///
+  /// Fails if there is no such entry, if it holds no weapons, or if the save has
+  /// no room for the name.
+  pub fn set_weapon_name<'n>(
+    &mut self,
+    entry: usize,
+    name: impl Into<Option<&'n str>>,
+  ) -> Result<(), error::Error> {
+    let held = self.entry_mut(entry)?.held();
+    let held = self.save.name_item(held, name.into())?;
+    self.entry_mut(entry)?.set_held(held);
+    Ok(())
   }
 
   /// Makes a change that is given as a value.
@@ -406,7 +604,11 @@ impl ConvoyDraft<'_> {
       ConvoyEdit::Quantity { entry, quantity } => {
         self.set_quantity(entry, quantity)
       }
+      ConvoyEdit::Uses { entry, uses } => self.set_uses(entry, uses),
       ConvoyEdit::Forge { entry, level } => self.forge(entry, level),
+      ConvoyEdit::WeaponName { entry, ref name } => {
+        self.set_weapon_name(entry, name.as_deref())
+      }
     }
   }
 }

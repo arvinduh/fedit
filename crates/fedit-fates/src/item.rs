@@ -385,6 +385,39 @@ pub enum WeaponKind {
   Beaststone,
 }
 
+impl fmt::Display for WeaponKind {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(match self {
+      Self::Sword => "Sword",
+      Self::Lance => "Lance",
+      Self::Axe => "Axe",
+      Self::Shuriken => "Shuriken",
+      Self::Bow => "Bow",
+      Self::Tome => "Tome",
+      Self::Staff => "Staff",
+      Self::Dragonstone => "Dragonstone",
+      Self::Beaststone => "Beaststone",
+    })
+  }
+}
+
+impl WeaponKind {
+  /// Every kind of weapon.
+  ///
+  /// The last two share their experience.
+  pub const ALL: [Self; 9] = [
+    Self::Sword,
+    Self::Lance,
+    Self::Axe,
+    Self::Shuriken,
+    Self::Bow,
+    Self::Tome,
+    Self::Staff,
+    Self::Dragonstone,
+    Self::Beaststone,
+  ];
+}
+
 /// Highest level a weapon can be forged to.
 pub const MAX_FORGE_LEVEL: u8 = 7;
 

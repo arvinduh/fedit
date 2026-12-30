@@ -23,12 +23,14 @@ three. Add to it when a crate gains something that another one already has.
 - **Crate root:** The types that most code needs can be imported from the root:
   `Save`, `Draft`, `UnitDraft`, `ConvoyDraft`, `Edit`, `UnitEdit`, `ConvoyEdit`,
   `UnitId`, `Group`, `Unit`, `Applied`, `Rejected`, `Problem`, `Fix`, `Rule`,
-  `Error`, `Character`, `Class`, `Item`, `HeldItem`, `Difficulty` and
-  `PlayTime`, and also `Mode` and `Skill` where the game has them.
+  `Error`, `Character`, `Class`, `Item`, `HeldItem`, `Difficulty`, `StatKind` and
+  `PlayTime`, and also `Mode`, `Skill` and `WeaponKind` where the game has them.
 - **Reading mirrors writing:** `save.gold()` goes with `draft.set_gold(..)`, and
   `unit.level()` with `unit.set_level(..)`. A draft can also be read like what it
   changes, and shows the changes so far.
-- **Verbs:** `set_*` replaces a value. `equip_skills` replaces the whole list.
+- **Verbs:** `set_*` replaces a value. `learn` and `forget` change one skill, and
+  `equip_skills` replaces the whole list. `equip` takes the slot of the weapon, or
+  `None` to unequip.
   `give` and `take` move an item to and from a unit, `add` and `remove` to and
   from storage, and `forge` changes a weapon.
 - **One name for one thing:** `Item` is a kind of item, and `HeldItem` is one that
@@ -70,6 +72,17 @@ three. Add to it when a crate gains something that another one already has.
   with `Rule::EquippedItem`, and the fix unequips it. Only the kind of weapon
   counts. The rules don't look at weapon ranks.
 
+## Stats
+
+- **Points gained:** `set_growth` sets the points a unit gained in one stat. The
+  game adds the base stats of the character and the class to them. Fates and
+  Echoes don't store the totals, so `fedit` can't show them yet.
+- **Caps:** Points that no unit can have are refused with `Rule::StatLimit`. In
+  Fates and Echoes, a cap also depends on stats `fedit` doesn't know, so raising
+  points gives the warning `Rule::StatCap`.
+- **Current HP:** In Fates and Echoes, `set_growth` changes the current HP by the
+  same amount.
+
 ## Items
 
 - **An `Item` is a new one:** `give` and `add` take a `HeldItem`, or an `Item`,
@@ -99,7 +112,8 @@ three. Add to it when a crate gains something that another one already has.
 - Awakening has a rule for the current HP. Fates can't, because it doesn't know
   what a character's own HP is. There, changing the class or the skill "HP +5"
   changes the current HP by the same amount.
-- Awakening equips and unequips items with `equip`. Fates only has `unequip`.
+- In Fates the equipped item is always the first one, so `equip` moves it there.
+  The skills there that belong to one character can't be learned or forgotten.
 - Echoes can't change classes yet.
 - Weapon experience is an array in Awakening, and a struct with a field for each
   kind in Fates.
