@@ -110,6 +110,7 @@ pub fn print_roster(
             "equipped": item.is_equipped(),
           }))
           .collect::<Vec<_>>(),
+        "boots": unit.boots(),
         "battles": unit.battles(),
         "victories": unit.victories(),
       })
@@ -190,6 +191,7 @@ pub fn unit(save: &fedit_fates::Save, unit: &unit::Unit) -> Vec<view::Field> {
         gained.resistance
       ),
     ),
+    ("Movement From Boots", unit.boots().to_string()),
     (
       "Weapon EXP",
       view::list(

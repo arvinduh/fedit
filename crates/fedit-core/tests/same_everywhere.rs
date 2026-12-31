@@ -696,6 +696,27 @@ macro_rules! more_works_in {
       }
 
       #[test]
+      fn movement_from_boots() {
+        let mut save = open();
+        let id = save.find($game::Character::$present).expect("there is one");
+        let boots = |save: &Save| save.unit(id).expect("it is there").boots();
+        save
+          .edit(|draft| {
+            draft.unit(id)?.set_boots(2);
+            Ok(())
+          })
+          .expect("one or two are fine");
+        assert_eq!(boots(&save), 2, "extra movement");
+        let change = $game::Edit::Unit(id, $game::UnitEdit::Boots(200));
+        let applied = save
+          .edit_with_fixes(|draft| draft.make(&change))
+          .expect("allowed with a fix");
+        assert_eq!(applied.fixed[0].rule, $game::Rule::BootsLimit, "too many");
+        assert_eq!(applied.fixed.len(), 1, "{applied:?}");
+        assert!(boots(&save) < 200, "the most allowed");
+      }
+
+      #[test]
       fn learning_and_forgetting() {
         let mut save = open();
         let id = save.find($game::Character::$present).expect("there is one");

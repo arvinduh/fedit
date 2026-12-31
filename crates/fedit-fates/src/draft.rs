@@ -293,6 +293,11 @@ impl UnitDraft<'_> {
     self.unit_mut().set_weapon_exp(kind, exp);
   }
 
+  /// Sets the extra movement from Boots, up to 2.
+  pub fn set_boots(&mut self, bonus: u8) {
+    self.unit_mut().set_boots(bonus);
+  }
+
   /// Sets the friend it has rank A+ with, or takes that rank away.
   ///
   /// They need rank A. The friend isn't changed, and can have rank A+ with
@@ -518,6 +523,7 @@ impl UnitDraft<'_> {
       UnitEdit::Exp(exp) => self.set_exp(exp),
       UnitEdit::Growth(stat, points) => self.set_growth(stat, points)?,
       UnitEdit::WeaponExp(kind, exp) => self.set_weapon_exp(kind, exp),
+      UnitEdit::Boots(bonus) => self.set_boots(bonus),
       UnitEdit::APlusPartner(friend) => self.set_a_plus_partner(friend)?,
       UnitEdit::Battles(battles) => self.set_battles(battles),
       UnitEdit::Victories(victories) => self.set_victories(victories),

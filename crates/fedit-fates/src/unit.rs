@@ -71,6 +71,12 @@ const EQUIPPED_SKILLS: usize = 0x59;
 /// Offset of the friend with rank A+ in the extra section.
 const A_PLUS: usize = 1;
 
+/// Offset of the extra movement from Boots in the extra section.
+///
+/// Only one public save has numbers here: 1 or 2 for six units, and no Boots
+/// left in the convoy. The others, with or without unused Boots, all have 0.
+const BOOTS: usize = 0x0C;
+
 /// Offset of the number of battles in the record.
 const BATTLES: usize = 0x0A;
 
@@ -82,6 +88,11 @@ pub const MIN_WEAPON_EXP: u8 = 1;
 
 /// Most experience a unit can have with a kind of weapon, which is rank S.
 pub const MAX_WEAPON_EXP: u8 = 251;
+
+/// Most movement that Boots can give a unit, which can use them twice.
+///
+/// See <https://fireemblemwiki.org/wiki/Boots>.
+pub const MAX_BOOTS: u8 = 2;
 
 /// Number of skills that the save can store as learned, counting skill 0.
 ///
@@ -636,6 +647,19 @@ impl Unit {
   #[must_use]
   pub fn statue_stats(&self) -> stat::Stats {
     self.stats_at(FROM_STATUES)
+  }
+
+  /// Returns the extra movement it got from Boots.
+  ///
+  /// The class's own movement isn't in the save.
+  #[must_use]
+  pub const fn boots(&self) -> u8 {
+    self.extra[BOOTS]
+  }
+
+  /// Sets the extra movement from Boots.
+  pub(crate) const fn set_boots(&mut self, bonus: u8) {
+    self.extra[BOOTS] = bonus;
   }
 
   /// Returns its experience with each weapon type.

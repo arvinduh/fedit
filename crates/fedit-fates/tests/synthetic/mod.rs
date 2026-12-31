@@ -39,6 +39,8 @@ pub struct Unit {
   pub supports: Vec<u8>,
   /// Character of the friend with rank A+.
   pub a_plus: u16,
+  /// Extra movement from Boots.
+  pub boots: u8,
   pub battles: u16,
   pub victories: u16,
   pub ending: Ending,
@@ -67,6 +69,7 @@ impl Default for Unit {
       items: vec![],
       supports: vec![],
       a_plus: 0,
+      boots: 0,
       battles: 0,
       victories: 0,
       ending: Ending::Standard,
@@ -108,6 +111,7 @@ impl Unit {
     bytes.extend(&self.supports);
     let mut extra = [0; 0x46];
     extra[1..3].copy_from_slice(&self.a_plus.to_le_bytes());
+    extra[0x0C] = self.boots;
     bytes.extend(extra);
 
     let mut learned = [0; 0x14];
