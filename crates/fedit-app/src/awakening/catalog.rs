@@ -143,6 +143,7 @@ pub(crate) fn new() -> Catalog {
       on_rename: None,
     }),
     classes: classes().into_iter().map(class).collect(),
+    on_class: None,
     items: convoy::Item::all().iter().map(item).collect(),
     skills: skills().map(skill).collect(),
   }

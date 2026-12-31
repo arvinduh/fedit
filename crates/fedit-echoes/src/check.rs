@@ -209,7 +209,8 @@ fn class(
     }];
   }
   let mut problems = Vec::new();
-  if !unit.is_usual_class(class) {
+  // For some, the usual class is just the one they had.
+  if !before.is_usual_class(class) {
     let detail = format!("doesn't normally have the {class} class");
     problems.push(Problem::warn(Rule::ClassUsual, name, detail));
   }

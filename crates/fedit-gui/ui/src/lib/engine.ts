@@ -259,6 +259,8 @@ export interface Catalog {
   forgeNameLen: number;
   looks: Looks | null;
   classes: Class[];
+  /** What a player should know who changes a class, because the game does more. */
+  onClass: string | null;
   items: Item[];
   skills: Skill[];
 }

@@ -149,6 +149,7 @@ pub(crate) fn new() -> Catalog {
       on_rename: Some("The castle and its army keep their names."),
     }),
     classes: Class::ALL.iter().map(class).collect(),
+    on_class: None,
     items: Item::ALL.iter().map(item).collect(),
     skills: Skill::ALL.iter().map(skill).collect(),
   }

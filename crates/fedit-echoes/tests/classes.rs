@@ -73,6 +73,13 @@ fn only_the_class_changes() {
 }
 
 #[test]
+fn a_hero_with_an_amiibo_has_one_usual_class() {
+  let mut save = open(veteran(Character::Marth, Class::IllusoryMarth));
+  let warned = rules(&mut save, UnitEdit::Class(Class::MercenaryMale));
+  assert_eq!(warned, Ok(vec![Rule::ClassUsual, Rule::ClassStats]));
+}
+
+#[test]
 fn a_promoted_unit_starts_over() {
   let mut save = open(veteran(Character::Python, Class::ArcherMale));
   save

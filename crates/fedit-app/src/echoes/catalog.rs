@@ -9,6 +9,7 @@ use fedit_echoes::Class;
 use fedit_echoes::Difficulty;
 use fedit_echoes::Item;
 use fedit_echoes::WeaponKind;
+use fedit_echoes::character::Gender;
 use fedit_echoes::item::Restriction;
 use fedit_echoes::stat;
 
@@ -45,8 +46,8 @@ pub(crate) fn new() -> Catalog {
     id,
     name: class.name(),
     slug: assets::slugify(class.name()),
-    male: false,
-    female: false,
+    male: is_for(*class, Gender::Male),
+    female: is_for(*class, Gender::Female),
     uses: WeaponKind::ALL
       .into_iter()
       .filter(|kind| class.can_use(*kind))
@@ -78,6 +79,7 @@ pub(crate) fn new() -> Catalog {
     game: "echoes",
     can: vec![
       Ability::Stats,
+      Ability::Class,
       Ability::Stow,
       Ability::Battles,
       Ability::Time,
@@ -97,9 +99,15 @@ pub(crate) fn new() -> Catalog {
     forge_name_len: 0,
     looks: None,
     classes: (0..).zip(Class::ALL).map(class).collect(),
+    on_class: Some("Unlike in the game, low stats don’t go up."),
     items: (0..).zip(Item::ALL).map(item).collect(),
     skills: (0..).zip(Art::ALL).map(art).collect(),
   }
+}
+
+/// Returns whether fedit can give a class to units of a gender.
+fn is_for(class: Class, gender: Gender) -> bool {
+  class.gender() == Some(gender) && class.restriction().is_none()
 }
 
 /// Returns the number that stands for a value, by its place in a list.

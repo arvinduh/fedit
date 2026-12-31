@@ -719,6 +719,7 @@ fn armed_echoes_save() -> echoes::Save {
   };
   celica.class = fedit_echoes::Class::PriestessCelica.id().0;
   alm.class = fedit_echoes::Class::FighterMale.id().0;
+  alm.learning = vec![(fedit_echoes::Art::Scendscale.id().0, 0)];
   alm.item = Some(echoes::Item {
     id: fedit_echoes::Item::Falchion.id().0,
     number: fedit_echoes::Item::Falchion.number(),
@@ -787,6 +788,115 @@ fn an_echoes_unit_trades_with_its_convoy() {
   make(&mut session, r#"{"do":"stow","unit":0,"place":0}"#);
   assert_eq!(holds(&session, 0), []);
   assert_eq!(stored(&session, 0).len(), 3, "the sword is back too");
+}
+
+/// Returns the number of an Echoes class in the catalog.
+fn echoes_class(class: fedit_echoes::Class) -> u16 {
+  let place = fedit_echoes::Class::ALL.iter().position(|of| *of == class);
+  place
+    .and_then(|place| place.try_into().ok())
+    .expect("a class")
+}
+
+#[test]
+fn an_echoes_unit_leaves_a_weapon_it_cannot_use_in_the_convoy() {
+  use fedit_echoes::Class;
+  let mut session = open("echoes_class", armed_echoes_save().container());
+  let before = format!("{:?}", unit(&session, 0));
+  let falchion = item(&session, "Falchion");
+  let to = |class: Class| {
+    format!(r#"{{"do":"class","unit":0,"to":{}}}"#, echoes_class(class))
+  };
+  make(&mut session, &to(Class::HeroMale));
+  let hero = unit(&session, 0);
+  assert_eq!(hero.class, echoes_class(Class::HeroMale));
+  assert_eq!(hero.level, 3, "the level stays");
+  assert_eq!(holds(&session, 0), [(falchion, 0)], "heroes use swords");
+  for class in [Class::ArcherMale, Class::MageMale] {
+    make(&mut session, &to(class));
+    assert_eq!(holds(&session, 0), [], "a {class} can't use it");
+    assert_eq!(stored(&session, 0).last(), Some(&(falchion, 0, 1)));
+  }
+  make(&mut session, &to(Class::FighterMale));
+  assert_eq!(format!("{:?}", unit(&session, 0)), before);
+  assert!(!session.has_changes(), "the sword is back too");
+}
+
+#[test]
+fn an_echoes_unit_takes_back_only_what_its_class_put_away() {
+  use fedit_echoes::Class;
+  let mut session = open("echoes_stowed", armed_echoes_save().container());
+  let sword = item(&session, "Iron Sword");
+  let falchion = item(&session, "Falchion");
+  let to = |class: Class| {
+    format!(r#"{{"do":"class","unit":0,"to":{}}}"#, echoes_class(class))
+  };
+  make(&mut session, r#"{"do":"stow","unit":0,"place":0}"#);
+  make(&mut session, &to(Class::HeroMale));
+  assert_eq!(holds(&session, 0), [], "the player put it away");
+  let give = format!(r#"{{"do":"give","unit":0,"place":null,"item":{sword}}}"#);
+  make(&mut session, &give);
+  make(&mut session, &to(Class::ArcherMale));
+  make(&mut session, &to(Class::FighterMale));
+  assert_eq!(holds(&session, 0), [(sword, 0)], "the one it held last");
+  let convoy = [(sword, 0, 2), (sword, 2, 1), (falchion, 0, 1)];
+  assert_eq!(stored(&session, 0), convoy);
+}
+
+#[test]
+fn a_hero_with_an_amiibo_gets_the_sword_back() {
+  use fedit_echoes::Class;
+  let mut save = armed_echoes_save();
+  let alm = &mut save.groups[0].1[1];
+  alm.character = fedit_echoes::Character::Marth.id().0;
+  alm.class = Class::IllusoryMarth.id().0;
+  let sword = fedit_echoes::Item::SteelSword;
+  alm.item = Some(echoes::Item {
+    id: sword.id().0,
+    number: sword.number(),
+    ..Default::default()
+  });
+  alm.learning = Vec::new();
+  let mut session = open("echoes_hero", save.container());
+  let sword = item(&session, "Steel Sword");
+  for (class, held) in [
+    (Class::MercenaryMale, vec![(sword, 0)]),
+    (Class::ArcherMale, vec![]),
+    (Class::IllusoryMarth, vec![(sword, 0)]),
+    (Class::ArcherMale, vec![]),
+  ] {
+    let number = echoes_class(class);
+    let to = format!(r#"{{"do":"class","unit":0,"to":{number}}}"#);
+    make(&mut session, &to);
+    assert_eq!(holds(&session, 0), held, "as {class}");
+  }
+}
+
+#[test]
+fn echoes_units_only_get_classes_of_the_base_game() {
+  use fedit_echoes::Class;
+  let mut session = open("echoes_classes", armed_echoes_save().container());
+  let celica = unit(&session, 1);
+  assert!(celica.female && celica.knows_classes);
+  let own = [Class::PriestessCelica, Class::PrincessFemale, Class::Rigain];
+  assert_eq!(celica.classes, own.map(echoes_class));
+  let is_offered = |class: Class| {
+    let number = usize::from(echoes_class(class));
+    let of = &session.catalog().classes[number];
+    of.male || of.female
+  };
+  assert!(is_offered(Class::PrincessFemale) && !is_offered(Class::Rigain));
+  for class in [Class::Rigain, Class::HeroMale, Class::Balrog] {
+    let number = echoes_class(class);
+    let to = format!(r#"{{"do":"class","unit":1,"to":{number}}}"#);
+    assert!(change(&mut session, &to).is_err(), "{class}");
+  }
+  assert_eq!(unit(&session, 1).class, echoes_class(own[0]), "as before");
+  let falcon = echoes_class(Class::FalconKnightFemale);
+  let to = format!(r#"{{"do":"class","unit":1,"to":{falcon}}}"#);
+  make(&mut session, &to);
+  let problems = session.now().problems;
+  assert_eq!(problems.len(), 1, "it isn't one of hers: {problems:?}");
 }
 
 #[test]

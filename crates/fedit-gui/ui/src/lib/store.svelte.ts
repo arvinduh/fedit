@@ -76,6 +76,7 @@ const NO_CATALOG: Catalog = {
   forgeNameLen: 0,
   looks: null,
   classes: [],
+  onClass: null,
   items: [],
   skills: [],
 };
@@ -129,6 +130,8 @@ class App {
   /** A class being pointed at but not chosen, and the unit as it would be. */
   pointed = $state<number | null>(null);
   trial = $state.raw<Unit | null>(null);
+  /** Why the unit can't have the class, if it can't. */
+  refusal = $state("");
   /** The item whose details are open, for each unit. */
   places = $state<Record<number, number>>({});
   /** The number being typed into, and the digit that started it. */
@@ -355,11 +358,17 @@ class App {
     this.pointed = id;
     if (id === null || id === this.unit?.class) {
       this.trial = null;
+      this.refusal = "";
       return;
     }
     const unit = this.sel;
-    const trial = await engine.preview(unit, id).catch(() => null);
-    if (this.pointed === id && this.sel === unit) this.trial = trial;
+    const [trial, refusal] = await engine.preview(unit, id).then(
+      (trial) => [trial, ""] as const,
+      (reason) => [null, String(reason)] as const,
+    );
+    if (this.pointed !== id || this.sel !== unit) return;
+    this.trial = trial;
+    this.refusal = refusal;
   }
 
   /** The units a change to this cell reaches: the range, if it is in it. */
