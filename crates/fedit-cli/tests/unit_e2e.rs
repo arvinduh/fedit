@@ -61,6 +61,38 @@ fn test_unit_cli_inspect_and_mutate() {
 }
 
 #[test]
+fn test_class_change() {
+  let tmp = std::env::temp_dir().join("fedit_unit_class_test");
+  let _ = fs::remove_dir_all(&tmp);
+  fs::create_dir_all(&tmp).expect("create tempdir");
+  let file = tmp.join("Chapter0");
+  fs::copy(FIXTURE, &file).expect("copy fixture");
+  let unit = |options: &[&str]| {
+    let mut command = fedit(&tmp);
+    let command = command.arg("unit").arg(&file);
+    let command = command.args(["--name", "frederick"]).args(options);
+    command.output().expect("run unit")
+  };
+  let changed = unit(&["--class", "paladin", "--fix"]);
+  let err = String::from_utf8_lossy(&changed.stderr);
+  assert!(changed.status.success(), "{err}");
+  let shown = unit(&[]);
+  let shown = String::from_utf8_lossy(&shown.stdout);
+  assert!(shown.contains("Class: Paladin"), "{shown}");
+  for (options, reason) in [
+    (["--class", "falcon knight"], "does not match gender"),
+    (["--class", "wizard"], "no class called 'wizard'"),
+    (["--promote", "hero"], "'--promote'"),
+  ] {
+    let refused = unit(&options);
+    assert!(!refused.status.success(), "{options:?} is refused");
+    let err = String::from_utf8_lossy(&refused.stderr);
+    assert!(err.contains(reason), "{options:?}: {err}");
+  }
+  let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn test_invalid_edit_needs_fix() {
   let tmp = std::env::temp_dir().join("fedit_unit_fix_test");
   let _ = fs::remove_dir_all(&tmp);

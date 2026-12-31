@@ -3,6 +3,8 @@
 //! Units from the Alm army come first, then the Celica army, the downloadable
 //! characters, the amiibo heroes and characters no player normally has.
 
+use std::fmt;
+
 use crate::named;
 
 named::named! {
@@ -62,5 +64,55 @@ named::named! {
     Fernand = 0xADEB_9F26_CBC1_FA18, "Fernand", "PID_フェルナン";
     Rudolf = 0xC236_9FDF_B659_E183, "Rudolf", "PID_ルドルフＨ";
     Creation = 0x195A_B2FE_1935_BC82, "The Creation", "PID_ギムレー";
+  }
+}
+
+/// A gender, as far as classes depend on it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Gender {
+  /// Male.
+  Male,
+  /// Female.
+  Female,
+}
+
+impl fmt::Display for Gender {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(match self {
+      Self::Male => "male",
+      Self::Female => "female",
+    })
+  }
+}
+
+impl Character {
+  /// Returns the character's gender, or `None` if it isn't known.
+  ///
+  /// It is the one of every class they have in the public saves. The amiibo of
+  /// Robin has a class of his own that doesn't say.
+  #[must_use]
+  pub const fn gender(self) -> Option<Gender> {
+    match self {
+      Self::Faye
+      | Self::Silque
+      | Self::Clair
+      | Self::Delthea
+      | Self::Mathilda
+      | Self::Tatiana
+      | Self::Celica
+      | Self::Mae
+      | Self::Genny
+      | Self::Sonya
+      | Self::Palla
+      | Self::Catria
+      | Self::Est
+      | Self::Emma
+      | Self::Yuzu
+      | Self::Shade
+      | Self::Lucina
+      | Self::CorrinFemale => Some(Gender::Female),
+      Self::Robin | Self::Creation => None,
+      _ => Some(Gender::Male),
+    }
   }
 }

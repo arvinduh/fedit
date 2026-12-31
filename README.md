@@ -135,8 +135,8 @@ These edits work so far. Other options are refused:
 | `unit --gained`               | Up to 80 points in a stat            | Up to 52 points in a stat              |
 | `unit --battles, --victories` | Up to 65,535, the most that fits     | Up to 65,535, the most that fits       |
 | `unit --boots`                | Up to 2 more movement                | No, use `--gained movement=2`          |
-| `unit --class`                | Any that suits the gender            | No                                     |
-| `unit --promote`              | From a base to an advanced one       | No                                     |
+| `unit --class`                | Any that suits the gender            | Same, but none from downloads          |
+| `unit --promote`              | From a base to an advanced one       | To the next one, except overclasses    |
 | `unit --weapon-exp`           | 1 to 251 with each kind              | No                                     |
 | `unit --learn, --forget`      | Skills that can be taught            | No                                     |
 | `unit --equip-skills`         | Skills the unit learned              | No                                     |
@@ -157,6 +157,10 @@ cargo run -p fedit-cli -- unit Chapter0 --index 3 --equip-skills "HP +5, Luna"
 # Change a class but keep the level, or promote and start over at level 1
 cargo run -p fedit-cli -- unit Chapter0 --name silas --class mercenary
 cargo run -p fedit-cli -- unit Chapter0 --name silas --promote "Great Knight"
+
+# Change what an Echoes unit is and holds, because a mage can't use a bow
+cargo run -p fedit-cli -- unit Chapter0 --name kliff \
+  --class archer --take 0 --give "Steel Bow +2"
 
 # Set the points gained in a stat, which works in all three games
 cargo run -p fedit-cli -- unit Chapter0 --index 3 \
@@ -190,10 +194,16 @@ cargo run -p fedit-cli -- unit Chapter0 --name gray \
   --take 0 --give "Brave Sword +3"
 ```
 
-A class brings its own HP, so the current HP changes with it. A weapon that the
-new class can't use has to be unequipped, which `--fix` does. `fedit` doesn't know
-which rank a weapon needs or what a class's stat caps are, so it warns when an
-edit could go past them.
+In _Fates_ a class brings its own HP, so the current HP changes with it. A weapon
+that the new class can't use has to be unequipped, which `--fix` does. `fedit`
+doesn't know which rank a weapon needs or what a class's stat caps are, so it
+warns when an edit could go past them.
+
+In _Echoes_ the HP stays the same in every class, and what the unit holds has to
+suit the new one. When a unit promotes, the game raises stats that are below the
+new class's own. `fedit` doesn't know those, so it leaves the stats alone and says
+so. Overclasses can't be given out, because the game shows a unit that gets one
+this way as having an unknown class.
 
 Weapon experience starts at 1 for rank E. Rank D starts at 21, C at 51, B at 96,
 A at 161 and S at 251.

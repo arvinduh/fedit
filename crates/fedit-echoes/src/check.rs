@@ -43,6 +43,13 @@ pub enum Rule {
   FallenInClassic,
   /// The shared purse holds no more than the game allows.
   MarksLimit,
+  /// Edits only give a unit a class that suits its gender, and that players can
+  /// have in the base game.
+  ClassAllowed,
+  /// The class is one the character normally has.
+  ClassUsual,
+  /// Stats are at least the class's own, which fedit doesn't know.
+  ClassStats,
   /// The level is one the unit can reach.
   LevelLimit,
   /// The experience is below that of the next level.
@@ -106,6 +113,7 @@ pub(crate) fn find(save: &Save) -> Vec<Problem> {
   for (id, unit) in save.units() {
     // Units can share a name, so the place has to be part of it.
     let name = format!("{} ({id})", unit.name());
+    problems.extend(class(save, unit, id, &name));
     problems.extend(level(unit, id, &name));
     problems.extend(exp(unit, id, &name));
     problems.extend(growth(unit, id, &name));
@@ -159,6 +167,58 @@ fn marks(marks: Marks) -> Option<Problem> {
   let detail = format!("{marks} is more than the limit of {max}");
   let problem = Problem::block(Rule::MarksLimit, "shared purse", detail);
   Some(problem.with_fix(format!("make it {kept}"), Edit::JointMarks(kept)))
+}
+
+/// Checks that a unit can have the class that an edit gave it.
+///
+/// Whatever class it was opened with is fine, because saves with downloaded
+/// content have more of them.
+fn class(
+  save: &Save,
+  unit: &unit::Unit,
+  id: UnitId,
+  name: &str,
+) -> Vec<Problem> {
+  let Some(before) = save.opened().unit(id) else {
+    return Vec::new();
+  };
+  let Some(class) = unit.class().known() else {
+    return Vec::new();
+  };
+  if before.class() == unit.class() {
+    return Vec::new();
+  }
+  if let Some(why) = class.restriction() {
+    let detail = format!("{class} is not a class for playable units: {why}");
+    return vec![Problem::block(Rule::ClassAllowed, name, detail)];
+  }
+  // The class can be what tells the gender, so the one from before counts.
+  let Some(gender) = before.gender() else {
+    let detail = format!("fedit can't tell whether the {class} class suits it");
+    return vec![Problem::block(Rule::ClassAllowed, name, detail)];
+  };
+  if class.gender() != Some(gender) {
+    let detail = format!("the {class} class doesn't match their gender");
+    let problem = Problem::block(Rule::ClassAllowed, name, detail);
+    return vec![match class.for_gender(gender) {
+      Some(right) => problem.with_fix(
+        format!("use the {gender} {right}"),
+        Edit::Unit(id, UnitEdit::Class(right)),
+      ),
+      None => problem,
+    }];
+  }
+  let mut problems = Vec::new();
+  if !unit.is_usual_class(class) {
+    let detail = format!("doesn't normally have the {class} class");
+    problems.push(Problem::warn(Rule::ClassUsual, name, detail));
+  }
+  let detail = format!(
+    "stats below the {class} class's own stay as they are, because fedit \
+     doesn't know those"
+  );
+  problems.push(Problem::warn(Rule::ClassStats, name, detail));
+  problems
 }
 
 /// Checks a unit's level.

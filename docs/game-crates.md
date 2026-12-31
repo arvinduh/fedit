@@ -83,13 +83,14 @@ Awakening and Fates have one. Echoes doesn't.
 ## Classes
 
 - **Changing one:** `set_class` keeps the level and the points gained, like a seal
-  that changes the class. In Fates, `promote` starts over at level 1.
+  that changes the class. In Fates and Echoes, `promote` starts over at level 1.
 - **Which ones:** A class for the other gender, or one that only enemies have, is
   refused with `Rule::ClassAllowed`. One the character doesn't normally have only
   gives the warning `Rule::ClassUsual`.
 - **What it can use:** An equipped item that the new class can't use is refused
   with `Rule::EquippedItem`, and the fix unequips it. Only the kind of weapon
-  counts. The rules don't look at weapon ranks.
+  counts. The rules don't look at weapon ranks. Units in Echoes always equip what
+  they hold, so there it has to be taken in the same edit.
 
 ## Stats
 
@@ -176,7 +177,12 @@ Awakening and Fates have these. Echoes has neither.
   of its units have 1 or 2 there, and no other save has any.
 - In Fates the equipped item is always the first one, so `equip` moves it there.
   The skills there that belong to one character can't be learned or forgotten.
-- Echoes can't change classes yet.
+- Classes from downloaded content can't be given out in Echoes. A unit there
+  keeps its HP in every class. The game also raises stats that are below those of
+  a new class, which `fedit` doesn't know, so each change gives the warning
+  `Rule::ClassStats`. `Class::promotions` lists what a class leads to.
+- Male villagers and female cavaliers are missing from the classes in Echoes,
+  because no public save has one to take the ID from.
 - In Echoes, a support rank is refused before its act with `Rule::SupportReached`,
   and until both characters have joined with `Rule::SupportJoined`.
 - Only Fates has rank A+. It is stored for one of the two, with
