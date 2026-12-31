@@ -774,6 +774,22 @@ fn an_echoes_unit_gets_new_items_and_their_arts() {
 }
 
 #[test]
+fn echoes_units_are_offered_what_they_can_hold() {
+  let session = open("echoes_portable", echoes_save().container());
+  let catalog = session.catalog();
+  let left = catalog.items.iter().filter(|item| !item.portable);
+  let left: Vec<&str> = left.map(|item| item.name).collect();
+  let quest = [
+    "Handmade Doll",
+    "Bear Carving",
+    "Black Pearl",
+    "Gargoyle Ear",
+  ];
+  assert_eq!(left[..4], quest);
+  assert_eq!(left[4..], ["Cell Key", "Boots"]);
+}
+
+#[test]
 fn an_echoes_unit_trades_with_its_convoy() {
   let mut session = open("echoes_fetch", armed_echoes_save().container());
   let sword = item(&session, "Iron Sword");

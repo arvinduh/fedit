@@ -62,7 +62,7 @@ pub(crate) fn new() -> Catalog {
     uses: 0,
     power: None,
     weapon: item.weapon_kind().is_some(),
-    portable: !matches!(kind_of(*item), "keepsake" | "unknown"),
+    portable: is_portable(*item),
     forgeable: item.forge_limit().is_some_and(|limit| limit > 0),
     forge_levels: item.forge_limit().unwrap_or(0),
     supply: supply_of(*item),
@@ -124,6 +124,25 @@ pub(crate) const fn supply_of(item: Item) -> Supply {
     None => Supply::Free,
     Some(Restriction::Story) => Supply::Kept,
     Some(Restriction::Extra) => Supply::Limited,
+  }
+}
+
+/// Returns whether a unit can hold an item, which some for quests are too.
+///
+/// The others only stay in a convoy, according to "Other equipment" and "Other
+/// items" on <https://www.fireemblemwiki.org/wiki/Coral_Fragment>. No unit in the
+/// public saves holds one of those.
+fn is_portable(item: Item) -> bool {
+  match kind_of(item) {
+    "keepsake" => !matches!(
+      item,
+      Item::HandmadeDoll
+        | Item::BearCarving
+        | Item::BlackPearl
+        | Item::GargoyleEar
+    ),
+    "unknown" => false,
+    _ => true,
   }
 }
 
