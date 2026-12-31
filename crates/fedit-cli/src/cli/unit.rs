@@ -78,6 +78,10 @@ pub struct UnitArgs {
   /// be repeated (Fates).
   #[arg(long, value_name = "KIND=EXP")]
   pub weapon_exp: Vec<amount::Amount>,
+  /// New extra movement from Boots, up to 91 in Awakening and 2 in Fates
+  /// (Awakening and Fates).
+  #[arg(long, value_name = "TILES")]
+  pub boots: Option<u8>,
   /// New class, like a Heart Seal: the level stays (Fates).
   #[arg(long, value_name = "NAME", conflicts_with = "promote")]
   pub class: Option<String>,
@@ -163,6 +167,7 @@ impl UnitArgs {
       })?;
       edits.push(fedit_awakening::UnitEdit::Growth(kind, gained.number));
     }
+    edits.extend(self.boots.map(fedit_awakening::UnitEdit::Boots));
     edits.extend(self.battles.map(fedit_awakening::UnitEdit::Battles));
     edits.extend(self.victories.map(fedit_awakening::UnitEdit::Victories));
     let units = save.units();
@@ -244,6 +249,7 @@ impl UnitArgs {
       let kind = exp.find(kinds, |kind| kind.to_string())?;
       edits.push(fedit_fates::UnitEdit::WeaponExp(kind, exp.number));
     }
+    edits.extend(self.boots.map(fedit_fates::UnitEdit::Boots));
     edits.extend(self.battles.map(fedit_fates::UnitEdit::Battles));
     edits.extend(self.victories.map(fedit_fates::UnitEdit::Victories));
     let learned = find_skills(&self.learn)?.into_iter();
@@ -295,6 +301,7 @@ impl UnitArgs {
     let game = fedit_save::Game::Echoes;
     options::refuse(game, &self.stat_options())?;
     options::refuse(game, &self.only_fates())?;
+    options::refuse(game, &[("--boots", self.boots.is_some())])?;
     let mut edits: Vec<fedit_echoes::UnitEdit> = Vec::new();
     edits.extend(self.level.map(fedit_echoes::UnitEdit::Level));
     edits.extend(self.exp.map(fedit_echoes::UnitEdit::Exp));
@@ -459,4 +466,5 @@ fn show(unit: &Unit) {
     unit.defense.total(),
     unit.resistance.total()
   );
+  println!("Mov: {:2}, {} from Boots", unit.movement(), unit.boots());
 }

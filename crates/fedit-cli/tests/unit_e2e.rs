@@ -34,6 +34,8 @@ fn test_unit_cli_inspect_and_mutate() {
       "80",
       "--strength",
       "40",
+      "--boots",
+      "2",
       "--backup",
     ])
     .output()
@@ -45,7 +47,9 @@ fn test_unit_cli_inspect_and_mutate() {
     .args(["unit", file.to_str().unwrap(), "--name", "frederick"])
     .output()
     .expect("fedit unit inspect after");
-  assert!(String::from_utf8_lossy(&verify_out.stdout).contains("80"));
+  let shown = String::from_utf8_lossy(&verify_out.stdout);
+  assert!(shown.contains("80"), "{shown}");
+  assert!(shown.contains("2 from Boots"), "{shown}");
 
   let dir_res = fedit(&tmp)
     .args(["unit", tmp.to_str().unwrap(), "--name", "frederick"])

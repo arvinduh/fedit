@@ -80,6 +80,8 @@ pub enum Rule {
   StatCap,
   /// Weapon experience is between that of rank E and that of rank S.
   WeaponRank,
+  /// A unit got no more movement from Boots than it can.
+  BootsLimit,
   /// A unit hasn't won more battles than it fought.
   Victories,
   /// Edits only teach skills that playable units can learn.
@@ -156,6 +158,7 @@ pub(crate) fn find(save: &Save) -> Vec<Problem> {
     problems.extend(growth(unit, id, &name));
     problems.extend(stat_caps(save, unit, id, &name));
     problems.extend(weapon_exp(unit, id, &name));
+    problems.extend(boots(unit, id, &name));
     problems.extend(victories(unit, &name));
     problems.extend(taught(save, unit, id, &name));
     problems.extend(skills(unit, id, &name));
@@ -361,6 +364,20 @@ fn weapon_exp(unit: &Unit, id: UnitId, name: &str) -> Vec<Problem> {
     })
   });
   wrong.collect()
+}
+
+/// Checks how much movement a unit got from Boots.
+fn boots(unit: &Unit, id: UnitId, name: &str) -> Option<Problem> {
+  let (bonus, max) = (unit.boots(), unit::MAX_BOOTS);
+  (bonus > max).then(|| {
+    unit_problem(
+      Rule::BootsLimit,
+      (id, name),
+      format!("{bonus} extra movement is more than the limit of {max}"),
+      format!("set it to {max}"),
+      UnitEdit::Boots(max),
+    )
+  })
 }
 
 /// Warns if a unit won more battles than it fought.

@@ -84,6 +84,8 @@ pub enum UnitEdit {
   Growth(stat::StatKind, u8),
   /// Sets the experience with a kind of weapon, from 1 to 251.
   WeaponExp(item::WeaponKind, u8),
+  /// Sets the extra movement from Boots, up to 2.
+  Boots(u8),
   /// Sets the friend it has rank A+ with. They need rank A.
   APlusPartner(Option<Character>),
   /// Sets the number of battles fought.

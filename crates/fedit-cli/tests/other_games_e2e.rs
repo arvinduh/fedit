@@ -564,6 +564,8 @@ fn refuses_options_that_a_game_does_not_have() {
   save.refuses("convoy", &["--item", "1", "--uses", "5", "--backup"], game);
 
   let save = echoes_save("fedit_option_echoes_test");
+  let boots = [&index[..], &["--boots", "1"]].concat();
+  save.refuses("unit", &boots, "'--boots'");
   let a_plus = ["--name", "Alm", "--with", "Clair", "--rank", "a+"];
   save.refuses("supports", &a_plus, "'--rank a+'");
   let unlock = ["--unlock-paralogue", "1"];
@@ -625,13 +627,14 @@ fn trains_a_fates_unit() {
   let save = fates_save("fedit_train_fates_test");
   let index = ["--index", "0"];
   let options = ["--weapon-exp", "sword=251", "--weapon-exp", "Tome=21"];
-  save.view("unit", &[&index[..], &options].concat());
+  save.view("unit", &[&index[..], &options, &["--boots", "2"]].concat());
   let options = ["--learn", "Astra, sol", "--forget", "hp +5"];
   let equip = ["--equip-skills", "Sol"];
   save.view("unit", &[&index[..], &options, &equip].concat());
   let unit = &save.json("roster")[0];
   assert_eq!(unit["weapon_exp"]["sword"], 251, "rank S");
   assert_eq!(unit["weapon_exp"]["tome"], 21, "rank D");
+  assert_eq!(unit["boots"], 2, "movement from Boots");
   let learned = serde_json::json!(["Astra", "Sol"]);
   assert_eq!(unit["learned_skills"], learned, "learned");
   assert_eq!(
@@ -645,6 +648,7 @@ fn trains_a_fates_unit() {
       "no 'stick'. Use one of: Sword, ",
     ),
     (["--weapon-exp", "sword=0"], "Add --fix"),
+    (["--boots", "3"], "Add --fix"),
     (["--learn", "Dragonskin"], "not a skill for playable units"),
     (["--learn", "Haiku"], "belongs to one character"),
     (["--learn", "Juggling"], "no skill called 'Juggling'"),

@@ -133,7 +133,8 @@ These edits work so far. Other options are refused:
 | `unit --level`                | Up to the class limit                | Up to 20                               |
 | `unit --exp`                  | Up to 99                             | Up to 99                               |
 | `unit --gained`               | Up to 80 points in a stat            | Up to 52 points in a stat              |
-| `unit --battles, --victories` | Up to 9,999                          | Up to 9,999                            |
+| `unit --battles, --victories` | Up to 65,535, the most that fits     | Up to 65,535, the most that fits       |
+| `unit --boots`                | Up to 2 more movement                | No, use `--gained movement=2`          |
 | `unit --class`                | Any that suits the gender            | No                                     |
 | `unit --promote`              | From a base to an advanced one       | No                                     |
 | `unit --weapon-exp`           | 1 to 251 with each kind              | No                                     |

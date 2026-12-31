@@ -213,6 +213,28 @@ fn weapon_exp_is_between_two_ranks() {
 }
 
 #[test]
+fn boots_add_up_to_two_movement() {
+  let worn = synthetic::Unit { boots: 1, ..hana() };
+  let mut save = open(worn);
+  assert_eq!(only(&save).boots(), 1, "as it was opened");
+  for bonus in [2, 0, 1] {
+    let applied = save.edit(|draft| {
+      draft.unit(UnitId::camp(0))?.set_boots(bonus);
+      Ok(())
+    });
+    assert_eq!(applied.expect("allowed").warnings, [], "{bonus}");
+    assert_eq!(only(&save).boots(), bonus, "{bonus}");
+  }
+  let change = edit(UnitEdit::Boots(3));
+  let broken = broken_rules(&mut save, std::slice::from_ref(&change));
+  assert_eq!(broken, [Rule::BootsLimit], "nobody can use a third pair");
+  save
+    .edit_with_fixes(|draft| draft.make(&change))
+    .expect("can be fixed");
+  assert_eq!(only(&save).boots(), 2, "the most allowed");
+}
+
+#[test]
 fn winning_more_than_fighting_is_only_a_warning() {
   let mut save = open(hana());
   let applied = save

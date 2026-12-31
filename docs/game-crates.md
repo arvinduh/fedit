@@ -101,6 +101,9 @@ Awakening and Fates have one. Echoes doesn't.
   points gives the warning `Rule::StatCap`.
 - **Current HP:** In Fates and Echoes, `set_growth` changes the current HP by the
   same amount.
+- **Movement:** In Awakening and Fates, `set_boots` sets the extra movement from
+  Boots, and more than a unit can have is refused with `Rule::BootsLimit`. In
+  Echoes, movement is one of the stats that `set_growth` changes.
 
 ## Items
 
@@ -167,7 +170,10 @@ Awakening and Fates have these. Echoes has neither.
   one it is given, and the fix for the wrong one is `Class::for_gender`.
 - Awakening has a rule for the current HP. Fates can't, because it doesn't know
   what a character's own HP is. There, changing the class or the skill "HP +5"
-  changes the current HP by the same amount.
+  changes the current HP by the same amount. It can't be set by itself either,
+  because units are always at full HP between battles.
+- Where Fates keeps the extra movement from Boots comes from one public save. Six
+  of its units have 1 or 2 there, and no other save has any.
 - In Fates the equipped item is always the first one, so `equip` moves it there.
   The skills there that belong to one character can't be learned or forgotten.
 - Echoes can't change classes yet.
