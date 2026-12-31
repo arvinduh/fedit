@@ -573,25 +573,18 @@ fn refuses_options_that_a_game_does_not_have() {
   save.refuses("edit", &name, "'--avatar-name'");
   let lunatic = ["--difficulty", "lunatic"];
   save.refuses("edit", &lunatic, "'--difficulty lunatic'");
-  let forge = ["--slot", "0", "--forge", "1"];
-  save.refuses("unit", &[&index[..], &forge].concat(), "'--forge'");
+  let uses = ["--slot", "0", "--uses", "1"];
+  save.refuses("unit", &[&index[..], &uses].concat(), "'--uses'");
   save.refuses("convoy", &["--item", "1", "--uses", "5"], "'--item'");
-  save.refuses(
-    "unit",
-    &[&index[..], &["--give", "Soup"]].concat(),
-    "'--give'",
-  );
   let class = ["--class", "Mercenary"];
   save.refuses("unit", &[&index[..], &class].concat(), "'--class'");
   let learn = [&index[..], &["--learn", "Astra"]].concat();
   save.refuses("unit", &learn, "'--learn'");
   let unequip = [&index[..], &["--unequip"]].concat();
   save.refuses("unit", &unequip, "'--unequip'");
-  save.refuses("convoy", &["--entry", "0", "--uses", "1"], "'--entry'");
+  save.refuses("convoy", &["--entry", "0", "--uses", "1"], "'--uses'");
   let several = ["--add", "Soup", "--army", "alm", "--count", "2"];
   save.refuses("convoy", &several, "'--count'");
-  let forged = ["--add", "Iron Sword +2", "--army", "alm"];
-  save.refuses("convoy", &forged, "'Iron Sword +2'");
 }
 
 #[test]
@@ -708,7 +701,7 @@ fn equips_and_names_items_in_a_fates_save() {
     assert!(refused.contains(reason), "{options:?}: {refused}");
   }
   for (options, reason) in [
-    (&["--entry", "0"][..], "Use --uses, --forge or"),
+    (&["--entry", "0"][..], "Use --forge, or in Fates also"),
     (&["--entry", "9", "--forge", "1"], "no entry 9"),
     (&["--entry", "0", "--uses", "1"], "doesn't count its uses"),
     (
@@ -775,6 +768,44 @@ fn adds_and_removes_items_in_an_echoes_save() {
   assert_eq!(convoy[0]["name"], "Soup", "the one that was added");
   assert_eq!(convoy[0]["slot"], 1, "it stays where it is");
   assert_eq!(convoy[1], serde_json::Value::Null, "nothing else is stored");
+  save.view("convoy", &["--add", "Brave Sword +3", "--army", "alm"]);
+  assert_eq!(save.json("convoy")[0]["forge_level"], 3, "a forged one");
+}
+
+#[test]
+fn gives_and_forges_items_in_an_echoes_save() {
+  let save = echoes_save("fedit_hold_echoes_test");
+  let alm = |change: &[&str]| {
+    let options = [&["--name", "Alm"], change].concat();
+    save.view("unit", &options);
+    save.json("roster")[0].clone()
+  };
+  let held = |unit: &serde_json::Value| {
+    let item = &unit["items"][0];
+    format!("{} {}", item["name"], item["forge_level"]).replace('"', "")
+  };
+  assert_eq!(held(&alm(&["--slot", "0", "--forge", "1"])), "Rapier 1");
+  let shield = alm(&["--take", "0", "--give", "Iron Shield"]);
+  assert_eq!(held(&shield), "Iron Shield 0", "in place of the sword");
+  let arts = shield["learning_arts"].as_array().expect("a list");
+  let shove = arts.last().expect("two are there");
+  assert_eq!(shove["name"], "Shove", "the shield teaches it");
+  assert_eq!(shove["progress"], 0, "it is new");
+
+  let forge = ["--entry", "0", "--forge", "2", "--army", "celica"];
+  let printed = save.view("convoy", &forge);
+  assert_has(&printed, &["Updated slot 0 of Celica's convoy"]);
+  assert_eq!(save.json("convoy")[0]["forge_level"], 2, "one level less");
+
+  let give = |item| ["--name", "Celica", "--give", item];
+  save.refuses("unit", &give("Royal Sword"), "only Alm can");
+  save.refuses("unit", &give("Iron Lance"), "isn't a class for that weapon");
+  let full = ["--name", "Alm", "--give", "Soup"];
+  save.refuses("unit", &full, "already holds an item");
+  let forge = ["--entry", "0", "--forge", "4", "--army", "celica"];
+  save.refuses("convoy", &forge, "Add --fix");
+  save.refuses("convoy", &forge[..4], "--army");
+  save.refuses("convoy", &["--entry", "0", "--army", "alm"], "Use --forge");
 }
 
 #[test]

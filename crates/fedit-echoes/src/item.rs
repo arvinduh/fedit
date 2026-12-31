@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::art::Art;
+use crate::character::Character;
 use crate::named;
 
 /// Defines the items, each with its number, ID, name and label.
@@ -184,10 +186,172 @@ items! {
   LukassShield = 436, 0xD825_4EA7_8561_8B3F, "Lukas's Shield", "IID_ルカの盾";
 }
 
+/// A kind of weapon that a unit can use, by its class.
+///
+/// Anyone can hold the items that aren't weapons, such as shields and rings.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WeaponKind {
+  /// Swords.
+  Sword,
+  /// Lances.
+  Lance,
+  /// Axes, which only enemies use.
+  Axe,
+  /// Bows.
+  Bow,
+}
+
+impl fmt::Display for WeaponKind {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(match self {
+      Self::Sword => "Sword",
+      Self::Lance => "Lance",
+      Self::Axe => "Axe",
+      Self::Bow => "Bow",
+    })
+  }
+}
+
+impl WeaponKind {
+  /// Every kind of weapon.
+  pub const ALL: [Self; 4] = [Self::Sword, Self::Lance, Self::Axe, Self::Bow];
+}
+
 /// First number of the items that belong to the downloaded chapters.
 const FIRST_DOWNLOADED: u16 = 400;
 
 impl Item {
+  /// Returns which kind of weapon it is, or `None` if it isn't one.
+  #[must_use]
+  pub const fn weapon_kind(self) -> Option<WeaponKind> {
+    // The game keeps each kind together in its list.
+    match self.number() {
+      3..=19 | 238 => Some(WeaponKind::Sword),
+      21..=33 | 239 | 434..=435 => Some(WeaponKind::Lance),
+      36 => Some(WeaponKind::Axe),
+      38..=47 | 240 | 433 => Some(WeaponKind::Bow),
+      _ => None,
+    }
+  }
+
+  /// Returns the highest forge level it can have, or `None` if it isn't a
+  /// weapon.
+  ///
+  /// The limit is 0 for weapons that the smithy doesn't take. For those of
+  /// downloaded chapters, it is the highest level in any public save.
+  #[must_use]
+  pub const fn forge_limit(self) -> Option<u8> {
+    if self.weapon_kind().is_none() {
+      return None;
+    }
+    Some(match self {
+      Self::Astra
+      | Self::Sol
+      | Self::Luna
+      | Self::Kriemhild
+      | Self::DevilAxe
+      | Self::VeninEdge
+      | Self::VeninLance
+      | Self::VeninBow
+      | Self::ExaltedFalchion
+      | Self::Ragnell
+      | Self::BindingBlade
+      | Self::Yato => 0,
+      Self::Falchion
+      | Self::Mercurius
+      | Self::BelovedZofia
+      | Self::Gradivus
+      | Self::Parthia => 1,
+      Self::ClairsLance => 4,
+      Self::IronSword
+      | Self::SteelSword
+      | Self::SilverSword
+      | Self::IronLance
+      | Self::SteelLance
+      | Self::SilverLance
+      | Self::IronBow
+      | Self::SteelBow
+      | Self::SilverBow
+      | Self::PythonsBow => 5,
+      Self::ClivesLance => 6,
+      _ => 3,
+    })
+  }
+
+  /// Returns the combat arts it teaches, in the order the game lists them.
+  ///
+  /// See [`Self::unnamed_art`] for those of a few shields and a ring.
+  #[must_use]
+  pub const fn arts(self) -> &'static [Art] {
+    match self {
+      Self::IronSword => &[Art::WrathStrike, Art::Windsweep],
+      Self::SteelSword => &[Art::Sunder, Art::CrosswiseCut],
+      Self::SilverSword => &[Art::DuelistSword, Art::Roundhouse],
+      Self::BraveSword => &[Art::Penetrate, Art::Grounder],
+      Self::LightningSword => &[Art::Thunderclap, Art::Foudroyant],
+      Self::RoyalSword => &[Art::Subdue, Art::DoubleLion, Art::Scendscale],
+      Self::Falchion => &[Art::Scendscale],
+      Self::Astra => &[Art::AstralBlade],
+      Self::GoldenDagger | Self::MilasBow => &[Art::Plenitude, Art::EarthsBoon],
+      Self::Zweihander => &[Art::Sunder, Art::Penetrate, Art::Tigerstance],
+      Self::Ladyblade => &[Art::Hexblade, Art::Flamberge],
+      Self::BelovedZofia => &[Art::Subdue, Art::Swap, Art::RagnarokOmega],
+      Self::Ilwoon => &[Art::WrathStrike, Art::Lunge, Art::DeathBlow],
+      Self::Rapier => &[Art::Subdue, Art::ShadowGambit, Art::Destreza],
+      Self::IronLance => &[Art::HitAndRun, Art::Longearche],
+      Self::SteelLance => &[Art::Armorcrush, Art::TempestLance],
+      Self::SilverLance => &[Art::Mistdancer, Art::Overrun],
+      Self::Sol => &[Art::SolarThrust],
+      Self::DumasLance => &[Art::Vendetta],
+      Self::EmperorLance => &[Art::Subdue, Art::Shove, Art::LioninePoise],
+      Self::Rhomphaia => {
+        &[Art::Armorcrush, Art::Knightkneeler, Art::Dragonhaze]
+      }
+      Self::Saunion => &[Art::Swap, Art::Defensive, Art::Archballista],
+      Self::ClairsLance => &[Art::Mistdancer],
+      Self::ClivesLance => &[Art::WrathStrike, Art::Armorcrush, Art::Lunge],
+      Self::IronBow => &[Art::CurvedShot],
+      Self::SteelBow => &[Art::HeavyDraw],
+      Self::SilverBow => &[Art::WardArrow],
+      Self::Luna => &[Art::LunarFlash],
+      Self::Parthia => &[Art::TranceShot],
+      Self::Longbow => &[Art::Encloser],
+      Self::KillerBow => &[Art::HuntersVolley],
+      Self::RadiantBow => &[Art::CelestialBow],
+      Self::PythonsBow => &[Art::CurvedShot, Art::HeavyDraw, Art::Encloser],
+      Self::LeatherShield | Self::FugueShield => &[Art::Swap],
+      Self::IronShield => &[Art::Shove],
+      Self::SteelShield => &[Art::Defensive],
+      Self::RionShield => &[Art::Shove, Art::Defensive],
+      Self::EmperorShield => &[Art::Swap, Art::Shove, Art::Defensive],
+      Self::DumasShield => &[Art::Pavise],
+      _ => &[],
+    }
+  }
+
+  /// Returns the name of an art it teaches that isn't in [`Art`].
+  ///
+  /// The name comes from published lists. No unit in a public save holds one of
+  /// these items, so which ID the art has isn't known.
+  #[must_use]
+  pub const fn unnamed_art(self) -> Option<&'static str> {
+    match self {
+      Self::FugueShield | Self::CoralRing => Some("Coral Cover"),
+      Self::RoyalShield => Some("Earth's Kiss"),
+      _ => None,
+    }
+  }
+
+  /// Returns the only character who can use it, if there is one.
+  #[must_use]
+  pub const fn owner(self) -> Option<Character> {
+    match self {
+      Self::RoyalSword | Self::Falchion => Some(Character::Alm),
+      Self::BelovedZofia => Some(Character::Celica),
+      _ => None,
+    }
+  }
+
   /// Returns why it can't be given out, or `None` if it can.
   #[must_use]
   pub const fn restriction(self) -> Option<Restriction> {

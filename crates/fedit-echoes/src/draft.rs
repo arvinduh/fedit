@@ -216,6 +216,63 @@ impl UnitDraft<'_> {
     self.unit.set_victories(victories);
   }
 
+  /// Hands the unit an item, and returns the slot it goes in.
+  ///
+  /// The unit has to hold nothing, so take what it has first. It equips what it
+  /// holds, so a weapon has to be one that its class can use. It starts to learn
+  /// the item's combat arts.
+  ///
+  /// An [`item::Item`](crate::item::Item) is given as a new one that isn't
+  /// forged. Items that belong to the story, or that aren't part of the base
+  /// game, are refused unless they come from someone in the same edit.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`error::Error::InventoryFull`] if it already holds something.
+  pub fn give(
+    &mut self,
+    item: impl Into<held::HeldItem>,
+  ) -> Result<usize, error::Error> {
+    if !self.unit.give(item.into()) {
+      return Err(error::Error::InventoryFull { unit: self.name() });
+    }
+    Ok(0)
+  }
+
+  /// Takes the item in a slot, and returns it.
+  ///
+  /// It can be given to someone else, or go to a convoy, in the same edit. Items
+  /// that belong to the story have to stay in the save. The unit keeps the
+  /// combat arts it learned from it, and its progress with the others.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`error::Error::NothingHeld`] if the slot is empty or doesn't exist.
+  pub fn take(&mut self, slot: usize) -> Result<held::HeldItem, error::Error> {
+    let item = self.unit.take(slot);
+    item.ok_or_else(|| self.nothing_in(slot))
+  }
+
+  /// Sets the forge level of the weapon in a slot. Level 0 is a weapon that isn't
+  /// forged.
+  ///
+  /// The highest one is [`HeldItem::forge_limit`](held::HeldItem::forge_limit).
+  ///
+  /// # Errors
+  ///
+  /// Fails if the slot is empty or doesn't exist, or if it holds no weapon.
+  pub fn forge(&mut self, slot: usize, level: u8) -> Result<(), error::Error> {
+    let item = self.item(slot).ok_or_else(|| self.nothing_in(slot))?;
+    self.unit.set_item(slot, item.with_forge_level(level)?);
+    Ok(())
+  }
+
+  /// Returns the error that there is nothing in a slot.
+  fn nothing_in(&self, slot: usize) -> error::Error {
+    let unit = self.name();
+    error::Error::NothingHeld { unit, slot }
+  }
+
   /// Makes a change that is given as a value.
   ///
   /// # Errors
@@ -228,6 +285,9 @@ impl UnitDraft<'_> {
       UnitEdit::Growth(stat, points) => self.set_growth(stat, points)?,
       UnitEdit::Battles(battles) => self.set_battles(battles),
       UnitEdit::Victories(victories) => self.set_victories(victories),
+      UnitEdit::Give(item) => self.give(item).map(drop)?,
+      UnitEdit::Take { slot } => self.take(slot).map(drop)?,
+      UnitEdit::Forge { slot, level } => self.forge(slot, level)?,
     }
     Ok(())
   }
@@ -278,8 +338,8 @@ impl ConvoyDraft<'_> {
   /// Removes the item in a slot, and returns it. The other slots stay as they
   /// are.
   ///
-  /// It can be added to the other convoy in the same edit. Items that belong to
-  /// the story have to stay in the save.
+  /// It can go to a unit or the other convoy in the same edit. Items that belong
+  /// to the story have to stay in the save.
   ///
   /// # Errors
   ///
@@ -294,6 +354,20 @@ impl ConvoyDraft<'_> {
     item.ok_or(error::Error::EmptySlot { army, slot })
   }
 
+  /// Sets the forge level of the weapon in a slot, like [`UnitDraft::forge`].
+  ///
+  /// # Errors
+  ///
+  /// Fails if the slot is empty or doesn't exist, or if it holds no weapon.
+  pub fn forge(&mut self, slot: usize, level: u8) -> Result<(), error::Error> {
+    let army = self.army;
+    let slots = self.save.convoys.slots_mut(army);
+    let item = slots.get_mut(slot).and_then(Option::as_mut);
+    let item = item.ok_or(error::Error::EmptySlot { army, slot })?;
+    *item = item.with_forge_level(level)?;
+    Ok(())
+  }
+
   /// Makes a change that is given as a value.
   ///
   /// # Errors
@@ -303,6 +377,7 @@ impl ConvoyDraft<'_> {
     match *edit {
       ConvoyEdit::Add(item) => self.add(item).map(drop),
       ConvoyEdit::Remove { slot } => self.remove(slot).map(drop),
+      ConvoyEdit::Forge { slot, level } => self.forge(slot, level),
     }
   }
 }

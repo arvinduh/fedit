@@ -95,10 +95,12 @@ pub struct UnitArgs {
   /// Pass "" to equip none (Fates).
   #[arg(long, value_name = "NAMES", value_delimiter = ',')]
   pub equip_skills: Option<Vec<String>>,
-  /// Inventory slot of the item to change, from 0 (Fates).
+  /// Inventory slot of the item to change, from 0. Units in Echoes only have
+  /// slot 0 (Fates and Echoes).
   #[arg(long, requires = "slot_change")]
   pub slot: Option<usize>,
-  /// New forge level of the weapon in the slot, up to 7 (Fates).
+  /// New forge level of the weapon in the slot, up to 7 in Fates, and to 1, 3
+  /// or 5 for most weapons in Echoes (Fates and Echoes).
   #[arg(long, value_name = "LEVEL", requires = "slot", group = "slot_change")]
   pub forge: Option<u8>,
   /// New uses of the item in the slot, up to those of a new one (Fates).
@@ -115,10 +117,11 @@ pub struct UnitArgs {
   /// Unequip the weapon (Fates).
   #[arg(long)]
   pub unequip: bool,
-  /// Item to give the unit, such as "Silver Sword +3". Can be repeated (Fates).
+  /// Item to give the unit, such as "Silver Sword +3". Can be repeated in
+  /// Fates. In Echoes, take what the unit holds first (Fates and Echoes).
   #[arg(long, value_name = "NAME")]
   pub give: Vec<item_name::ItemName>,
-  /// Inventory slot to empty, from 0. Can be repeated (Fates).
+  /// Inventory slot to empty, from 0. Can be repeated (Fates and Echoes).
   #[arg(long, value_name = "SLOT")]
   pub take: Vec<usize>,
   /// Where and how to write the save.
@@ -302,6 +305,15 @@ impl UnitArgs {
     }
     edits.extend(self.battles.map(fedit_echoes::UnitEdit::Battles));
     edits.extend(self.victories.map(fedit_echoes::UnitEdit::Victories));
+    if let (Some(slot), Some(level)) = (self.slot, self.forge) {
+      edits.push(fedit_echoes::UnitEdit::Forge { slot, level });
+    }
+    // Hands have to be empty before they can hold something else.
+    let slots = self.take.iter();
+    edits.extend(slots.map(|&slot| fedit_echoes::UnitEdit::Take { slot }));
+    for name in &self.give {
+      edits.push(fedit_echoes::UnitEdit::Give(name.in_echoes()?));
+    }
     let units = save.units();
     let (_, (id, unit)) =
       self.find_unit(units, &edits, |(_, unit), name| {
@@ -346,7 +358,7 @@ impl UnitArgs {
 
   /// Lists the options that only work on Fates saves, with whether each was
   /// used.
-  const fn only_fates(&self) -> [(&'static str, bool); 13] {
+  const fn only_fates(&self) -> [(&'static str, bool); 10] {
     [
       ("--class", self.class.is_some()),
       ("--promote", self.promote.is_some()),
@@ -354,13 +366,10 @@ impl UnitArgs {
       ("--learn", !self.learn.is_empty()),
       ("--forget", !self.forget.is_empty()),
       ("--equip-skills", self.equip_skills.is_some()),
-      ("--forge", self.forge.is_some()),
       ("--uses", self.uses.is_some()),
       ("--weapon-name", self.weapon_name.is_some()),
       ("--equip", self.equip.is_some()),
       ("--unequip", self.unequip),
-      ("--give", !self.give.is_empty()),
-      ("--take", !self.take.is_empty()),
     ]
   }
 

@@ -34,7 +34,8 @@ three. Add to it when a crate gains something that another one already has.
   `equip_skills` replaces the whole list. `equip` takes the slot of the weapon, or
   `None` to unequip.
   `give` and `take` move an item to and from a unit, `add` and `remove` to and
-  from storage, and `forge` changes a weapon.
+  from storage, and `forge` changes a weapon. A unit in Echoes has one slot, and
+  what it holds is equipped, so there is no `equip`.
 - **One name for one thing:** `Item` is a kind of item, and `HeldItem` is one that
   somebody has. `equipped_skills` always returns five slots, where `None` is an
   empty one. `position` is `None` for a unit that isn't on the map.
@@ -156,8 +157,12 @@ Awakening and Fates have these. Echoes has neither.
 - Each game stores items in its own way. Awakening's convoy adds up the uses of an
   item. Fates stacks identical items in entries, and Echoes has slots with one
   item each, in a convoy for each army.
-- Awakening has no `Item::restriction` yet, and Echoes can't change what a unit
-  holds, because its arts depend on it.
+- Awakening has no `Item::restriction` yet.
+- A unit in Echoes holds one item and has it equipped, so `Rule::EquippedItem`
+  already refuses to give it a weapon that it can't use. The item also decides
+  which combat arts the unit learns, so `give` and `take` change those too, like
+  the game. `Item::arts` lists them. For the three items that teach one whose ID
+  isn't known, giving them out gives the warning `Rule::ItemArts`.
 - Fates has two numbers for most classes, one for each gender. `set_class` takes the
   one it is given, and the fix for the wrong one is `Class::for_gender`.
 - Awakening has a rule for the current HP. Fates can't, because it doesn't know

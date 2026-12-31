@@ -898,3 +898,60 @@ macro_rules! avatars_in {
 
 avatars_in!(awakening_avatar, fedit_awakening, awakening_save);
 avatars_in!(fates_avatar, fedit_fates, fates_avatar_save);
+
+/// Tests giving a unit something that anyone can hold, and taking it again.
+macro_rules! gives_in {
+  ($name:ident, $game:ident, $save:ident, $present:ident, $item:ident) => {
+    #[test]
+    fn $name() {
+      use $game::Edit;
+      use $game::HeldItem;
+      use $game::Save;
+      use $game::UnitEdit;
+      let mut save = Save::from_container(&$save()).expect("save opens");
+      let id = save.find($game::Character::$present).expect("there is one");
+      let item = $game::Item::$item;
+      let mut slot: usize = 0;
+      save
+        .edit(|draft| {
+          slot = draft.unit(id)?.give(item)?;
+          Ok(())
+        })
+        .expect("there is room");
+      let held = save.unit(id).expect("it is there").inventory()[slot];
+      assert_eq!(held, Some(HeldItem::from(item)), "a new one");
+
+      let take = Edit::Unit(id, UnitEdit::Take { slot });
+      save.edit(|draft| draft.make(&take)).expect("it can go");
+      let container = save.container().expect("save builds");
+      assert!(container == $save(), "as before");
+      let give = Edit::Unit(id, UnitEdit::Give(item.into()));
+      save
+        .edit(|draft| {
+          draft.make(&give)?;
+          let taken: HeldItem = draft.unit(id)?.take(slot)?;
+          assert_eq!(taken, item.into(), "what it was given");
+          Ok(())
+        })
+        .expect("nothing changed");
+
+      let missing = save.edit(|draft| draft.unit(id)?.take(9).map(drop));
+      assert!(missing.is_err(), "there is no such slot: {missing:?}");
+      let too_many = save.edit(|draft| {
+        let mut unit = draft.unit(id)?;
+        (0..6).try_for_each(|_| unit.give(item).map(drop))
+      });
+      assert!(too_many.is_err(), "there are fewer slots: {too_many:?}");
+    }
+  };
+}
+
+gives_in!(
+  awakening_gives,
+  fedit_awakening,
+  awakening_save,
+  Stahl,
+  Vulnerary
+);
+gives_in!(fates_gives, fedit_fates, fates_save, Takumi, Vulnerary);
+gives_in!(echoes_gives, fedit_echoes, echoes_save, Alm, Soup);

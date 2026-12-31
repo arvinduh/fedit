@@ -140,13 +140,13 @@ These edits work so far. Other options are refused:
 | `unit --learn, --forget`      | Skills that can be taught            | No                                     |
 | `unit --equip-skills`         | Skills the unit learned              | No                                     |
 | `unit --equip, --unequip`     | A weapon the class can use           | No                                     |
-| `unit --slot --forge`         | Up to +7                             | No                                     |
+| `unit --slot --forge`         | Up to +7                             | Up to 1, 3 or 5 stars for most weapons |
 | `unit --slot --uses`          | Up to those of a new item            | No                                     |
 | `unit --slot --weapon-name`   | 15 letters, on a forged weapon       | No                                     |
-| `unit --give, --take`         | Up to 5 items                        | No                                     |
+| `unit --give, --take`         | Up to 5 items                        | One item that the unit can use         |
 | `convoy --add`                | Up to 99 of a kind, 500 in all       | Up to 100 for each army                |
 | `convoy --remove`             | Some or all of an entry              | One slot                               |
-| `convoy --entry`              | `--forge`, `--uses`, `--weapon-name` | No                                     |
+| `convoy --entry`              | `--forge`, `--uses`, `--weapon-name` | `--forge`                              |
 
 ```bash
 cargo run -p fedit-cli -- edit Chapter0 --difficulty normal --mode phoenix
@@ -183,6 +183,10 @@ cargo run -p fedit-cli -- convoy Chapter0 --entry 4 --forge 3
 
 # The same in Echoes, where each army has a convoy
 cargo run -p fedit-cli -- convoy Chapter0 --army celica --add Soup
+
+# Swap what a unit holds in Echoes, where there is only slot 0
+cargo run -p fedit-cli -- unit Chapter0 --name gray \
+  --take 0 --give "Brave Sword +3"
 ```
 
 A class brings its own HP, so the current HP changes with it. A weapon that the
@@ -197,6 +201,9 @@ New items have all their uses. Those that belong to the story, such as Raijinto
 or Falchion, can't be given out or removed. Items that only enemies use can't be
 given out either, nor those that aren't part of the base game of _Echoes_.
 When the last _Fates_ item with a custom name goes, so does the name.
+
+A unit in _Echoes_ equips the item it holds, and starts to learn its combat arts.
+The arts it learned before stay, and so does its progress with others.
 
 If several units share a name, `fedit` asks for `--index` before it edits one.
 None of these edits has been tried in a game yet.
@@ -229,10 +236,12 @@ that isn't forged. So are second marriages, ending the marriage of a recruited c
 parents, rank A+ without rank A, paralogues the story hasn't reached, and changing
 a paralogue to or from completed. In _Echoes_, a support rank also has to wait for
 its act and for both characters, and the mode can only change while every unit is
-at camp. These are made with a warning: a class that a character doesn't normally
+at camp. A unit there can't be given a weapon that its class can't use, or that
+belongs to Alm or Celica alone. These are made with a warning: a class that a character doesn't normally
 have, more points in a stat, equipping another weapon, more victories than
 battles, more than six custom names, paralogues left locked although the story has
-reached them, and leaving Classic mode in _Echoes_ after units have fallen.
+reached them, and in _Echoes_ leaving Classic mode after units have fallen, and
+giving out the few items with a combat art that `fedit` doesn't know.
 
 A new name for the avatar in _Fates_ also goes wherever My Castle shows the
 avatar. The castle and its army keep their own names, such as "Ft. Corrin".

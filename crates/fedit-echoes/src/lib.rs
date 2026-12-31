@@ -53,6 +53,7 @@ pub use fedit_save::PlayTime;
 pub use fedit_save::SupportRank;
 pub use held::HeldItem;
 pub use item::Item;
+pub use item::WeaponKind;
 pub use roster::Group;
 pub use roster::UnitId;
 pub use save::Save;
