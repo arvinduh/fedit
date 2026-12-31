@@ -10,6 +10,7 @@ use fedit_save;
 use crate::army;
 use crate::character;
 use crate::check;
+use crate::class;
 use crate::item;
 use crate::roster;
 use crate::stat;
@@ -127,6 +128,16 @@ pub enum Error {
     a: character::Character,
     /// The other one.
     b: character::Character,
+  },
+  /// An edit would promote a unit to a class that its own one doesn't lead to.
+  #[error("{unit} can't promote from {from} to {class}")]
+  CannotPromote {
+    /// Name of the unit.
+    unit: String,
+    /// The unit's class.
+    from: class::ClassId,
+    /// The class it can't promote to.
+    class: class::Class,
   },
   /// An edit was for something a unit doesn't hold.
   #[error("{unit} holds nothing in slot {slot}")]

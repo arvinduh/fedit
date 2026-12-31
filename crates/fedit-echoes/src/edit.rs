@@ -18,6 +18,7 @@ use crate::campaign;
 use crate::character::Character;
 use crate::check;
 use crate::check::Rule;
+use crate::class;
 use crate::draft;
 use crate::error;
 use crate::held;
@@ -57,6 +58,11 @@ pub enum Edit {
 /// A change to one unit, as a value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UnitEdit {
+  /// Changes the class. The level and the points gained from leveling stay.
+  Class(class::Class),
+  /// Promotes the unit to a class that its own one leads to, where it starts
+  /// over at level 1.
+  Promote(class::Class),
   /// Sets the level, up to 20. Points gained from leveling stay.
   Level(u8),
   /// Sets the experience towards the next level, up to 99.

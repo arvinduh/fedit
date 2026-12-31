@@ -31,6 +31,12 @@ const LEVEL: usize = 0x01;
 /// Offset of the experience in the main section.
 const EXP: usize = 0x02;
 
+/// Offset of the character in the main section.
+const CHARACTER: usize = 0x03;
+
+/// Offset of the class in the main section.
+const CLASS: usize = 0x0B;
+
 /// Offset of the points gained in each stat in the main section.
 const GAINED: usize = 0x18;
 
@@ -172,6 +178,30 @@ impl Unit {
     bytes.extend(self.record);
   }
 
+  /// Changes the class.
+  ///
+  /// Nothing else in the record depends on it. In three public saves of one
+  /// player, Alm and Celica have another class but the same everything else, and
+  /// a character's HP without the points gained is the same in every class.
+  pub(crate) fn set_class(&mut self, class: class::Class) {
+    let id = class.id().0.to_le_bytes();
+    self.main[CLASS..CLASS + id.len()].copy_from_slice(&id);
+  }
+
+  /// Promotes the unit to a class that its own one leads to.
+  ///
+  /// Returns `false` and changes nothing if it leads somewhere else.
+  pub(crate) fn promote(&mut self, class: class::Class) -> bool {
+    let from = self.class().known();
+    if !from.is_some_and(|from| from.promotions().contains(&class)) {
+      return false;
+    }
+    self.set_class(class);
+    self.set_level(1);
+    self.set_exp(0);
+    true
+  }
+
   /// Sets the level.
   pub(crate) const fn set_level(&mut self, level: u8) {
     self.main[LEVEL] = level;
@@ -261,13 +291,43 @@ impl Unit {
   /// Returns which character it is.
   #[must_use]
   pub fn character(&self) -> character::CharacterId {
-    character::CharacterId(self.id_at(0x03))
+    character::CharacterId(self.id_at(CHARACTER))
   }
 
   /// Returns its class.
   #[must_use]
   pub fn class(&self) -> class::ClassId {
-    class::ClassId(self.id_at(0x0B))
+    class::ClassId(self.id_at(CLASS))
+  }
+
+  /// Returns its gender, which decides what classes it can have.
+  ///
+  /// Follows from who it is. A character without a known name has the gender that
+  /// its class is for. `None` if neither tells.
+  #[must_use]
+  pub fn gender(&self) -> Option<character::Gender> {
+    match self.character().known() {
+      Some(character) => character.gender(),
+      None => self.class().known()?.gender(),
+    }
+  }
+
+  /// Returns whether it can have a class through normal play, without
+  /// downloaded items that make anyone a villager.
+  ///
+  /// A character without a known name always passes. The heroes who come with an
+  /// amiibo never change theirs.
+  #[must_use]
+  pub fn is_usual_class(&self, class: class::Class) -> bool {
+    let Some(character) = self.character().known() else {
+      return true;
+    };
+    let lines = class::line::of_character(character);
+    if lines.is_empty() {
+      return self.class() == class.id();
+    }
+    let line = class::line::of(class);
+    line.is_some_and(|line| lines.contains(&line))
   }
 
   /// Returns which army it is in, if that is one of the player's.

@@ -31,15 +31,22 @@ pub(super) fn held(
       problem.with_fix(format!("make it +{level}"), edit)
     }));
     let item = held.item();
-    let before = save.opened().unit(id).and_then(|unit| unit.item(slot));
-    if before.is_some_and(|before| before.item() == item) {
+    let is_same = |before: &&Unit| {
+      let before = before.item(slot);
+      before.is_some_and(|before| before.item() == item)
+    };
+    let before = save.opened().unit(id).filter(is_same);
+    // An item that it already held can still stop fitting, if the class changed.
+    // There is no fix, because it would undo what was asked for.
+    if before.is_none_or(|before| misfit(before, held).is_none()) {
+      problems.extend(misfit(unit, held).map(|why| {
+        let detail = format!("it can't use {item}, because {why}");
+        Problem::block(Rule::EquippedItem, name, detail)
+      }));
+    }
+    if before.is_some() {
       continue;
     }
-    // There is no fix, because it would undo what was asked for.
-    problems.extend(misfit(unit, held).map(|why| {
-      let detail = format!("it can't use {item}, because {why}");
-      Problem::block(Rule::EquippedItem, name, detail)
-    }));
     problems.extend(item.known().and_then(Item::unnamed_art).map(|art| {
       let detail = format!(
         "{item} also teaches {art}, which fedit can't add to what it learns"

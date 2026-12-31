@@ -578,8 +578,6 @@ fn refuses_options_that_a_game_does_not_have() {
   let uses = ["--slot", "0", "--uses", "1"];
   save.refuses("unit", &[&index[..], &uses].concat(), "'--uses'");
   save.refuses("convoy", &["--item", "1", "--uses", "5"], "'--item'");
-  let class = ["--class", "Mercenary"];
-  save.refuses("unit", &[&index[..], &class].concat(), "'--class'");
   let learn = [&index[..], &["--learn", "Astra"]].concat();
   save.refuses("unit", &learn, "'--learn'");
   let unequip = [&index[..], &["--unequip"]].concat();
@@ -619,6 +617,39 @@ fn changes_records_in_both_games() {
     save.refuses("unit", &bad, "NAME=NUMBER");
     let too_high = [&index[..], &["--gained", "luck=99"]].concat();
     save.refuses("unit", &too_high, "Add --fix");
+  }
+}
+
+#[test]
+fn changes_echoes_classes() {
+  let save = echoes_save("fedit_class_echoes_test");
+  let class = |index: usize| save.json("roster")[index]["class"].clone();
+  // Two classes are called Priestess, and Celica has one for herself.
+  let celica = ["--name", "Celica"];
+  let options = [&celica[..], &["--class", "priestess"]].concat();
+  let warnings = save.warnings("unit", &options);
+  assert_has(&warnings, &["stats below the Priestess class's own"]);
+  let promoted = ["--promote", "princess", "--level", "3"];
+  save.warnings("unit", &[&celica[..], &promoted].concat());
+  let index = usize::from(save.json("roster")[1]["name"] == "Celica");
+  assert_eq!(class(index), "Princess", "only hers leads to that");
+  assert_eq!(
+    save.json("roster")[index]["level"],
+    3,
+    "after starting over"
+  );
+
+  for (options, reason) in [
+    (["--class", "hero"], "doesn't match their gender"),
+    (["--class", "rigain"], "isn't part of the base game"),
+    (["--class", "balrog"], "only enemies have it"),
+    (["--class", "wizard"], "no class called 'wizard'"),
+    (
+      ["--promote", "saint"],
+      "can't promote from Princess to Saint",
+    ),
+  ] {
+    save.refuses("unit", &[&celica[..], &options].concat(), reason);
   }
 }
 

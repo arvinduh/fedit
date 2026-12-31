@@ -3,6 +3,11 @@
 //! The game has separate classes for men and women, so many English names
 //! appear twice. Overclasses come from downloadable content.
 
+pub(crate) mod line;
+
+use std::fmt;
+
+use crate::character::Gender;
 use crate::item::WeaponKind;
 use crate::named;
 
@@ -13,7 +18,8 @@ named::named! {
   /// A class.
   ///
   /// Every ID was found in a real save, so classes no public save holds are
-  /// missing. "Balrog" is a translation of the label, not a name the English
+  /// missing. Those are the ones of male villagers and of female cavaliers, and
+  /// most classes that only enemies have. "Balrog" is a translation of the label, not a name the English
   /// game is known to use.
   Class {
     VillagerFemale = 0x5C88_8627_DC98_1A83, "Villager", "JID_村人女";
@@ -72,6 +78,150 @@ named::named! {
 }
 
 impl Class {
+  /// Returns why it can't be given to a unit, or `None` if it can.
+  #[must_use]
+  pub const fn restriction(self) -> Option<Restriction> {
+    match self {
+      Self::Bonewalker
+      | Self::Entombed
+      | Self::EntombedPoison
+      | Self::Balrog
+      | Self::FellDragon => Some(Restriction::Enemy),
+      Self::Boy | Self::Girl => Some(Restriction::Story),
+      Self::Conqueror
+      | Self::Rigain
+      | Self::YashaMale
+      | Self::SpartanMale
+      | Self::SkogulMale
+      | Self::SkogulFemale
+      | Self::OliphantierMale
+      | Self::HarrierFemale
+      | Self::GuruMale
+      | Self::Enchantress
+      | Self::Exemplar
+      | Self::IllusoryMarth
+      | Self::IllusoryIke
+      | Self::IllusoryLucina
+      | Self::IllusoryRobin
+      | Self::IllusoryCorrinMale
+      | Self::IllusoryCorrinFemale
+      | Self::IllusoryRoy => Some(Restriction::Extra),
+      _ => None,
+    }
+  }
+
+  /// Returns whether only enemies have it.
+  #[must_use]
+  pub const fn is_enemy_only(self) -> bool {
+    matches!(self.restriction(), Some(Restriction::Enemy))
+  }
+
+  /// Returns the gender of the units that can have it, or `None` for the
+  /// classes of enemies and for a hero whose gender isn't known.
+  #[must_use]
+  pub const fn gender(self) -> Option<Gender> {
+    match self {
+      Self::VillagerFemale
+      | Self::PaladinFemale
+      | Self::GoldKnightFemale
+      | Self::PegasusKnightFemale
+      | Self::FalconKnightFemale
+      | Self::MageFemale
+      | Self::PriestessFemale
+      | Self::PriestessCelica
+      | Self::PrincessFemale
+      | Self::ClericFemale
+      | Self::Saint
+      | Self::Girl
+      | Self::Rigain
+      | Self::SkogulFemale
+      | Self::HarrierFemale
+      | Self::Enchantress
+      | Self::Exemplar
+      | Self::IllusoryLucina
+      | Self::IllusoryCorrinFemale => Some(Gender::Female),
+      Self::IllusoryRobin => None,
+      _ if self.is_enemy_only() => None,
+      _ => Some(Gender::Male),
+    }
+  }
+
+  /// Returns the same class for units of a gender, if there is one.
+  #[must_use]
+  pub const fn for_gender(self, gender: Gender) -> Option<Self> {
+    match (self, gender) {
+      (Self::PaladinMale | Self::PaladinFemale, Gender::Male) => {
+        Some(Self::PaladinMale)
+      }
+      (Self::PaladinMale | Self::PaladinFemale, Gender::Female) => {
+        Some(Self::PaladinFemale)
+      }
+      (Self::GoldKnightMale | Self::GoldKnightFemale, Gender::Male) => {
+        Some(Self::GoldKnightMale)
+      }
+      (Self::GoldKnightMale | Self::GoldKnightFemale, Gender::Female) => {
+        Some(Self::GoldKnightFemale)
+      }
+      (Self::MageMale | Self::MageFemale, Gender::Male) => Some(Self::MageMale),
+      (Self::MageMale | Self::MageFemale, Gender::Female) => {
+        Some(Self::MageFemale)
+      }
+      (Self::SkogulMale | Self::SkogulFemale, Gender::Male) => {
+        Some(Self::SkogulMale)
+      }
+      (Self::SkogulMale | Self::SkogulFemale, Gender::Female) => {
+        Some(Self::SkogulFemale)
+      }
+      _ => match (self.gender(), gender) {
+        (Some(Gender::Male), Gender::Male)
+        | (Some(Gender::Female), Gender::Female) => Some(self),
+        _ => None,
+      },
+    }
+  }
+
+  /// Returns the classes that it promotes to, or nothing for the last one.
+  ///
+  /// Dread Fighters can become villagers again, but no public save has a male
+  /// villager to take the ID from.
+  #[must_use]
+  pub const fn promotions(self) -> &'static [Self] {
+    match self {
+      Self::VillagerFemale => &[
+        Self::PegasusKnightFemale,
+        Self::MageFemale,
+        Self::ClericFemale,
+      ],
+      Self::MercenaryMale => &[Self::MyrmidonMale],
+      Self::MyrmidonMale => &[Self::DreadFighterMale],
+      Self::DreadFighterMale => &[Self::YashaMale],
+      Self::FighterMale => &[Self::HeroMale],
+      Self::HeroMale => &[Self::Conqueror],
+      Self::SoldierMale => &[Self::KnightMale],
+      Self::KnightMale => &[Self::BaronMale],
+      Self::BaronMale => &[Self::SpartanMale],
+      Self::CavalierMale => &[Self::PaladinMale],
+      Self::PaladinMale => &[Self::GoldKnightMale],
+      Self::PaladinFemale => &[Self::GoldKnightFemale],
+      Self::GoldKnightMale => &[Self::SkogulMale],
+      Self::GoldKnightFemale => &[Self::SkogulFemale],
+      Self::ArcherMale => &[Self::SniperMale],
+      Self::SniperMale => &[Self::BowKnightMale],
+      Self::BowKnightMale => &[Self::OliphantierMale],
+      Self::PegasusKnightFemale => &[Self::FalconKnightFemale],
+      Self::FalconKnightFemale => &[Self::HarrierFemale],
+      Self::MageMale => &[Self::SageMale],
+      Self::MageFemale => &[Self::PriestessFemale],
+      Self::SageMale => &[Self::GuruMale],
+      Self::PriestessFemale => &[Self::Enchantress],
+      Self::PriestessCelica => &[Self::PrincessFemale],
+      Self::PrincessFemale => &[Self::Rigain],
+      Self::ClericFemale => &[Self::Saint],
+      Self::Saint => &[Self::Exemplar],
+      _ => &[],
+    }
+  }
+
   /// Returns whether units of this class can use a kind of weapon.
   ///
   /// Mages, clerics and those they promote to use none. Neither do monsters and
@@ -114,5 +264,29 @@ impl Class {
       _ => return false,
     };
     own == kind
+  }
+}
+
+/// Why a class can't be given to a unit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Restriction {
+  /// Only enemies have it.
+  Enemy,
+  /// Only the children in the prologue have it.
+  Story,
+  /// It isn't part of the base game, such as the overclasses. A unit that is
+  /// given one shows up with an unknown class in the game, which then says that
+  /// the downloaded content is damaged. A player reports that in
+  /// <https://gbatemp.net/threads/research-fe-sov-save-discussion.471890/page-4>.
+  Extra,
+}
+
+impl fmt::Display for Restriction {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.pad(match self {
+      Self::Enemy => "only enemies have it",
+      Self::Story => "it belongs to the story",
+      Self::Extra => "it isn't part of the base game",
+    })
   }
 }

@@ -82,11 +82,11 @@ pub struct UnitArgs {
   /// (Awakening and Fates).
   #[arg(long, value_name = "TILES")]
   pub boots: Option<u8>,
-  /// New class, like a Heart Seal: the level stays (Fates).
+  /// New class, like a Heart Seal: the level stays.
   #[arg(long, value_name = "NAME", conflicts_with = "promote")]
   pub class: Option<String>,
-  /// Advanced class to promote to, like a Master Seal: the level starts over at
-  /// 1 (Fates).
+  /// Class to promote to, like a Master Seal or one of Mila's statues: the level
+  /// starts over at 1 (Fates and Echoes).
   #[arg(long, value_name = "CLASS")]
   pub promote: Option<String>,
   /// Skills to learn, separated by commas (Fates).
@@ -153,8 +153,19 @@ impl UnitArgs {
     &self,
     save: fedit_awakening::Save,
   ) -> Result<(), error::Error> {
-    options::refuse(fedit_save::Game::Awakening, &self.only_fates())?;
+    let game = fedit_save::Game::Awakening;
+    options::refuse(game, &self.only_fates())?;
+    options::refuse(game, &[("--promote", self.promote.is_some())])?;
     let mut edits: Vec<fedit_awakening::UnitEdit> = Vec::new();
+    // The class comes first, because the highest level depends on it.
+    if let Some(ref name) = self.class {
+      let all = (0..=u8::MAX).map(fedit_awakening::Class::from_id);
+      let is_known =
+        |class: &_| !matches!(class, fedit_awakening::Class::Unknown(_));
+      let all: Vec<_> = all.filter(is_known).collect();
+      let class = find_class(&all, name, fedit_awakening::Class::name)?;
+      edits.push(fedit_awakening::UnitEdit::Class(class));
+    }
     edits.extend(self.level.map(fedit_awakening::UnitEdit::Level));
     edits.extend(self.exp.map(fedit_awakening::UnitEdit::Exp));
     edits.extend(self.stats().into_iter().filter_map(|(kind, _, total)| {
@@ -232,10 +243,14 @@ impl UnitArgs {
     let mut edits: Vec<fedit_fates::UnitEdit> = Vec::new();
     // The class comes first, so that a promoted unit can get a new level too.
     if let Some(ref name) = self.class {
-      edits.push(fedit_fates::UnitEdit::Class(find_class(name)?));
+      let class =
+        find_class(fedit_fates::Class::ALL, name, fedit_fates::Class::name)?;
+      edits.push(fedit_fates::UnitEdit::Class(class));
     }
     if let Some(ref name) = self.promote {
-      edits.push(fedit_fates::UnitEdit::Promote(find_class(name)?));
+      let class =
+        find_class(fedit_fates::Class::ALL, name, fedit_fates::Class::name)?;
+      edits.push(fedit_fates::UnitEdit::Promote(class));
     }
     edits.extend(self.level.map(fedit_fates::UnitEdit::Level));
     edits.extend(self.exp.map(fedit_fates::UnitEdit::Exp));
@@ -303,6 +318,16 @@ impl UnitArgs {
     options::refuse(game, &self.only_fates())?;
     options::refuse(game, &[("--boots", self.boots.is_some())])?;
     let mut edits: Vec<fedit_echoes::UnitEdit> = Vec::new();
+    // The class comes first, so that a promoted unit can get a new level too.
+    let all = fedit_echoes::Class::ALL;
+    if let Some(ref name) = self.class {
+      let class = find_class(all, name, fedit_echoes::Class::name)?;
+      edits.push(fedit_echoes::UnitEdit::Class(class));
+    }
+    if let Some(ref name) = self.promote {
+      let class = find_class(all, name, fedit_echoes::Class::name)?;
+      edits.push(fedit_echoes::UnitEdit::Promote(class));
+    }
     edits.extend(self.level.map(fedit_echoes::UnitEdit::Level));
     edits.extend(self.exp.map(fedit_echoes::UnitEdit::Exp));
     for gained in &self.gained {
@@ -331,8 +356,30 @@ impl UnitArgs {
       return Ok(());
     }
     let name = unit.name();
+    // Several classes can share a name: one for each gender, and Celica has a
+    // Priestess class of her own.
+    let fit = |class: fedit_echoes::Class| {
+      let gender = unit.gender();
+      let named = all.iter().copied().filter(|other| {
+        other.name() == class.name() && other.gender() == gender
+      });
+      let mut usual = named.clone().filter(|&other| unit.is_usual_class(other));
+      usual
+        .next()
+        .or_else(|| named.clone().next())
+        .unwrap_or(class)
+    };
     let edits: Vec<fedit_echoes::Edit> = edits
       .into_iter()
+      .map(|edit| match edit {
+        fedit_echoes::UnitEdit::Class(class) => {
+          fedit_echoes::UnitEdit::Class(fit(class))
+        }
+        fedit_echoes::UnitEdit::Promote(class) => {
+          fedit_echoes::UnitEdit::Promote(fit(class))
+        }
+        other => other,
+      })
       .map(|edit| fedit_echoes::Edit::Unit(id, edit))
       .collect();
     self.write.write(&self.file, save, &edits)?;
@@ -365,10 +412,8 @@ impl UnitArgs {
 
   /// Lists the options that only work on Fates saves, with whether each was
   /// used.
-  const fn only_fates(&self) -> [(&'static str, bool); 10] {
+  const fn only_fates(&self) -> [(&'static str, bool); 8] {
     [
-      ("--class", self.class.is_some()),
-      ("--promote", self.promote.is_some()),
       ("--weapon-exp", !self.weapon_exp.is_empty()),
       ("--learn", !self.learn.is_empty()),
       ("--forget", !self.forget.is_empty()),
@@ -422,10 +467,14 @@ impl UnitArgs {
   }
 }
 
-/// Finds a Fates class by its name, in the version for either gender.
-fn find_class(name: &str) -> Result<fedit_fates::Class, error::Error> {
-  let mut classes = fedit_fates::Class::ALL.iter().copied();
-  let found = classes.find(|class| class.name().eq_ignore_ascii_case(name));
+/// Finds a class by its name, in the version for either gender.
+fn find_class<T: Copy>(
+  all: &[T],
+  name: &str,
+  name_of: impl Fn(T) -> &'static str,
+) -> Result<T, error::Error> {
+  let mut classes = all.iter().copied();
+  let found = classes.find(|&class| name_of(class).eq_ignore_ascii_case(name));
   found.ok_or_else(|| error::Error::NoSuchClass {
     name: name.to_string(),
   })

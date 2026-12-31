@@ -12,6 +12,7 @@ use fedit_save;
 use crate::army;
 use crate::campaign;
 use crate::character::Character;
+use crate::class;
 use crate::edit::ConvoyEdit;
 use crate::edit::Edit;
 use crate::edit::UnitEdit;
@@ -171,6 +172,34 @@ impl ops::Deref for UnitDraft<'_> {
 }
 
 impl UnitDraft<'_> {
+  /// Changes the class. The level, the points gained and the HP stay.
+  ///
+  /// The class has to suit the character's gender and be part of the base game,
+  /// and the unit can't keep an item that the class can't use.
+  ///
+  /// The game also raises stats that are below the class's own when a unit
+  /// promotes. Those aren't in the save, so this can't, and gives a warning.
+  pub fn set_class(&mut self, class: class::Class) {
+    self.unit.set_class(class);
+  }
+
+  /// Promotes the unit like at one of Mila's statues: it starts over at level 1
+  /// without experience. The rest is the same as for [`Self::set_class`].
+  ///
+  /// The game asks for a certain level, but this doesn't.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`error::Error::CannotPromote`] if the new class isn't one of the
+  /// [`promotions`](class::Class::promotions) of the current one.
+  pub fn promote(&mut self, class: class::Class) -> Result<(), error::Error> {
+    if self.unit.promote(class) {
+      return Ok(());
+    }
+    let (unit, from) = (self.name(), self.class());
+    Err(error::Error::CannotPromote { unit, from, class })
+  }
+
   /// Sets the level, up to 20.
   ///
   /// Points gained from leveling stay.
@@ -280,6 +309,8 @@ impl UnitDraft<'_> {
   /// Fails if there is no place for the change.
   pub fn make(&mut self, edit: &UnitEdit) -> Result<(), error::Error> {
     match *edit {
+      UnitEdit::Class(class) => self.set_class(class),
+      UnitEdit::Promote(class) => self.promote(class)?,
       UnitEdit::Level(level) => self.set_level(level),
       UnitEdit::Exp(exp) => self.set_exp(exp),
       UnitEdit::Growth(stat, points) => self.set_growth(stat, points)?,
