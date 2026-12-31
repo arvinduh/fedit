@@ -56,7 +56,7 @@ fn every_label_hashes_to_its_id() {
   check_ids!(fedit_echoes::Character, character::CharacterId, "PID_", 0);
   check_ids!(fedit_echoes::Class, class::ClassId, "JID_", 0);
   check_ids!(fedit_echoes::Item, item::ItemId, "IID_", 5);
-  check_ids!(fedit_echoes::Art, art::ArtId, "SID_", 14);
+  check_ids!(fedit_echoes::Art, art::ArtId, "SID_", 13);
 }
 
 /// IDs as they appear in real saves, byte for byte.

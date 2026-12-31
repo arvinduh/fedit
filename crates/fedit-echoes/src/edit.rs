@@ -68,6 +68,20 @@ pub enum UnitEdit {
   Battles(u16),
   /// Sets the number of battles won.
   Victories(u16),
+  /// Hands it an item, if it holds none. A weapon has to be one it can use.
+  Give(held::HeldItem),
+  /// Takes the item in a slot.
+  Take {
+    /// The slot, from 0. The game only uses the first.
+    slot: usize,
+  },
+  /// Sets the forge level of the weapon in a slot.
+  Forge {
+    /// The slot, from 0. The game only uses the first.
+    slot: usize,
+    /// The new level, up to 1, 3 or 5 for most weapons.
+    level: u8,
+  },
 }
 
 /// A change to a convoy, as a value.
@@ -79,6 +93,13 @@ pub enum ConvoyEdit {
   Remove {
     /// The slot, from 0.
     slot: usize,
+  },
+  /// Sets the forge level of the weapon in a slot.
+  Forge {
+    /// The slot, from 0.
+    slot: usize,
+    /// The new level, up to 1, 3 or 5 for most weapons.
+    level: u8,
   },
 }
 

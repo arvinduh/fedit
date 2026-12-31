@@ -8,9 +8,8 @@
 //! The limits come from public saves of acts 2 to 6 and from public guides.
 //! Nothing has been compared with the game itself.
 
+mod items;
 mod social;
-
-use std::collections;
 
 use fedit_save::PlayTime;
 use fedit_save::problem;
@@ -19,8 +18,6 @@ use crate::campaign::Marks;
 use crate::campaign::Mode;
 use crate::edit::Edit;
 use crate::edit::UnitEdit;
-use crate::item::Item;
-use crate::item::Restriction;
 use crate::roster;
 use crate::roster::UnitId;
 use crate::save::Save;
@@ -62,6 +59,12 @@ pub enum Rule {
   SupportReached,
   /// A support only gets a higher rank once both characters have joined.
   SupportJoined,
+  /// The forge level is one the smithy can reach.
+  ForgeLimit,
+  /// Edits only hand a unit a weapon that it can use, because it equips it.
+  EquippedItem,
+  /// A unit starts to learn the combat arts of the item it holds.
+  ItemArts,
   /// Items that belong to the story are neither given out nor taken away.
   StoryItem,
   /// Edits don't give out items that aren't part of the base game.
@@ -108,9 +111,11 @@ pub(crate) fn find(save: &Save) -> Vec<Problem> {
     problems.extend(growth(unit, id, &name));
     problems.extend(stat_caps(save, unit, id, &name));
     problems.extend(victories(unit, &name));
+    problems.extend(items::held(save, unit, id, &name));
   }
   problems.extend(social::find(save));
-  problems.extend(item_counts(save));
+  problems.extend(items::stored(save));
+  problems.extend(items::counts(save));
   problems
 }
 
@@ -225,51 +230,4 @@ fn victories(unit: &unit::Unit, name: &str) -> Option<Problem> {
     let detail = format!("won {victories} battles, but only fought {battles}");
     Problem::warn(Rule::Victories, name, detail)
   })
-}
-
-/// Checks that edits only add or remove items they can.
-fn item_counts(save: &Save) -> Vec<Problem> {
-  let count = |save: &Save| {
-    let mut counts = collections::BTreeMap::new();
-    for held in save.items() {
-      let name = held.name_number();
-      *counts.entry((held.item(), name)).or_insert(0_u32) += 1;
-    }
-    counts
-  };
-  let (before, after) = (count(save.opened()), count(save));
-  let items: collections::BTreeSet<_> =
-    before.keys().chain(after.keys()).collect();
-  let problems = items.into_iter().filter_map(|kind| {
-    let [before, after] =
-      [&before, &after].map(|of| of.get(kind).copied().unwrap_or(0));
-    let (item, name) = kind;
-    let (rule, why) = match item.known().map(Item::restriction) {
-      Some(Some(why)) => {
-        let rule = match why {
-          Restriction::Story => Rule::StoryItem,
-          Restriction::Extra => Rule::RestrictedItem,
-        };
-        (rule, why.to_string())
-      }
-      None => (Rule::KnownId, "fedit doesn't know it".to_string()),
-      // The names are in a block of their own, and each is for one item. So an
-      // item from another save could get any of them.
-      Some(None) if name.is_some() => {
-        let why = "its custom name belongs to one that already exists";
-        (Rule::NamedItem, why.to_string())
-      }
-      Some(None) => return None,
-    };
-    let what = if after > before {
-      "given out"
-    } else if after < before && rule == Rule::StoryItem {
-      "taken away"
-    } else {
-      return None;
-    };
-    let detail = format!("it can't be {what}, because {why}");
-    Some(Problem::block(rule, item.to_string(), detail))
-  });
-  problems.collect()
 }

@@ -20,6 +20,9 @@ const FIRST_HIGH: u16 = 400;
 /// What the byte with the forge level also holds for items with high numbers.
 const HIGH_NUMBER: u8 = 0x08;
 
+/// Highest forge level that can be stored.
+const MAX_LEVEL: u8 = 0x0F;
+
 /// An item someone has.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeldItem {
@@ -39,6 +42,35 @@ impl HeldItem {
     start.copy_from_slice(&[low, high, 0, forge]);
     id.copy_from_slice(&item.id().0.to_le_bytes());
     Self { bytes }
+  }
+
+  /// Creates a new weapon that has been forged.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`error::Error::CannotForgeItem`] if the item isn't a weapon, or if
+  /// the level can't be stored.
+  pub const fn forged(
+    item: item::Item,
+    level: u8,
+  ) -> Result<Self, error::Error> {
+    Self::new(item).with_forge_level(level)
+  }
+
+  /// Returns the same weapon with another forge level.
+  ///
+  /// Level 0 also works on anything else, because nothing else can be forged.
+  pub(crate) const fn with_forge_level(
+    mut self,
+    level: u8,
+  ) -> Result<Self, error::Error> {
+    let can_be_forged = self.forge_limit().is_some() || level == 0;
+    if !can_be_forged || level > MAX_LEVEL {
+      let item = self.item();
+      return Err(error::Error::CannotForgeItem { item, level });
+    }
+    self.bytes[3] = level << 4 | self.bytes[3] & 0x0F;
+    Ok(self)
   }
 
   /// Reads a slot, which can be empty.
@@ -70,8 +102,8 @@ impl HeldItem {
 
   /// Returns which item it is.
   #[must_use]
-  pub fn item(&self) -> item::ItemId {
-    let id = std::array::from_fn(|byte| self.bytes[4 + byte]);
+  pub const fn item(&self) -> item::ItemId {
+    let [_, _, _, _, id @ ..] = self.bytes;
     item::ItemId(u64::from_le_bytes(id))
   }
 
@@ -96,6 +128,16 @@ impl HeldItem {
   #[must_use]
   pub const fn forge_level(&self) -> u8 {
     self.bytes[3] >> 4
+  }
+
+  /// Returns the highest forge level it can have, or `None` if it isn't known
+  /// to be a weapon.
+  #[must_use]
+  pub const fn forge_limit(&self) -> Option<u8> {
+    match self.item().known() {
+      Some(item) => item.forge_limit(),
+      None => None,
+    }
   }
 }
 

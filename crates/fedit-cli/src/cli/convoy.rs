@@ -37,11 +37,12 @@ pub struct ConvoyArgs {
   /// (Awakening and Fates).
   #[arg(long, requires = "target")]
   pub uses: Option<u16>,
-  /// Entry to change, as the list shows it. Goes with --uses, --forge or
-  /// --weapon-name (Fates).
-  #[arg(long, conflicts_with = "change", group = "target")]
+  /// Entry or slot to change, as the list shows it. Goes with --uses, --forge or
+  /// --weapon-name (Fates), or with --forge (Echoes).
+  #[arg(long, conflicts_with = "change", groups = ["target", "place"])]
   pub entry: Option<usize>,
-  /// New forge level of the weapons in the entry, up to 7 (Fates).
+  /// New forge level of the weapons in the entry, up to 7 in Fates, and to 1, 3
+  /// or 5 for most weapons in Echoes (Fates and Echoes).
   #[arg(
     long,
     value_name = "LEVEL",
@@ -54,10 +55,10 @@ pub struct ConvoyArgs {
   #[arg(long, value_name = "NAME", requires = "entry", group = "entry_change")]
   pub weapon_name: Option<String>,
   /// Item to add, such as "Silver Sword +3" (Fates and Echoes).
-  #[arg(long, value_name = "NAME", group = "change")]
+  #[arg(long, value_name = "NAME", groups = ["change", "place"])]
   pub add: Option<item_name::ItemName>,
   /// Entry or slot to remove, as the list shows it (Fates and Echoes).
-  #[arg(long, value_name = "ENTRY", group = "change")]
+  #[arg(long, value_name = "ENTRY", groups = ["change", "place"])]
   pub remove: Option<usize>,
   /// How many to add, or to remove from an entry (Fates). By default, one is
   /// added and all are removed.
@@ -68,7 +69,7 @@ pub struct ConvoyArgs {
   )]
   pub count: Option<u8>,
   /// Whose convoy to change (Echoes).
-  #[arg(long, requires = "change")]
+  #[arg(long, requires = "place")]
   pub army: Option<Army>,
   /// Output convoy storage as JSON.
   #[arg(long)]
@@ -207,6 +208,7 @@ impl ConvoyArgs {
     let game = fedit_save::Game::Echoes;
     options::refuse(game, &[("--item", self.item.is_some())])?;
     options::refuse(game, &self.only_fates())?;
+    options::refuse(game, &[("--uses", self.uses.is_some())])?;
     options::refuse(game, &[("--count", self.count.is_some())])?;
     let army = || {
       let army = self.army.ok_or(error::Error::NoArmy)?;
@@ -234,23 +236,31 @@ impl ConvoyArgs {
       println!("Removed {name} from {army}'s convoy");
       return Ok(());
     }
+    if let Some(slot) = self.entry {
+      let army = army()?;
+      let level = self.forge;
+      let level = level.ok_or(error::Error::NothingToChange { entry: slot })?;
+      let edit = fedit_echoes::ConvoyEdit::Forge { slot, level };
+      let edit = fedit_echoes::Edit::Convoy(army, edit);
+      self.write.write(&self.file, save, &[edit])?;
+      println!("Updated slot {slot} of {army}'s convoy");
+      return Ok(());
+    }
     view::echoes::print_convoy(&save, self.json)
   }
 
   /// Lists the options that only work on Fates saves, with whether each was
   /// used.
-  const fn only_fates(&self) -> [(&'static str, bool); 3] {
-    [
-      ("--entry", self.entry.is_some()),
-      ("--forge", self.forge.is_some()),
-      ("--weapon-name", self.weapon_name.is_some()),
-    ]
+  const fn only_fates(&self) -> [(&'static str, bool); 1] {
+    [("--weapon-name", self.weapon_name.is_some())]
   }
 
   /// Lists the options that don't work on Awakening saves, with whether each was
   /// used.
-  const fn only_others(&self) -> [(&'static str, bool); 3] {
+  const fn only_others(&self) -> [(&'static str, bool); 5] {
     [
+      ("--entry", self.entry.is_some()),
+      ("--forge", self.forge.is_some()),
       ("--add", self.add.is_some()),
       ("--remove", self.remove.is_some()),
       ("--count", self.count.is_some()),

@@ -12,6 +12,7 @@ use crate::character;
 use crate::class;
 use crate::error;
 use crate::held;
+use crate::item;
 use crate::roster;
 use crate::stat;
 
@@ -149,7 +150,9 @@ impl Unit {
 
   /// Writes the record, exactly as it was read apart from what was changed.
   pub(crate) fn write(&self, bytes: &mut Vec<u8>) {
-    // The lists can't grow, so each length still fits in the byte it came from.
+    // Only the list of arts being learned grows, by those in `Item::arts` and
+    // each of them once. Should its length ever not fit in the byte, the save
+    // wouldn't read back, and the edit is refused.
     let [learned_len, ..] = self.learned.len().to_le_bytes();
     let [learning_len, ..] = self.learning.len().to_le_bytes();
     bytes.extend(self.main);
@@ -207,6 +210,46 @@ impl Unit {
   pub(crate) fn set_victories(&mut self, victories: u16) {
     let stored = &mut self.record[VICTORIES..VICTORIES + 2];
     stored.copy_from_slice(&victories.to_le_bytes());
+  }
+
+  /// Hands the unit an item, or returns `false` if it already holds one.
+  ///
+  /// The unit starts to learn the item's arts. Like in the game, those come last
+  /// in the list, and keep the progress they already had.
+  pub(crate) fn give(&mut self, item: held::HeldItem) -> bool {
+    if self.items.iter().any(Option::is_some) {
+      return false;
+    }
+    self.items[0] = Some(item);
+    let arts = item.item().known().map_or(&[][..], item::Item::arts);
+    for art in arts.iter().map(|art| art.id()) {
+      if self.learned.contains(&art) {
+        continue;
+      }
+      let place = self.learning.iter().position(|own| own.art == art);
+      let new = LearningArt { art, progress: 0 };
+      let own = place.map_or(new, |place| self.learning.remove(place));
+      self.learning.push(own);
+    }
+    true
+  }
+
+  /// Takes the item in a slot, and returns it.
+  ///
+  /// The unit keeps the arts it learned and those it made progress with. The
+  /// others leave with the item, like in the game.
+  pub(crate) fn take(&mut self, slot: usize) -> Option<held::HeldItem> {
+    let item = self.items.get_mut(slot)?.take()?;
+    let learned = &self.learned;
+    let is_kept =
+      |own: &LearningArt| own.progress > 0 && !learned.contains(&own.art);
+    self.learning.retain(is_kept);
+    Some(item)
+  }
+
+  /// Replaces the item in a slot with the same one in another state.
+  pub(crate) const fn set_item(&mut self, slot: usize, item: held::HeldItem) {
+    self.items[slot] = Some(item);
   }
 
   /// Returns the name the player knows it by, which is the character's.
@@ -307,6 +350,12 @@ impl Unit {
   #[must_use]
   pub const fn inventory(&self) -> &[Option<held::HeldItem>; 2] {
     &self.items
+  }
+
+  /// Returns the item in a slot, or `None` if it is empty or doesn't exist.
+  #[must_use]
+  pub fn item(&self, slot: usize) -> Option<held::HeldItem> {
+    self.items.get(slot).copied().flatten()
   }
 
   /// Returns how many battles it has fought.

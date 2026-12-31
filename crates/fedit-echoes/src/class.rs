@@ -3,6 +3,7 @@
 //! The game has separate classes for men and women, so many English names
 //! appear twice. Overclasses come from downloadable content.
 
+use crate::item::WeaponKind;
 use crate::named;
 
 named::named! {
@@ -67,5 +68,51 @@ named::named! {
     EntombedPoison = 0xE459_62DB_8183_C323, "Entombed", "JID_マミー毒";
     Balrog = 0xF25F_B7E4_0959_87B8, "Balrog", "JID_バルログ";
     FellDragon = 0x95CD_A7DF_5F56_19F1, "Fell Dragon", "JID_邪竜";
+  }
+}
+
+impl Class {
+  /// Returns whether units of this class can use a kind of weapon.
+  ///
+  /// Mages, clerics and those they promote to use none. Neither do monsters and
+  /// the heroes from other games, as far as fedit knows.
+  #[must_use]
+  pub fn can_use(self, kind: WeaponKind) -> bool {
+    let own = match self {
+      Self::VillagerFemale
+      | Self::MercenaryMale
+      | Self::MyrmidonMale
+      | Self::DreadFighterMale
+      | Self::YashaMale
+      | Self::Boy
+      | Self::FighterMale
+      | Self::HeroMale
+      | Self::Conqueror
+      | Self::PriestessFemale
+      | Self::PriestessCelica
+      | Self::PrincessFemale
+      | Self::Rigain
+      | Self::Enchantress => WeaponKind::Sword,
+      Self::SoldierMale
+      | Self::KnightMale
+      | Self::BaronMale
+      | Self::SpartanMale
+      | Self::CavalierMale
+      | Self::PaladinMale
+      | Self::PaladinFemale
+      | Self::GoldKnightMale
+      | Self::GoldKnightFemale
+      | Self::SkogulMale
+      | Self::SkogulFemale
+      | Self::PegasusKnightFemale
+      | Self::FalconKnightFemale
+      | Self::HarrierFemale => WeaponKind::Lance,
+      Self::ArcherMale
+      | Self::SniperMale
+      | Self::BowKnightMale
+      | Self::OliphantierMale => WeaponKind::Bow,
+      _ => return false,
+    };
+    own == kind
   }
 }

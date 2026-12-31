@@ -10,6 +10,7 @@ use fedit_save;
 use crate::army;
 use crate::character;
 use crate::check;
+use crate::item;
 use crate::roster;
 use crate::stat;
 
@@ -126,6 +127,29 @@ pub enum Error {
     a: character::Character,
     /// The other one.
     b: character::Character,
+  },
+  /// An edit was for something a unit doesn't hold.
+  #[error("{unit} holds nothing in slot {slot}")]
+  NothingHeld {
+    /// Name of the unit.
+    unit: String,
+    /// The slot, from 0.
+    slot: usize,
+  },
+  /// An edit would give an item to a unit that already holds one.
+  #[error("{unit} already holds an item, and has no room for another")]
+  InventoryFull {
+    /// Name of the unit.
+    unit: String,
+  },
+  /// An edit would forge an item that isn't a known weapon, or to a level that
+  /// can't be stored.
+  #[error("{item} can't be forged to +{level}")]
+  CannotForgeItem {
+    /// The item.
+    item: item::ItemId,
+    /// The new forge level.
+    level: u8,
   },
   /// An edit was for a convoy slot that is empty or doesn't exist.
   #[error("{army}'s convoy has nothing in slot {slot}")]

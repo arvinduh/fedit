@@ -28,7 +28,7 @@ named::named! {
     Scendscale = 0x251A_4E3C_232A_7C94, "Scendscale", "SID_アルム奥義";
     RagnarokOmega = 0x7601_75DE_F30E_21EE, "Ragnarok Ω", "SID_セリカ奥義";
     AstralBlade = 0xE201_F3A2_5DD5_6020, "Astral Blade", "SID_５連撃";
-    Plenitude = 0x33A4_0E75_8FBA_E275, "Plenitude";
+    Plenitude = 0x33A4_0E75_8FBA_E275, "Plenitude", "SID_HP吸収";
     EarthsBoon = 0xEAF2_F03E_7606_259E, "Earth's Boon", "SID_金剣２";
     Tigerstance = 0x10CB_00A8_B531_B568, "Tigerstance", "SID_技ダメージ";
     Hexblade = 0x1E9A_2E65_5E2E_B99D, "Hexblade", "SID_魔法攻撃";

@@ -100,7 +100,8 @@ pub enum Error {
   },
   /// Edit was for a convoy entry, but didn't say what to change.
   #[error(
-    "nothing to change about entry {entry}. Use --uses, --forge or --weapon-name"
+    "nothing to change about entry {entry}. Use --forge, or in Fates also --uses \
+     or --weapon-name"
   )]
   NothingToChange {
     /// Place in the convoy.

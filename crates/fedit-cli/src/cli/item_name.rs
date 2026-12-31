@@ -7,7 +7,6 @@ use std::str;
 use fedit_core;
 use fedit_echoes;
 use fedit_fates;
-use fedit_save;
 
 use crate::cli::error;
 
@@ -73,20 +72,19 @@ impl ItemName {
   ///
   /// # Errors
   ///
-  /// Fails if there is none with this name, or if a forge level was typed.
-  /// Forging isn't supported there yet.
+  /// Fails if there is none with this name, or if it can't be forged.
   pub fn in_echoes(&self) -> Result<fedit_echoes::HeldItem, error::Error> {
-    if self.forge_level.is_some() {
-      return Err(error::Error::NotAvailable {
-        option: self.typed.clone(),
-        game: fedit_save::Game::Echoes,
-      });
-    }
     let items = fedit_echoes::Item::ALL.iter().copied();
     let item = self.find(items, fedit_echoes::Item::name, |item| {
       item.restriction().is_some()
     })?;
-    Ok(item.into())
+    Ok(match self.forge_level {
+      Some(level) => {
+        let forged = fedit_echoes::HeldItem::forged(item, level);
+        forged.map_err(fedit_core::Error::from)?
+      }
+      None => item.into(),
+    })
   }
 
   /// Finds the item with this name. If several share it, the first that can be
@@ -143,10 +141,9 @@ mod tests {
       matches!(&soup, Err(error::Error::NoSuchItem { name }) if name == "soup"),
       "{soup:?}"
     );
-    let forged = typed("Iron Sword +1").in_echoes();
-    assert!(
-      matches!(forged, Err(error::Error::NotAvailable { .. })),
-      "{forged:?}"
-    );
+    let forged = typed("Iron Sword +5").in_echoes().expect("an item");
+    assert_eq!(forged.forge_level(), 5, "forge level");
+    let shield = typed("Iron Shield +1").in_echoes();
+    assert!(shield.is_err(), "a shield can't be forged: {shield:?}");
   }
 }
