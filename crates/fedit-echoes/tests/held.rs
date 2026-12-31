@@ -354,6 +354,31 @@ fn a_forged_shield_can_be_repaired() {
 }
 
 #[test]
+fn what_was_forged_too_far_can_be_moved_but_not_copied() {
+  let mut sample = sample();
+  sample.groups[0].1[0].item = Some(item(Item::RoyalSword, 15));
+  let mut save = open(&sample);
+  let mut sword = None;
+  let applied = save
+    .edit_with_fixes(|draft| {
+      let taken = draft.unit(ALM)?.take(0)?;
+      sword = Some(taken);
+      draft.convoy(Army::Alm).add(taken).map(drop)
+    })
+    .expect("it is only somewhere else");
+  assert_eq!(applied.fixed, [], "it stays as it is");
+  assert_eq!(applied.warnings, [], "nothing new is wrong");
+  let problems = save.problems();
+  assert_eq!(problems.len(), 1, "it still can't exist: {problems:?}");
+  assert!(problems[0].existing, "but it did before");
+
+  let sword = sword.expect("Alm had it");
+  let another = [Edit::Unit(ALM, UnitEdit::Give(sword))];
+  let (rule, _) = broken_rule(&mut save, &another);
+  assert_eq!(rule, Rule::ForgeLimit, "there was only one");
+}
+
+#[test]
 fn the_tables_agree_with_each_other() {
   for &item in Item::ALL {
     let kind = item.weapon_kind();

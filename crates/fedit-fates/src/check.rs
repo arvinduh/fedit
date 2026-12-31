@@ -517,7 +517,7 @@ fn item_states(
   let carried = slots.filter_map(|(slot, held)| Some((slot, held?)));
   for (slot, held) in carried {
     let refused = |rule, detail, fix, edit| {
-      unit_problem(rule, (id, name), detail, fix, edit)
+      unit_problem(rule, (id, name), detail, fix, edit).with_items(1)
     };
     problems.extend(forge_level(held).map(|(detail, level)| {
       let edit = UnitEdit::Forge { slot, level };
@@ -638,6 +638,7 @@ fn stacks(save: &Save) -> Vec<Problem> {
     };
     let refused = |rule, detail: String, fix: String, edit| {
       let problem = Problem::block(rule, &name, detail);
+      let problem = problem.with_items(stack.quantity().into());
       problem.with_fix(fix, Edit::Convoy(edit))
     };
     problems.extend(forge_level(held).map(|(detail, level)| {

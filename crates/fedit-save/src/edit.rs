@@ -209,10 +209,12 @@ fn replace<S: Editable>(save: &mut S, copy: S) -> Result<Applied<S>, S::Error> {
 
 /// Lists the problems of an edited copy that the save itself doesn't have.
 fn problems_added<S: Editable>(save: &S, copy: &S) -> Problems<S> {
-  let before = save.find_problems();
-  let mut problems = copy.find_problems();
-  problems.retain(|new| !before.iter().any(|old| old.is_same_fault(new)));
+  let problems = copy.find_problems();
+  let are_old = problem::find_old(&problems, &save.find_problems());
+  let problems = problems.into_iter().zip(are_old);
   problems
+    .filter_map(|(new, is_old)| (!is_old).then_some(new))
+    .collect()
 }
 
 #[cfg(test)]
@@ -294,6 +296,7 @@ mod tests {
           detail: detail.to_string(),
           fixes: fixes.into_iter().collect(),
           existing: false,
+          items: 0,
         }
       };
       let over = (0..2).filter(|&i| self.0[i] > 9).map(|i| {
