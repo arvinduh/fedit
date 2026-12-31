@@ -101,7 +101,8 @@ pub enum Change {
     /// The units.
     units: Vec<usize>,
   },
-  /// Gives a unit a new item.
+  /// Gives a unit a new item. The one it replaces is gone, as with
+  /// [`Self::Drop`].
   Give {
     /// The unit.
     unit: usize,
@@ -110,12 +111,28 @@ pub enum Change {
     /// The new item.
     item: u16,
   },
-  /// Takes an item away.
+  /// Takes an item away. In Echoes, one that has to stay in the save goes to the
+  /// convoy.
   Drop {
     /// The unit.
     unit: usize,
     /// The item.
     place: usize,
+  },
+  /// Puts an item that a unit carries into the convoy of its army.
+  Stow {
+    /// The unit.
+    unit: usize,
+    /// The item.
+    place: usize,
+  },
+  /// Hands a unit something from the convoy of its army. What it held goes there
+  /// instead.
+  Fetch {
+    /// The unit.
+    unit: usize,
+    /// The item in the convoy.
+    key: String,
   },
   /// Equips an item, or nothing. In Fates it moves to the first place.
   Equip {

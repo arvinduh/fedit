@@ -4,6 +4,7 @@ use fedit_awakening::convoy;
 use fedit_awakening::roster;
 use fedit_core::assets;
 
+use crate::awakening::change::MOST_BOOTS;
 use crate::awakening::change::MOST_POINTS;
 use crate::awakening::change::POCKETS;
 use crate::catalog::Ability;
@@ -14,6 +15,7 @@ use crate::catalog::Looks;
 use crate::catalog::Power;
 use crate::catalog::Skill;
 use crate::catalog::Stat;
+use crate::catalog::Supply;
 
 /// Titles of the paralogues that a playthrough opens by itself, from 1.
 ///
@@ -93,8 +95,12 @@ pub(crate) fn new() -> Catalog {
       crit: item.crit(),
     }),
     weapon: item.is_equippable(),
+    portable: true,
     forgeable: item.is_forgeable(),
-    free: true,
+    forge_levels: 0,
+    supply: Supply::Free,
+    owner: None,
+    lost_art: None,
   };
   let skill = |skill: roster::Skill| Skill {
     id: skill.id(),
@@ -108,10 +114,8 @@ pub(crate) fn new() -> Catalog {
       Ability::Stats,
       Ability::Ranks,
       Ability::Class,
-      Ability::Items,
       Ability::Equip,
       Ability::Uses,
-      Ability::Forge,
       Ability::ForgeNames,
       Ability::Lessons,
       Ability::Time,
@@ -124,10 +128,10 @@ pub(crate) fn new() -> Catalog {
     armies: Vec::new(),
     difficulties: vec!["Normal", "Hard", "Lunatic"],
     modes: vec!["Classic", "Casual"],
+    boots: MOST_BOOTS,
     carried: POCKETS,
     equipped: 5,
     stored: 4095,
-    forge_levels: 0,
     forge_name_len: FORGE_NAME_LEN,
     looks: Some(Looks {
       traits: ["Asset", "Flaw"],

@@ -99,7 +99,7 @@
           <section>
             <div class="head"><h2>On the field</h2></div>
             <div class="stats small" data-group>
-              {#if now.movement}<Field id="{x}:boots" label="Boots" value={now.movement.boots} was={was.movement?.boots} max={MOST.boots} unit="moves {unit.movement?.tiles}" {off} onset={(to) => app.change({ do: "boots", unit: x, to })} />{/if}
+              {#if now.movement}<Field id="{x}:boots" label="Boots" value={now.movement.boots} was={was.movement?.boots} max={app.catalog.boots} unit={unit.movement?.tiles ? `moves ${unit.movement.tiles}` : ""} {off} onset={(to) => app.change({ do: "boots", unit: x, to })} />{/if}
               {#if unit.hp !== null}<Field id="{x}:hp" label="HP now" value={unit.hp} was={was.hp ?? 0} jump={isTrial} off onset={() => {}} />{/if}
               <Field id="{x}:battles" label="Battles" value={now.battles} was={was.battles} max={MOST.battles} off={off || !canBattles} onset={(to) => app.change({ do: "battles", unit: x, to })} />
               <Field id="{x}:victories" label="Wins" value={now.victories} was={was.victories} max={MOST.battles} off={off || !canBattles} onset={(to) => app.change({ do: "victories", unit: x, to })} />
@@ -151,6 +151,7 @@
   .scroll > section, .rest { max-width: 860px; margin-inline: auto; }
   .rest { display: grid; gap: 40px; margin-top: 40px; }
   article :global(.head) { display: flex; align-items: center; min-height: 22px; margin-bottom: 14px; }
+  article :global(.head h2) { flex: none; }
   article :global(.end) { margin-left: auto; }
   article :global(.five) { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px 18px; }
   article :global(.chip) { position: relative; height: 28px; padding: 0 9px; border-radius: 8px; font-size: 13px; color: var(--ink-2); transition: background 0.14s, color 0.14s, transform 0.35s var(--spring); }

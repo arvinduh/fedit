@@ -6,7 +6,7 @@ use fedit_fates::Gender;
 use fedit_fates::Item;
 use fedit_fates::Skill;
 use fedit_fates::convoy;
-use fedit_fates::item;
+use fedit_fates::item::Restriction;
 use fedit_fates::item::WeaponKind;
 use fedit_fates::stat;
 use fedit_fates::unit;
@@ -17,6 +17,7 @@ use crate::catalog::Ability;
 use crate::catalog::Catalog;
 use crate::catalog::Looks;
 use crate::catalog::Stat;
+use crate::catalog::Supply;
 
 /// Titles of the paralogues, from 1. Which of them there are depends on the
 /// story.
@@ -95,8 +96,16 @@ pub(crate) fn new() -> Catalog {
     weapon: item
       .weapon_kind()
       .is_some_and(|kind| kind != WeaponKind::Staff),
+    portable: true,
     forgeable: item.forge_limit().is_some_and(|limit| limit > 0),
-    free: item.restriction().is_none(),
+    forge_levels: item.forge_limit().unwrap_or(0),
+    supply: match item.restriction() {
+      None => Supply::Free,
+      Some(Restriction::Story) => Supply::Kept,
+      Some(_) => Supply::Limited,
+    },
+    owner: None,
+    lost_art: None,
   };
   let skill = |skill: &Skill| catalog::Skill {
     id: skill.id().0,
@@ -110,10 +119,8 @@ pub(crate) fn new() -> Catalog {
       Ability::Stats,
       Ability::Ranks,
       Ability::Class,
-      Ability::Items,
       Ability::Equip,
       Ability::Uses,
-      Ability::Forge,
       Ability::ForgeNames,
       Ability::Lessons,
       Ability::Battles,
@@ -127,10 +134,10 @@ pub(crate) fn new() -> Catalog {
     armies: Vec::new(),
     difficulties: vec!["Normal", "Hard", "Lunatic"],
     modes: vec!["Classic", "Casual", "Phoenix"],
+    boots: unit::MAX_BOOTS,
     carried: unit::INVENTORY_LEN,
     equipped: unit::EQUIPPED_SKILLS_LEN,
     stored: convoy::MAX_QUANTITY.into(),
-    forge_levels: item::MAX_FORGE_LEVEL,
     forge_name_len: weapon_name::MAX_NAME_LEN,
     looks: Some(Looks {
       traits: ["Boon", "Bane"],

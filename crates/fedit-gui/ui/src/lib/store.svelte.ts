@@ -13,6 +13,7 @@ import {
   type Opened,
   type Skill,
   type Slot,
+  type Stored,
   type Unit,
   type View,
   type World,
@@ -68,10 +69,10 @@ const NO_CATALOG: Catalog = {
   armies: [],
   difficulties: [],
   modes: [],
+  boots: 0,
   carried: 0,
   equipped: 0,
   stored: 0,
-  forgeLevels: 0,
   forgeNameLen: 0,
   looks: null,
   classes: [],
@@ -191,8 +192,9 @@ class App {
   }
   itemOf(id: number): Item {
     const none = { id, name: "Unknown item", slug: "", kind: "unknown", uses: 0 };
-    const not = { power: null, weapon: false, forgeable: false, free: false };
-    return this.items.get(id) ?? { ...none, ...not };
+    const not = { power: null, weapon: false, forgeable: false, forgeLevels: 0 };
+    const rest = { portable: true, supply: "limited", owner: null, lostArt: null } as const;
+    return this.items.get(id) ?? { ...none, ...not, ...rest };
   }
   skillOf(id: number): Skill {
     const name = this.catalog.equipped ? "Unknown skill" : "Unknown art";
@@ -399,8 +401,15 @@ class App {
     const isWorn = unit.items.some(({ item, uses }) => uses < this.itemOf(item).uses);
     return isWorn && !unit.locked && this.can("uses");
   }
+  #places = $derived(new Map(this.catalog.items.map(({ id }, i) => [id, i])));
+  /** Puts what a store holds in the order of the catalog, then by forging. */
+  inOrder = (a: Stored, b: Stored) => {
+    const place = ({ item }: Stored) => this.#places.get(item) ?? this.#places.size;
+    const level = ({ forge }: Stored) => forge?.level ?? 0;
+    return place(a) - place(b) || level(a) - level(b);
+  };
   hasRoom = (unit: Unit) =>
-    unit.items.length < this.catalog.carried && !unit.locked && this.can("items");
+    unit.items.length < this.catalog.carried && !unit.locked;
 }
 export const app = new App();
 

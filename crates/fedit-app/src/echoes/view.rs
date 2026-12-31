@@ -46,10 +46,12 @@ pub(crate) fn world(save: &Save) -> view::World {
 }
 
 /// Lists what is wrong with a save, without whether points are above the cap,
-/// which fedit can't check. A screen says so where they change.
+/// which fedit can't check, and without arts it can't add. A screen says so where
+/// they change.
 pub(crate) fn problems(save: &Save) -> Vec<Problem> {
   let mut problems = save.problems();
-  problems.retain(|problem| problem.rule != Rule::StatCap);
+  problems
+    .retain(|problem| !matches!(problem.rule, Rule::StatCap | Rule::ItemArts));
   problems
 }
 
@@ -233,7 +235,7 @@ fn place_of(army: Army) -> Option<usize> {
 }
 
 /// Names the picture files of a character. Both of Corrin share a name.
-fn slug_of(character: Character) -> String {
+pub(crate) fn slug_of(character: Character) -> String {
   match character {
     Character::CorrinMale => "corrin_m".to_string(),
     Character::CorrinFemale => "corrin_f".to_string(),

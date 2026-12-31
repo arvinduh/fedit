@@ -39,6 +39,9 @@ const MOST_USES: u16 = 99;
 /// The most that a stat can be set to.
 pub(crate) const MOST_POINTS: u8 = 99;
 
+/// Most tiles that Boots can add. A save has room for more.
+pub(crate) const MOST_BOOTS: u8 = 20;
+
 /// Items that a unit can carry.
 pub(crate) const POCKETS: usize = 5;
 

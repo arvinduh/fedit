@@ -71,7 +71,7 @@ pub struct Unit {
   pub statues: Vec<i16>,
   /// HP it has now, where the stats aren't totals.
   pub hp: Option<u8>,
-  /// Tiles it can move and how many of them are from Boots, if known.
+  /// How far it can move, for a game in which Boots add to that.
   pub movement: Option<Movement>,
   /// Battles fought.
   pub battles: u16,
@@ -105,8 +105,8 @@ pub struct Unit {
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Movement {
-  /// Tiles.
-  pub tiles: u8,
+  /// Tiles, if fedit knows how many a class can move.
+  pub tiles: Option<u8>,
   /// Tiles of that from Boots.
   pub boots: u8,
 }
@@ -205,6 +205,8 @@ pub struct Stored {
   pub uses: u16,
   /// How it was forged.
   pub forge: Option<Forge>,
+  /// Whether the player gave it a name, so that there can't be more of it.
+  pub named: bool,
   /// How many there are, or in Awakening the uses of all of them together.
   pub count: u16,
 }

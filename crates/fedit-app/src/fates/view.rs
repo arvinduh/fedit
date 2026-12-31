@@ -138,7 +138,10 @@ pub(crate) fn describe(save: &Save, unit: &Unit) -> view::Unit {
     caps: Vec::new(),
     statues: list(unit.statue_stats()).to_vec(),
     hp: Some(unit.current_hp()),
-    movement: None,
+    movement: Some(view::Movement {
+      tiles: None,
+      boots: unit.boots(),
+    }),
     battles: unit.battles(),
     victories: unit.victories(),
     falls: None,

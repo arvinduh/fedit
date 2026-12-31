@@ -31,14 +31,14 @@ pub struct Catalog {
   pub difficulties: Vec<&'static str>,
   /// What can happen to fallen units, hardest first.
   pub modes: Vec<&'static str>,
+  /// The most tiles that Boots can add to a unit's movement.
+  pub boots: u8,
   /// Items a unit can carry.
   pub carried: usize,
   /// Skills a unit can equip.
   pub equipped: usize,
   /// The most of one item that a store can have.
   pub stored: u16,
-  /// How often a weapon can be forged, where that is all there is to it.
-  pub forge_levels: u8,
   /// Most letters in the name of a forged weapon.
   pub forge_name_len: usize,
   /// What the player can choose for their avatar, for a game that has one.
@@ -61,14 +61,12 @@ pub enum Ability {
   Ranks,
   /// Class.
   Class,
-  /// What a unit carries.
-  Items,
   /// Which item is equipped.
   Equip,
   /// Uses left of an item.
   Uses,
-  /// Forging a weapon.
-  Forge,
+  /// Moving items between a unit and the convoy of its army.
+  Stow,
   /// Naming a forged weapon.
   ForgeNames,
   /// Teaching skills and making a unit forget them.
@@ -145,10 +143,31 @@ pub struct Item {
   pub power: Option<Power>,
   /// Whether it can be equipped.
   pub weapon: bool,
+  /// Whether a unit can carry it.
+  pub portable: bool,
   /// Whether it can be forged.
   pub forgeable: bool,
-  /// Whether it can be given out.
-  pub free: bool,
+  /// How often it can be forged, for a game in which that is all there is to
+  /// forging.
+  pub forge_levels: u8,
+  /// Whether it can be given out and taken away.
+  pub supply: Supply,
+  /// The only character who can use it, by the name of their picture files.
+  pub owner: Option<String>,
+  /// A combat art it teaches, but that fedit can't add to a unit's.
+  pub lost_art: Option<&'static str>,
+}
+
+/// Whether fedit can give an item out and take it away.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Supply {
+  /// Both.
+  Free,
+  /// It can only be taken away.
+  Limited,
+  /// Neither. The story counts on it.
+  Kept,
 }
 
 /// What a weapon does in battle.

@@ -30,6 +30,7 @@ pub(crate) fn store(slots: &[Option<HeldItem>]) -> Store {
       item: number_of(Item::ALL, held.item().known()),
       uses: 0,
       forge: view::forge_of(*held),
+      named: held.name_number().is_some(),
       count: 1,
     });
   }
@@ -75,10 +76,24 @@ fn key_of(held: &HeldItem) -> String {
   format!("{}:{}:{name}", held.item().0, held.forge_level())
 }
 
-/// Returns the item that a key is for, if it is one without forging or a name.
+/// Returns the item that a key is for, if it is one without a name.
 fn parse(key: &str) -> Option<HeldItem> {
-  let mut items = Item::ALL.iter().map(|item| HeldItem::new(*item));
-  items.find(|held| key_of(held) == key)
+  let level = key.split(':').nth(1)?.parse().ok()?;
+  let mut items = Item::ALL.iter();
+  items.find_map(|item| {
+    let held = HeldItem::forged(*item, level).ok()?;
+    (key_of(&held) == key).then_some(held)
+  })
+}
+
+/// Returns the first slot of a convoy with an item of one kind.
+pub(crate) fn find(
+  convoy: &[Option<HeldItem>],
+  key: &str,
+) -> Result<usize, Error> {
+  let mut slots = convoy.iter();
+  let slot = slots.position(|held| held.is_some_and(|of| key_of(&of) == key));
+  slot.ok_or(Error::Missing("item"))
 }
 
 /// Returns the item that a number stands for.

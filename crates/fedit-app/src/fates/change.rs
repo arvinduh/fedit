@@ -178,6 +178,10 @@ impl State {
           Ok(())
         })
       }
+      Change::Boots { unit, to } => self.each(&[*unit], |mut unit| {
+        unit.set_boots(*to);
+        Ok(())
+      }),
       Change::Battles { unit, to } => self.each(&[*unit], |mut unit| {
         unit.set_battles((*to).min(MOST_BATTLES));
         Ok(())
