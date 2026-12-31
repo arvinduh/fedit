@@ -42,7 +42,6 @@ export const KINDS: Record<string, [one: string, many: string]> = {
 export const MOST = {
   hours: 999,
   uses: 99,
-  boots: 20,
   battles: 9999,
   forged: 150,
   name: 12,

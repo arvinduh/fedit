@@ -27,6 +27,7 @@ pub(crate) fn store(save: &Save) -> Store {
       key,
       item: entry.item().0,
       uses,
+      named: forge.as_ref().is_some_and(|forge| !forge.name.is_empty()),
       forge,
       count: entry.quantity().into(),
     }

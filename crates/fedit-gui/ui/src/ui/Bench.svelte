@@ -34,7 +34,7 @@
   const isForgeable = $derived(item.forgeable && !off);
   /** Whether a weapon is forged by steps for each number, or as a whole. */
   const hasParts = $derived(isWeapon && item.power !== null);
-  const levels = $derived(app.catalog.forgeLevels);
+  const levels = $derived(item.forgeLevels);
   const upgrades = $derived(allSteps(forge) + (forge?.level ?? 0));
   const rank = $derived(unit?.ranks[app.catalog.ranked.indexOf(item.kind)]);
   const result = $derived(unit && hasParts && isUsable ? fight(unit, item, forge, rank) : null);
@@ -48,8 +48,8 @@
   const note = $derived(
     [
       forge?.name ? item.name : (KINDS[item.kind] ?? KINDS.unknown)[0],
-      equipped ? "Equipped" : isArm(item) && !isUsable ? "This class can’t use it" : "",
-      isWeapon && !item.forgeable && app.can("forge") ? "Can’t be forged" : "",
+      equipped ? "Equipped" : isArm(item) && !isUsable && app.can("equip") ? "This class can’t use it" : "",
+      isWeapon && !item.forgeable ? "Can’t be forged" : "",
     ].filter(Boolean).join("\u2002·\u2002"),
   );
   const change = (to: Partial<Forge>) =>
@@ -104,7 +104,7 @@
         </div>
       {/each}
     {/if}
-    {#if isWeapon && item.forgeable && levels}
+    {#if isWeapon && levels}
       <div class="part wide">
         <Field id="{id}level" label="Forged" value={forge?.level ?? 0} was={old ? (old.forge?.level ?? 0) : undefined} plus max={levels} {off} onset={(level) => change({ level })} />
         <Steps label="Forge" count={levels} value={forge?.level ?? 0} was={old?.forge?.level ?? 0} {off} onset={(level) => change({ level })} />

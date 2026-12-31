@@ -112,7 +112,7 @@ pub(crate) fn describe(save: &Save, id: UnitId, unit: &roster::Unit) -> Unit {
     statues: Vec::new(),
     hp: None,
     movement: Some(Movement {
-      tiles: unit.movement(),
+      tiles: Some(unit.movement()),
       boots: unit.boots(),
     }),
     battles: unit.battles(),
@@ -141,6 +141,7 @@ fn store(save: &Save) -> Store {
     item: item.id(),
     uses: 0,
     forge: None,
+    named: false,
     count: item.uses(),
   };
   let items = save.convoy().iter();

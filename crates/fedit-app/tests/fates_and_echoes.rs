@@ -708,6 +708,120 @@ fn an_echoes_save_shows_both_armies() {
   assert_eq!(stored(&session, 1), []);
 }
 
+/// Builds an Echoes save in which Celica holds nothing and Alm the Falchion.
+///
+/// Both have a class that uses swords, and Alm's convoy is that of
+/// [`echoes_save`].
+fn armed_echoes_save() -> echoes::Save {
+  let mut save = echoes_save();
+  let [celica, alm] = &mut save.groups[0].1[..] else {
+    panic!("both are in the camp");
+  };
+  celica.class = fedit_echoes::Class::PriestessCelica.id().0;
+  alm.class = fedit_echoes::Class::FighterMale.id().0;
+  alm.item = Some(echoes::Item {
+    id: fedit_echoes::Item::Falchion.id().0,
+    number: fedit_echoes::Item::Falchion.number(),
+    ..Default::default()
+  });
+  save
+}
+
+/// Lists what a unit holds, with the level of each.
+fn holds(session: &Session, unit: usize) -> Vec<(u16, u8)> {
+  let items = session.now().units.swap_remove(unit).items;
+  let level = |item: &view::Item| item.forge.as_ref().map_or(0, |of| of.level);
+  items.iter().map(|item| (item.item, level(item))).collect()
+}
+
+#[test]
+fn an_echoes_unit_gets_new_items_and_their_arts() {
+  let mut session = open("echoes_give", armed_echoes_save().container());
+  let steel = item(&session, "Steel Sword");
+  let give = |place: &str, item: u16| {
+    format!(r#"{{"do":"give","unit":1,"place":{place},"item":{item}}}"#)
+  };
+  make(&mut session, &give("null", steel));
+  assert_eq!(holds(&session, 1), [(steel, 0)]);
+  assert_eq!(unit(&session, 1).lessons.len(), 2, "both arts of the sword");
+  make(
+    &mut session,
+    r#"{"do":"forge","unit":1,"place":0,"forge":{"level":5}}"#,
+  );
+  assert_eq!(holds(&session, 1), [(steel, 5)]);
+  let silver = item(&session, "Silver Sword");
+  make(&mut session, &give("0", silver));
+  assert_eq!(
+    holds(&session, 1),
+    [(silver, 0)],
+    "instead of the other one"
+  );
+  let lance = item(&session, "Iron Lance");
+  assert!(
+    change(&mut session, &give("0", lance)).is_err(),
+    "no lances"
+  );
+  let royal = item(&session, "Royal Sword");
+  assert!(
+    change(&mut session, &give("0", royal)).is_err(),
+    "only for Alm"
+  );
+  assert_eq!(holds(&session, 1), [(silver, 0)], "as before");
+  make(&mut session, r#"{"do":"drop","unit":1,"place":0}"#);
+  assert_eq!(holds(&session, 1), []);
+  assert_eq!(stored(&session, 1), [], "it's gone");
+}
+
+#[test]
+fn an_echoes_unit_trades_with_its_convoy() {
+  let mut session = open("echoes_fetch", armed_echoes_save().container());
+  let sword = item(&session, "Iron Sword");
+  let falchion = item(&session, "Falchion");
+  let forged = session.now().stores.swap_remove(0).items.swap_remove(1).key;
+  let fetch =
+    |unit: u8| format!(r#"{{"do":"fetch","unit":{unit},"key":"{forged}"}}"#);
+  assert!(change(&mut session, &fetch(1)).is_err(), "not in Celica's");
+  make(&mut session, &fetch(0));
+  assert_eq!(holds(&session, 0), [(sword, 2)]);
+  assert_eq!(stored(&session, 0), [(sword, 0, 2), (falchion, 0, 1)]);
+  make(&mut session, r#"{"do":"stow","unit":0,"place":0}"#);
+  assert_eq!(holds(&session, 0), []);
+  assert_eq!(stored(&session, 0).len(), 3, "the sword is back too");
+}
+
+#[test]
+fn the_falchion_stays_in_the_save() {
+  let mut session = open("echoes_falchion", armed_echoes_save().container());
+  let sword = item(&session, "Iron Sword");
+  let falchion = item(&session, "Falchion");
+  let convoy = [(sword, 0, 2), (sword, 2, 1), (falchion, 0, 1)];
+  for change in [
+    r#"{"do":"drop","unit":0,"place":0}"#.to_string(),
+    format!(r#"{{"do":"give","unit":0,"place":0,"item":{sword}}}"#),
+  ] {
+    make(&mut session, &change);
+    assert_eq!(stored(&session, 0), convoy, "after {change}");
+    session.undo();
+  }
+}
+
+#[test]
+fn echoes_weapons_in_a_convoy_are_forged_one_by_one() {
+  let mut session = open("echoes_forge", echoes_save().container());
+  let sword = item(&session, "Iron Sword");
+  let key = first_key(&session, 0);
+  let forge = |key: &str, level: u8| {
+    format!(
+      r#"{{"do":"forgeStored","store":0,"key":"{key}","forge":{{"level":{level}}}}}"#
+    )
+  };
+  make(&mut session, &forge(&key, 2));
+  let mut now = stored(&session, 0);
+  now.sort_unstable();
+  assert_eq!(now, [(sword, 0, 1), (sword, 2, 2)], "with the one like it");
+  assert!(change(&mut session, &forge(&key, 6)).is_err(), "up to 5");
+}
+
 #[test]
 fn the_echoes_mode_changes_at_camp() {
   let mut session = open("echoes_mode", echoes_save().container());
@@ -762,16 +876,17 @@ fn levels_of_several_units_change_together() {
 }
 
 #[test]
-fn what_a_game_does_not_have_is_refused() {
-  for (test, save) in [
-    ("fates_refuses", fates_save().container()),
-    ("echoes_refuses", echoes_save().container()),
-  ] {
-    let mut session = open(test, save);
-    let boots = change(&mut session, r#"{"do":"boots","unit":0,"to":1}"#);
-    assert!(matches!(boots, Err(Error::NotYet)), "{test}");
-    assert!(!session.has_changes());
-  }
+fn boots_only_help_in_a_game_that_counts_them() {
+  let boots = r#"{"do":"boots","unit":0,"to":2}"#;
+  let mut session = open("fates_boots", fates_save().container());
+  assert_eq!(session.catalog().boots, 2);
+  make(&mut session, boots);
+  let movement = unit(&session, 0).movement.expect("Boots count");
+  assert_eq!((movement.boots, movement.tiles), (2, None));
+  let mut session = open("echoes_boots", echoes_save().container());
+  let result = change(&mut session, boots);
+  assert!(matches!(result, Err(Error::NotYet)), "{result:?}");
+  assert!(!session.has_changes());
 }
 
 #[test]

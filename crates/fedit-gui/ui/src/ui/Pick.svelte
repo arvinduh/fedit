@@ -22,6 +22,7 @@
     item?: number;
     skill?: number;
     note?: number[];
+    count?: number;
     run: () => void;
   }
   interface Group { title: string; options: Option[] }
@@ -104,7 +105,7 @@
       run: once(() => (isConvoy ? add(item) : give(item))),
     });
     const all = app.catalog.items.filter(
-      (item) => item.free && has(item.name, ...(KINDS[item.kind] ?? [])),
+      (item) => item.supply === "free" && has(item.name, ...(KINDS[item.kind] ?? [])),
     );
     const group = (title: string, fits: (item: Item) => boolean) => ({
       title,
@@ -116,11 +117,35 @@
       );
     }
     const { name, uses } = app.classOf(unit.class);
-    const canUse = (item: Item) => uses.includes(item.kind);
-    return [
+    const canUse = ({ kind, owner }: Item) =>
+      uses.includes(kind) && (!owner || owner === unit.character);
+    const news = [
       group(`${name} can use`, (item) => isArm(item) && canUse(item)),
-      group("Other items", (item) => !isArm(item)),
-      group(`${name} can’t use`, (item) => isArm(item) && !canUse(item)),
+      group("Other items", (item) => !isArm(item) && item.portable),
+    ];
+    // Without a choice of what is equipped, a unit equips all it is given.
+    if (app.can("equip")) {
+      news.push(group(`${name} can’t use`, (item) => isArm(item) && !canUse(item)));
+    }
+    if (!app.can("stow") || unit.army === null) return news;
+    const stored = app.now.stores[unit.army].items
+      .filter((row) => app.items.has(row.item))
+      .map((row) => ({ row, of: app.itemOf(row.item), title: app.nameOf(row) }))
+      .filter(({ of, title }) => has(title, ...(KINDS[of.kind] ?? [])))
+      .filter(({ of }) => (isArm(of) ? canUse(of) : of.portable))
+      .sort((a, b) => app.inOrder(a.row, b.row));
+    const fetched = stored.map(({ row, title }): Option => ({
+      id: `k${row.key}`,
+      name: title,
+      item: row.item,
+      count: row.count,
+      run: once(() => app.change({ do: "fetch", unit: x, key: row.key })),
+    }));
+    const [first, ...rest] = news;
+    return [
+      { title: `In ${app.catalog.armies[unit.army].replace("army", "convoy")}`, options: fetched },
+      { ...first, title: "New weapons" },
+      ...rest.map((group) => ({ ...group, title: "New items" })),
     ];
   }
 
@@ -286,7 +311,7 @@
           <button class={["opt", { on: option.on, off: option.off }]} role="option" aria-selected={n === at} tabindex="-1" onpointerenter={(e) => e.pointerType === "mouse" && point(n)} onclick={option.run}>
             {#if option.class !== undefined}<Sprite {unit} as={option.class} live={n === at} scale={2} />{:else}<Icon item={option.item} skill={option.skill} size={32} />{/if}
             <span class="name">{option.name}</span>
-            {#if option.on && pick.kind !== "class"}<Check size={15} strokeWidth={2.5} />{:else if option.note}<span class="note num">{#each option.note as value, i (i)}<i>{value}</i>{/each}</span>{/if}
+            {#if option.on && pick.kind !== "class"}<Check size={15} strokeWidth={2.5} />{:else if (option.count ?? 1) > 1}<span class="note num">×{option.count}</span>{:else if option.note}<span class="note num">{#each option.note as value, i (i)}<i>{value}</i>{/each}</span>{/if}
           </button>
         {/each}
       </div>
@@ -312,7 +337,7 @@
   .opt { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 10px 0 8px; border-radius: 10px; transition: transform 0.35s var(--spring); }
   .opt[aria-selected="true"] { background: var(--well); }
   .opt:active { transform: scale(0.97); }
-  .opt :global(svg) { margin-left: auto; color: var(--mark); flex: none; }
+  .opt > :global(svg) { margin-left: auto; color: var(--mark); flex: none; }
   .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.5; }
   .on .name { font-weight: 600; color: var(--mark); }
   .note { display: flex; margin-left: auto; font-size: 13px; color: var(--ink-2); }

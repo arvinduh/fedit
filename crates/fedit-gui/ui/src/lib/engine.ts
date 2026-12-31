@@ -42,7 +42,7 @@ export interface Unit {
   statues: number[];
   /** HP it has now, where the stats aren't totals. */
   hp: number | null;
-  movement: { tiles: number; boots: number } | null;
+  movement: { tiles: number | null; boots: number } | null;
   battles: number;
   victories: number;
   /** How often it fell, for a game that counts it. */
@@ -68,6 +68,8 @@ export interface Away { why: string; names: string[] }
 export interface Stored extends Carried {
   /** What tells it apart from everything else in the store. */
   key: string;
+  /** Whether the player gave it a name, so that there can't be more of it. */
+  named: boolean;
   /** How many there are. In Awakening, the uses of all of them together. */
   count: number;
 }
@@ -182,8 +184,8 @@ export interface View {
 
 /** What the engine can change only in some games. */
 export type Ability =
-  | "stats" | "ranks" | "class" | "items" | "equip" | "uses" | "forge"
-  | "forgeNames" | "lessons" | "battles" | "time";
+  | "stats" | "ranks" | "class" | "equip" | "uses" | "stow" | "forgeNames"
+  | "lessons" | "battles" | "time";
 export interface Stat { name: string; short: string }
 export interface Class {
   id: number;
@@ -204,9 +206,17 @@ export interface Item {
   power: { might: number; hit: number; crit: number } | null;
   /** Whether it can be equipped, which in Fates staves can't. */
   weapon: boolean;
+  /** Whether a unit can carry it. */
+  portable: boolean;
   forgeable: boolean;
-  /** Whether it can be given out. */
-  free: boolean;
+  /** How often it can be forged, where that is all there is to it. */
+  forgeLevels: number;
+  /** Whether it can be given out and taken away, only taken away, or neither. */
+  supply: "free" | "limited" | "kept";
+  /** The only character who can use it. */
+  owner: string | null;
+  /** An art it teaches, but that the engine can't add to a unit's. */
+  lostArt: string | null;
 }
 export interface Skill { id: number; name: string; slug: string; free: boolean }
 export type Game = "awakening" | "fates" | "echoes";
@@ -239,12 +249,12 @@ export interface Catalog {
   armies: string[];
   difficulties: string[];
   modes: string[];
+  /** The most tiles that Boots can add. */
+  boots: number;
   /** The most a unit can carry and equip, and a store can have of one item. */
   carried: number;
   equipped: number;
   stored: number;
-  /** How often a weapon can be forged, where that is all there is to it. */
-  forgeLevels: number;
   /** Most letters in the name of a forged weapon. */
   forgeNameLen: number;
   looks: Looks | null;
@@ -271,7 +281,8 @@ export type Change =
   | { do: "uses"; unit: number; place: number; to: number }
   | { do: "refill"; units: number[] }
   | { do: "give"; unit: number; place: number | null; item: number }
-  | { do: "drop"; unit: number; place: number }
+  | { do: "drop" | "stow"; unit: number; place: number }
+  | { do: "fetch"; unit: number; key: string }
   | { do: "equip"; unit: number; place: number | null }
   | { do: "forge"; unit: number; place: number; forge: Forge }
   | { do: "learn" | "skills"; unit: number; skills: number[] }

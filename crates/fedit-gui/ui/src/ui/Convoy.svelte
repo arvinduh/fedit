@@ -9,7 +9,7 @@
   import Icon from "./Icon.svelte";
   import Pick from "./Pick.svelte";
 
-  const { armies, forgeLevels, stored: most } = $derived(app.catalog);
+  const { armies, stored: most } = $derived(app.catalog);
   /** Whether the save keeps a list of forged weapons, which are one of a kind. */
   const hasList = $derived(app.catalog.game === "awakening");
   const room = $derived(app.now.stores[app.store]?.room);
@@ -19,15 +19,12 @@
     new Map(world.stores[app.store]?.items.map((row) => [row.key, row]));
   const now = $derived(rowsIn(app.now));
   const was = $derived(rowsIn(app.saved));
-  const places = $derived(new Map(app.catalog.items.map(({ id }, i) => [id, i])));
-  const placeOf = ({ item }: Stored) => places.get(item) ?? places.size;
   /** Whether forging has made something else of all that was in a row. */
   const isRemade = (row: Stored) =>
     [...now.values()].some(({ key, item }) => item === row.item && !was.has(key));
   /** Whether it can come back once there is none left. */
-  const canReturn = ({ item, uses, forge }: Stored) =>
-    hasList ||
-    (!forge?.name && uses === app.itemOf(item).uses && (!forge || forgeLevels > 0));
+  const canReturn = ({ item, uses, named }: Stored) =>
+    hasList || (!named && uses === app.itemOf(item).uses);
   // A row keeps its place when there is nothing left in it, until the save.
   const rows = $derived(
     [...new Map([...was, ...now]).values()]
@@ -37,9 +34,7 @@
         count: now.get(row.key)?.count ?? 0,
         was: was.get(row.key)?.count ?? 0,
       }))
-      .sort((a, b) =>
-        placeOf(a) - placeOf(b) || (a.forge?.level ?? 0) - (b.forge?.level ?? 0),
-      ),
+      .sort(app.inOrder),
   );
   const isFound = (name: string, kind: string) =>
     [name, ...(KINDS[kind] ?? [])].some((text) => plain(text).includes(plain(app.find)));
@@ -112,11 +107,11 @@
   }
   async function forgeOne(forge: Forge) {
     if (!held || !bench) return;
-    const [{ item }, { key }] = [held, bench];
+    const [{ item }, { key }, old] = [held, bench, now];
     const isMade = await app.change({ do: "forgeStored", store: app.store, key, forge });
+    // There is one more of what it is now.
     const made = [...now.values()].find(
-      (row) => row.item === item && (row.forge?.level ?? 0) === forge.level &&
-        (row.forge?.name ?? "") === forge.name,
+      (row) => row.item === item && row.count > (old.get(row.key)?.count ?? 0),
     );
     if (isMade && bench && made) bench.key = made.key;
   }
@@ -167,10 +162,10 @@
                 {@const name = app.nameOf(row)}
                 <div class={["row", { gone: !row.count, on: bench?.key === row.key }]}>
                   <Icon item={row.item} size={32} /><span class="name">{name}</span>
-                  {#if item.forgeable && row.count && app.can("forge")}<button class="quiet do" aria-expanded={forgeLevels ? bench?.key === row.key : undefined} onclick={(e) => (forgeLevels ? hang(row, e.currentTarget) : make(row))}>Forge</button>
+                  {#if item.forgeable && row.count}<button class="quiet do" aria-expanded={hasList ? undefined : bench?.key === row.key} onclick={(e) => (hasList ? make(row) : hang(row, e.currentTarget))}>Forge</button>
                   {:else if !hasList && row.uses < item.uses && app.can("uses")}<button class="quiet do" onclick={() => app.change({ do: "storeUses", store: app.store, key: row.key, to: item.uses })}>Refill</button>{/if}
                   <span class="quiet num times">{about(row)}</span>
-                  <Field id="cv{row.key}" label={name} bare value={row.count} was={row.was} max={item.free && !row.forge?.name ? most : row.count} onset={(to) => app.change({ do: "store", store: app.store, key: row.key, to })} />
+                  <Field id="cv{row.key}" label={name} bare value={row.count} was={row.was} max={item.supply === "free" && !row.named ? most : row.count} off={item.supply === "kept"} onset={(to) => app.change({ do: "store", store: app.store, key: row.key, to })} />
                 </div>
               {/each}
             </div>
@@ -180,7 +175,7 @@
       {#if bench && held}
         <div class="detail hang" style:left="{bench.left}px" style:top="{bench.top}px" style:width="{WIDTH}px">
           <Bench id="hang" {held} was={was.get(bench.key) ?? { ...held, forge: null }} onforge={forgeOne} onuses={(to) => app.change({ do: "storeUses", store: app.store, key: held.key, to })} />
-          {#if held.count > 1 && !held.forge?.name}<p class="quiet">Forges one of the {held.count}.</p>{/if}
+          {#if held.count > 1 && !held.named}<p class="quiet">Forges one of the {held.count}.</p>{/if}
         </div>
       {/if}
     </div>
