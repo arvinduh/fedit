@@ -21,6 +21,7 @@ use fedit_echoes::Unit;
 use fedit_echoes::UnitId;
 use fedit_echoes::army::Army;
 use fedit_echoes::campaign::Difficulty;
+use fedit_echoes::character::Gender;
 use fedit_echoes::unit;
 
 use crate::echoes::catalog;
@@ -45,13 +46,16 @@ pub(crate) fn world(save: &Save) -> view::World {
   }
 }
 
-/// Lists what is wrong with a save, without whether points are above the cap,
-/// which fedit can't check, and without arts it can't add. A screen says so where
-/// they change.
+/// Lists what is wrong with a save, without what fedit can't check or do.
+///
+/// That is whether points are above the cap or below those of a new class, and
+/// arts that it can't add. A screen says so where they change.
 pub(crate) fn problems(save: &Save) -> Vec<Problem> {
   let mut problems = save.problems();
-  problems
-    .retain(|problem| !matches!(problem.rule, Rule::StatCap | Rule::ItemArts));
+  problems.retain(|problem| {
+    let rule = problem.rule;
+    !matches!(rule, Rule::StatCap | Rule::ClassStats | Rule::ItemArts)
+  });
   problems
 }
 
@@ -59,16 +63,15 @@ pub(crate) fn problems(save: &Save) -> Vec<Problem> {
 pub(crate) fn describe(unit: &Unit) -> view::Unit {
   let character = unit.character().known();
   let stats = list(unit);
-  let class = number_of(Class::ALL, unit.class().known());
   let art = |art: fedit_echoes::art::ArtId| number_of(Art::ALL, art.known());
   view::Unit {
     character: character.map_or_else(String::new, slug_of),
     name: unit.name(),
-    female: character.is_some_and(is_woman),
+    female: unit.gender() == Some(Gender::Female),
     army: unit.army().and_then(place_of),
-    class,
-    classes: vec![class],
-    knows_classes: false,
+    class: number_of(Class::ALL, unit.class().known()),
+    classes: classes(unit),
+    knows_classes: character.is_some(),
     level: unit.level(),
     max_level: unit::MAX_LEVEL,
     exp: unit.exp(),
@@ -243,28 +246,13 @@ pub(crate) fn slug_of(character: Character) -> String {
   }
 }
 
-/// Returns whether a character is a woman, for pictures that show a class.
-const fn is_woman(character: Character) -> bool {
-  matches!(
-    character,
-    Character::Faye
-      | Character::Silque
-      | Character::Clair
-      | Character::Delthea
-      | Character::Mathilda
-      | Character::Tatiana
-      | Character::Celica
-      | Character::Mae
-      | Character::Genny
-      | Character::Sonya
-      | Character::Palla
-      | Character::Catria
-      | Character::Est
-      | Character::Emma
-      | Character::Yuzu
-      | Character::Lucina
-      | Character::CorrinFemale
-  )
+/// Lists the classes that a unit can have through normal play, by number, or all
+/// of its gender if fedit doesn't know them.
+fn classes(unit: &Unit) -> Vec<u16> {
+  let usual = (0..).zip(Class::ALL).filter(|(_, class)| {
+    class.gender() == unit.gender() && unit.is_usual_class(**class)
+  });
+  usual.map(|(number, _)| number).collect()
 }
 
 /// Lists the points of each stat, in the catalog's order.

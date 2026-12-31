@@ -50,7 +50,8 @@ pub enum Change {
   ///
   /// The level goes down to the new class's highest if needed, and a weapon the
   /// class can't use isn't equipped anymore. In Awakening another one takes its
-  /// place. Going back to the old class brings both back.
+  /// place, and in Echoes it goes to the convoy of the unit's army. Going back to
+  /// the old class brings both back.
   Class {
     /// The unit.
     unit: usize,

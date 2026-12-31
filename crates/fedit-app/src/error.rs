@@ -55,7 +55,7 @@ fn explain<R, E>(
   rejected: Option<&problem::Rejected<R, E>>,
 ) -> String {
   let Some(rejected) = rejected else {
-    return capitalize(&error.to_string());
+    return capitalize(&typeset(&error.to_string()));
   };
   let problems: Vec<String> = rejected.blocking().map(describe).collect();
   problems.join(". ")

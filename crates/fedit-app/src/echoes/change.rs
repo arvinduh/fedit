@@ -1,9 +1,14 @@
 //! How changes are made in Echoes saves.
 
+use std::collections::BTreeMap;
+
 use fedit_echoes::Character;
+use fedit_echoes::Class;
 use fedit_echoes::Difficulty;
 use fedit_echoes::Draft;
 use fedit_echoes::Error as Refused;
+use fedit_echoes::HeldItem;
+use fedit_echoes::Item;
 use fedit_echoes::Mode;
 use fedit_echoes::PlayTime;
 use fedit_echoes::Save;
@@ -13,6 +18,7 @@ use fedit_echoes::Unit;
 use fedit_echoes::UnitDraft;
 use fedit_echoes::UnitId;
 use fedit_echoes::army::Army;
+use fedit_echoes::class::ClassId;
 use fedit_echoes::stat;
 
 use crate::catalog::Supply;
@@ -27,17 +33,43 @@ use crate::view::World;
 /// Most battles that a unit can be given.
 const MOST_BATTLES: u16 = 9999;
 
-/// An open save.
+/// What a unit was before its class changed.
+#[derive(Clone, Copy, Debug)]
+struct Was {
+  /// The class.
+  class: ClassId,
+  /// The item it held.
+  held: Option<HeldItem>,
+  /// The item that went to the convoy because a class can't use it, with the
+  /// slot it got there.
+  stowed: Option<(usize, HeldItem)>,
+}
+
+impl Was {
+  /// Returns whether the unit can use an item in a class. Some hold one that
+  /// their first class can't use as far as fedit knows, and may keep it.
+  fn can_use(&self, class: Class, held: HeldItem) -> bool {
+    let kind = held.item().known().and_then(Item::weapon_kind);
+    let is_own = class.id() == self.class
+      && self.held.is_some_and(|own| own.item() == held.item());
+    is_own || kind.is_none_or(|kind| class.can_use(kind))
+  }
+}
+
+/// An open save, and what is needed to take changes back.
 #[derive(Clone, Debug)]
 pub(crate) struct State {
   /// The slot that is open.
   pub(crate) save: Save,
+  /// Units whose class changed, by number.
+  was: BTreeMap<usize, Was>,
 }
 
 impl State {
   /// Starts with a save as it was opened.
   pub(crate) const fn new(save: Save) -> Self {
-    Self { save }
+    let was = BTreeMap::new();
+    Self { save, was }
   }
 
   /// Describes the save.
@@ -61,6 +93,7 @@ impl State {
       | Change::Exp { .. }
       | Change::Battles { .. }
       | Change::Victories { .. } => self.change_units(change),
+      Change::Class { unit, to } => self.set_class(*unit, *to),
       Change::Give { .. }
       | Change::Drop { .. }
       | Change::Stow { .. }
@@ -158,6 +191,55 @@ impl State {
       }),
       _ => Err(Error::NotYet),
     }
+  }
+
+  /// Changes a class. An item that the new one can't use goes to the convoy of
+  /// the unit's army, and comes back with a class that can.
+  ///
+  /// The level stays, also for a promotion.
+  fn set_class(&mut self, number: usize, class: u16) -> Result<(), Error> {
+    let class = Class::ALL.get(usize::from(class)).copied();
+    let class = class.ok_or(Error::Missing("class"))?;
+    let (id, unit) = self.unit(number)?;
+    let held = unit.item(0);
+    let mut was = self.was.get(&number).copied().unwrap_or(Was {
+      class: unit.class(),
+      held,
+      stowed: None,
+    });
+    let Some(army) = unit.army() else {
+      // Without a convoy the save refuses what doesn't fit, and says why.
+      return self.each(&[number], |mut unit| {
+        unit.set_class(class);
+        Ok(())
+      });
+    };
+    let leaves = held.filter(|held| !was.can_use(class, *held));
+    // What a player gave it in the meantime stays.
+    let waiting = was.stowed.take().filter(|_| held.is_none());
+    let back = waiting.filter(|(_, item)| was.can_use(class, *item));
+    let back = back.and_then(|(slot, item)| {
+      let slots = self.save.convoy(army);
+      let is_there = |slot: &usize| slots.get(*slot) == Some(&Some(item));
+      Some(slot)
+        .filter(is_there)
+        .or_else(|| (0..slots.len()).find(is_there))
+    });
+    was.stowed = waiting.filter(|_| back.is_none());
+    self.edit(|draft| {
+      if let Some(item) = leaves {
+        draft.unit(id)?.take(0)?;
+        was.stowed = Some((draft.convoy(army).add(item)?, item));
+      }
+      draft.unit(id)?.set_class(class);
+      if let Some(slot) = back {
+        let item = draft.convoy(army).remove(slot)?;
+        draft.unit(id)?.give(item)?;
+      }
+      Ok(())
+    })?;
+    self.was.insert(number, was);
+    Ok(())
   }
 
   /// Changes what a unit holds.

@@ -200,10 +200,11 @@ doesn't know which rank a weapon needs or what a class's stat caps are, so it
 warns when an edit could go past them.
 
 In _Echoes_ the HP stays the same in every class, and what the unit holds has to
-suit the new one. When a unit promotes, the game raises stats that are below the
-new class's own. `fedit` doesn't know those, so it leaves the stats alone and says
-so. Overclasses can't be given out, because the game shows a unit that gets one
-this way as having an unknown class.
+suit the new one. The desktop app moves a weapon that doesn't to the army's
+convoy. When a unit promotes, the game raises stats that are below the new class's
+own. `fedit` doesn't know those, so it leaves the stats alone and says so.
+Overclasses can't be given out, because the game shows a unit that gets one this
+way as having an unknown class.
 
 Weapon experience starts at 1 for rank E. Rank D starts at 21, C at 51, B at 96,
 A at 161 and S at 251.

@@ -5,7 +5,7 @@
 <script lang="ts">
   import Check from "@lucide/svelte/icons/check";
   import { onMount, tick, untrack } from "svelte";
-  import type { Item } from "../lib/engine";
+  import type { Class, Item } from "../lib/engine";
   import { counted, isArm, KINDS, plain } from "../lib/game";
   import { app, type Pick } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
@@ -63,12 +63,20 @@
   };
 
   function classes(): Group[] {
+    // Some units already have a class that nobody can change to.
     const all = [...app.classes.values()].filter(
-      (cls) => (unit.female ? cls.female : cls.male) && has(cls.name),
+      (cls) => (unit.female ? cls.female : cls.male) || cls.id === app.before.class,
     );
-    const options = (isUsual: boolean) =>
-      all
-        .filter((cls) => unit.classes.includes(cls.id) === isUsual)
+    const isUsual = ({ id }: Class) => unit.classes.includes(id);
+    // Celica’s Priestess shares its name with that of others.
+    const names = new Set(all.filter(isUsual).map((cls) => cls.name));
+    const rest = all.filter(({ id, name }) => {
+      const isNew = !names.has(name) || id === unit.class;
+      return !unit.classes.includes(id) && isNew && names.add(name);
+    });
+    const options = (of: Class[]) =>
+      of
+        .filter((cls) => has(cls.name))
         .map((cls) => ({
           id: `c${cls.id}`,
           name: cls.name,
@@ -80,8 +88,8 @@
       ? [`Open to ${unit.name}`, "Other classes"]
       : ["Classes", "Tied to other characters"];
     return [
-      { title: mine, options: options(true) },
-      { title: others, options: options(false) },
+      { title: mine, options: options(all.filter(isUsual)) },
+      { title: others, options: options(rest) },
     ];
   }
 
@@ -212,23 +220,30 @@
   /** What a class change brings along, in a line. */
   const outcome = $derived.by(() => {
     if (pick.kind !== "class") return "";
+    if (app.refusal) return app.refusal;
     const next = app.trial;
-    if (!next) return "Points gained from leveling stay with them.";
+    const start = ["Points gained from leveling stay with them.", app.catalog.onClass];
+    if (!next) return start.filter(Boolean).join(" ");
     const name = (of: typeof next) => {
       const item = of.equipped === null ? undefined : of.items[of.equipped];
       return item && app.nameOf(item);
     };
+    // Where a unit equips all it holds, a weapon goes to the convoy and back.
+    const [gone, back] = [unit, next].map(({ items }) => items[0] && app.nameOf(items[0]));
+    const isMoved = app.can("stow") && gone !== back;
     const weapon = name(next);
     const old = name(unit);
     const names = app.catalog.stats.map((stat) => stat.name);
     const spare = names.filter((_, i) => next.stats[i] > counted(next, i));
     const parts = [
       weapon !== old && (weapon ? `Equips ${weapon}` : `Can’t use ${old}`),
+      isMoved && (gone ? `Can’t use ${gone}, so it goes to the convoy` : `${back} comes back from the convoy`),
       next.level < unit.level && `Level ${next.level} is the highest`,
       spare.length &&
         `${spare.length > 2 ? `${spare.length} stats` : spare.join(" and ")} above the cap, which fedit keeps for a better class`,
     ];
-    return parts.filter(Boolean).join(". ") || (weapon ? `${weapon} stays equipped.` : "");
+    const stays = weapon ? `${weapon} stays equipped.` : (app.catalog.onClass ?? "");
+    return parts.filter(Boolean).map((part) => `${part}.`).join(" ") || stays;
   });
 
   onMount(() => {

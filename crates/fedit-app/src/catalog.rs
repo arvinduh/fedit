@@ -45,6 +45,8 @@ pub struct Catalog {
   pub looks: Option<Looks>,
   /// Classes. Nobody can change to one that neither men nor women can have.
   pub classes: Vec<Class>,
+  /// What a player should know who changes a class, because the game does more.
+  pub on_class: Option<&'static str>,
   /// Items, weapons included.
   pub items: Vec<Item>,
   /// Skills, or combat arts.
