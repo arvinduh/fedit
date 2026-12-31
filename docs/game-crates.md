@@ -61,6 +61,8 @@ three. Add to it when a crate gains something that another one already has.
   `draft.make(&edit)` calls them. It exists so that a fix can be shown before it is
   made. Code that knows what it wants calls the methods.
 - **Never worse than opened:** Problems from before are warnings, and stop nothing.
+  A problem of an item, such as a forge level past the limit, stays the same one
+  when the item is moved. A copy of the item would be a new problem.
 - **Two copies stay the same:** The file select header repeats some of the
   campaign. The campaign's copy is the one that is read, and an edit sets both.
 

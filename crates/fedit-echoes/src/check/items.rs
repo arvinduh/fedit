@@ -28,7 +28,9 @@ pub(super) fn held(
     problems.extend(forge_level(held).map(|(detail, level)| {
       let edit = Edit::Unit(id, UnitEdit::Forge { slot, level });
       let problem = Problem::block(Rule::ForgeLimit, name, detail);
-      problem.with_fix(format!("make it +{level}"), edit)
+      problem
+        .with_items(1)
+        .with_fix(format!("make it +{level}"), edit)
     }));
     let item = held.item();
     let is_same = |before: &&Unit| {
@@ -82,7 +84,11 @@ pub(super) fn stored(save: &Save) -> Vec<Problem> {
       let edit = Edit::Convoy(army, ConvoyEdit::Forge { slot, level });
       let place = format!("slot {slot} of {army}'s convoy");
       let problem = Problem::block(Rule::ForgeLimit, place, detail);
-      Some(problem.with_fix(format!("make it +{level}"), edit))
+      Some(
+        problem
+          .with_items(1)
+          .with_fix(format!("make it +{level}"), edit),
+      )
     })
   };
   Army::ALL.into_iter().flat_map(check).collect()

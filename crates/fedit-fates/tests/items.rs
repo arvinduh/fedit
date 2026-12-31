@@ -531,6 +531,39 @@ fn an_overfull_convoy_can_only_get_emptier() {
 }
 
 #[test]
+fn what_was_forged_too_far_can_be_moved_but_not_copied() {
+  let mut old = sample();
+  old.convoy = vec![(Item::IronSword.id().0, 0, 20, 3)];
+  let mut save = Save::from_container(&old.container()).expect("save opens");
+  let sword = save.convoy()[0].held();
+  let applied = save
+    .edit_with_fixes(|draft| {
+      draft.convoy().set_quantity(0, 2)?;
+      draft.unit(TAKUMI)?.give(sword).map(drop)
+    })
+    .expect("one is only somewhere else");
+  assert_eq!(applied.fixed, [], "it stays as it is");
+  assert_eq!(applied.warnings, [], "nothing new is wrong");
+  let problems = save.problems();
+  assert_eq!(problems.len(), 2, "they still can't exist: {problems:?}");
+  assert!(problems.iter().all(|p| p.existing), "but they did before");
+
+  for edit in [
+    Edit::Unit(TAKUMI, UnitEdit::Give(sword)),
+    Edit::Convoy(ConvoyEdit::Quantity {
+      entry: 0,
+      quantity: 3,
+    }),
+  ] {
+    let rules = broken_rules(&mut save, &[edit]);
+    assert!(
+      rules.contains(&Rule::ForgeLimit),
+      "only three were: {rules:?}"
+    );
+  }
+}
+
+#[test]
 fn a_unit_cannot_hold_what_its_slots_cannot_store() {
   let mut old = sample();
   old.convoy = vec![(Item::Vulnerary.id().0, 0, 99, 1)];

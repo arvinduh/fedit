@@ -41,6 +41,9 @@ pub struct Problem<R, E> {
   pub fixes: Vec<Fix<E>>,
   /// Whether the save already had this problem when it was opened.
   pub existing: bool,
+  /// How many items have the problem, if it is about them and not about the
+  /// place they are in. It stays the same problem when they are moved.
+  pub items: u32,
 }
 
 impl<R: PartialEq, E> Problem<R, E> {
@@ -68,6 +71,7 @@ impl<R, E> Problem<R, E> {
       detail: detail.into(),
       fixes: Vec::new(),
       existing: false,
+      items: 0,
     }
   }
 
@@ -94,6 +98,13 @@ impl<R, E> Problem<R, E> {
     self
   }
 
+  /// Makes this about a number of items, wherever they are.
+  #[must_use]
+  pub fn with_items(mut self, count: u32) -> Self {
+    self.items = count;
+    self
+  }
+
   /// Returns whether the problem stops the edit.
   #[must_use]
   pub fn is_blocking(&self) -> bool {
@@ -107,12 +118,55 @@ pub fn mark_existing<R: PartialEq, E>(
   problems: &mut [Problem<R, E>],
   opened_with: &[Problem<R, E>],
 ) {
-  for problem in problems {
-    if opened_with.iter().any(|old| old.is_same_fault(problem)) {
-      problem.existing = true;
-      problem.severity = Severity::Warn;
+  let are_old = find_old(problems, opened_with);
+  for (problem, _) in problems.iter_mut().zip(are_old).filter(|(_, old)| *old) {
+    problem.existing = true;
+    problem.severity = Severity::Warn;
+  }
+}
+
+/// Returns for each problem whether it was there before.
+///
+/// Items can be moved, so their problems don't have to be in the same place. But
+/// there can't be more items with the problem than before.
+pub(crate) fn find_old<R: PartialEq, E>(
+  problems: &[Problem<R, E>],
+  before: &[Problem<R, E>],
+) -> Vec<bool> {
+  let is_same =
+    |new: &Problem<R, E>| before.iter().any(|old| old.is_same_fault(new));
+  let mut are_old: Vec<_> = problems
+    .iter()
+    .map(|new| new.items == 0 && is_same(new))
+    .collect();
+  let mut left: Vec<_> = before.iter().map(|old| old.items).collect();
+  // Those that weren't moved come first, so that they aren't mistaken for new
+  // ones when others are added.
+  for can_move in [false, true] {
+    for (new, is_old) in problems.iter().zip(&mut are_old) {
+      if new.items == 0 || *is_old {
+        continue;
+      }
+      let matches = |old: &Problem<R, E>| {
+        old.rule == new.rule
+          && old.detail == new.detail
+          && (can_move || old.subject == new.subject)
+      };
+      let places =
+        || (0..before.len()).filter(|&place| matches(&before[place]));
+      if places().map(|place| left[place]).sum::<u32>() < new.items {
+        continue;
+      }
+      *is_old = true;
+      let mut needed = new.items;
+      for place in places() {
+        let taken = needed.min(left[place]);
+        left[place] -= taken;
+        needed -= taken;
+      }
     }
   }
+  are_old
 }
 
 impl<R, E> fmt::Display for Problem<R, E> {
@@ -234,5 +288,34 @@ mod tests {
     assert_eq!(problems[0].severity, Severity::Warn, "it was there before");
     assert!(problems[0].existing, "and is marked");
     assert_eq!(problems[1], new, "a new one still blocks");
+  }
+
+  #[test]
+  fn items_keep_their_problems_when_they_move() {
+    let of = |place: &str, count| Problem {
+      subject: place.to_string(),
+      ..problem(Severity::Block, &[]).with_items(count)
+    };
+    let before = [of("Alm", 1), of("convoy", 3)];
+    let old = |after: &[_]| find_old(after, &before);
+    assert_eq!(old(&before), [true; 2], "nothing changed");
+    assert_eq!(
+      old(&[of("Gray", 1), of("convoy", 3)]),
+      [true; 2],
+      "one moved"
+    );
+    assert_eq!(old(&[of("convoy", 4)]), [true], "both are in one place");
+    let split = [of("Alm", 1), of("Gray", 1), of("convoy", 2)];
+    assert_eq!(old(&split), [true; 3], "one was taken out of a stack");
+    assert_eq!(old(&[of("convoy", 5)]), [false], "there are more");
+    let added = [of("Gray", 1), of("Alm", 1), of("convoy", 3)];
+    assert_eq!(
+      old(&added),
+      [false, true, true],
+      "only the added one is new"
+    );
+    let mut other = of("Alm", 1);
+    other.detail = "another value".to_string();
+    assert_eq!(old(&[other]), [false], "it's another problem");
   }
 }
